@@ -29,8 +29,13 @@ defined( 'ABSPATH' ) || exit;
  * que mata el proceso: todo lo que validan se valida antes (plan()) y, mientras corren, WordPress cree que está en
  * AJAX y su «morir» lanza una excepción que se atrapa aquí (guarded()): sale un 500 con el motivo en llano.
  *
- * El correo de la persona sólo se dice completo en la tarjeta que confirma quien lo acaba de escribir en esa llamada;
- * en las lecturas, los resultados y los errores va enmascarado (masked()). En el registro de cambios no se guarda.
+ * El correo de la persona nunca le llega al modelo si no lo escribió él en esa llamada: en las lecturas, los resultados,
+ * los errores y la frase de la tarjeta va enmascarado (masked()), y en el registro de cambios no se guarda. Pero quien
+ * confirma algo irreversible tiene que saber de quién es: la tarjeta de terminar o quitar dice siempre el número de la
+ * solicitud y cuándo se pidió y se confirmó, y en el chat del escritorio «Ver detalles» (que sólo va al navegador de la
+ * persona, nunca al modelo) lleva el correo completo y el enlace a la pantalla de WordPress con esa búsqueda. Fuera del
+ * chat (el MCP externo: todo lo que se contesta lo lee otro modelo) el correo sigue tapado y el enlace va sin él, y
+ * registrar una solicitud con correo de confirmación pide el segundo paso (in_chat()).
  */
 final class Digitalisimo_AI_Admin_Site_Tools extends Digitalisimo_AI_Admin_Tool {
 	const NAME        = 'digitalisimo-ia/admin-site-tools';
@@ -84,6 +89,8 @@ final class Digitalisimo_AI_Admin_Site_Tools extends Digitalisimo_AI_Admin_Tool 
 	const SECONDS     = 20;
 	/** Dónde va una exportación de datos personales que no cupo en una pasada (meta de la solicitud). */
 	const PROGRESS    = '_digitalisimo_ai_export_next';
+	/** Dónde va un borrado que no cupo en una pasada: borrador, página y si ya quitó o conservó algo. */
+	const ERASING     = '_digitalisimo_ai_erase_next';
 	/** El mensaje de la excepción que sustituye al «morir» de WordPress. */
 	const STOP        = 'digitalisimo-ai-site-tools-stop';
 
@@ -976,7 +983,7 @@ final class Digitalisimo_AI_Admin_Site_Tools extends Digitalisimo_AI_Admin_Tool 
 				return self::error( 'unavailable', 'WordPress no puede escribir en la carpeta donde arma las copias de datos personales (dentro de la carpeta de subidas): revisa los permisos de esa carpeta con tu hosting.', 422 );
 			}
 		}
-		return array( 'do' => 'complete', 'type' => $type, 'request' => (int) $post->ID, 'status' => $status, 'email' => $email, 'given' => self::gave( $input, $email ) );
+		return array( 'do' => 'complete', 'type' => $type, 'request' => (int) $post->ID, 'status' => $status, 'email' => $email, 'given' => self::gave( $input, $email ) ) + self::dates( $post );
 	}
 
 	private static function plan_remove( array $input ) {
@@ -989,12 +996,35 @@ final class Digitalisimo_AI_Admin_Site_Tools extends Digitalisimo_AI_Admin_Tool 
 		if ( $deny ) {
 			return $deny;
 		}
-		return array( 'do' => 'remove', 'type' => $type, 'request' => (int) $post->ID, 'status' => (string) $post->post_status, 'email' => (string) $post->post_title, 'given' => self::gave( $input, (string) $post->post_title ) );
+		return array( 'do' => 'remove', 'type' => $type, 'request' => (int) $post->ID, 'status' => (string) $post->post_status, 'email' => (string) $post->post_title, 'given' => self::gave( $input, (string) $post->post_title ) ) + self::dates( $post );
 	}
 
 	/** ¿La persona escribió ese mismo correo en esta llamada? (sólo entonces la tarjeta lo dice completo). */
 	private static function gave( array $input, $email ) {
 		return '' !== $email && 0 === strcasecmp( sanitize_email( self::text( $input['email'] ?? '' ) ), (string) $email );
+	}
+
+	/** Cuándo se pidió y cuándo la confirmó la persona (0: no hay fecha guardada): lo que la tarjeta dice de la solicitud. */
+	private static function dates( $post ) {
+		return array( 'asked' => (int) strtotime( (string) ( $post->post_date_gmt ?? '' ) . ' UTC' ), 'confirmed' => (int) get_post_meta( $post->ID, '_wp_user_request_confirmed_timestamp', true ) );
+	}
+
+	/**
+	 * ¿Esta petición es del chat del escritorio, donde la tarjeta la ve la persona en su navegador? El contexto del
+	 * Asistente sólo se abre en una petición suya (su nonce, sin contraseña de aplicación) y para el mismo usuario; fuera
+	 * de ahí (el MCP externo) lo que se contesta lo lee otro modelo.
+	 */
+	private static function in_chat() {
+		if ( ! class_exists( 'Digitalisimo_AI_Assistant_Context', false ) || ! class_exists( 'Digitalisimo_AI_Assistant', false ) ) {
+			return false;
+		}
+		return true === Digitalisimo_AI_Assistant_Context::with(
+			self::NAME,
+			'read',
+			function () {
+				return Digitalisimo_AI_Assistant_Context::allows( self::NAME );
+			}
+		);
 	}
 
 	private static function writable( $dir ) {
@@ -1139,12 +1169,14 @@ final class Digitalisimo_AI_Admin_Site_Tools extends Digitalisimo_AI_Admin_Tool 
 				$workers = (array) apply_filters( 'wp_privacy_personal_data_erasers', array() );
 				$keys    = array_keys( $workers );
 				$total   = count( $keys );
-				$index   = 1;
-				$page    = 1;
-				$calls   = 0;
-				$start   = time();
+				// Lo que no cupo en la pasada anterior sigue donde se quedó: empezar siempre de nuevo no terminaría nunca
+				// si las primeras páginas son de datos que se conservan.
+				list( $index, $page, $removed, $retained ) = self::erasing( $id, $total );
+				$calls = 0;
+				$start = time();
 				while ( $index <= $total ) {
 					if ( $calls >= self::PAGES || time() - $start >= self::SECONDS ) {
+						update_post_meta( $id, self::ERASING, $index . ':' . $page . ':' . (int) $removed . ':' . (int) $retained );
 						return array( 'ok' => true, 'terminado' => false, 'hecho' => 'Borré una parte de los datos, pero son muchos y no terminé en esta pasada. La solicitud sigue sin terminar.', 'nota' => 'Repite la misma acción para seguir. Lo que ya se borró no regresa.' );
 					}
 					$key      = $keys[ $index - 1 ];
@@ -1171,6 +1203,7 @@ final class Digitalisimo_AI_Admin_Site_Tools extends Digitalisimo_AI_Admin_Tool 
 						++$page;
 					}
 				}
+				delete_post_meta( $id, self::ERASING );
 				return true;
 			},
 			array(
@@ -1186,6 +1219,8 @@ final class Digitalisimo_AI_Admin_Site_Tools extends Digitalisimo_AI_Admin_Tool 
 			return $out + $facts;
 		}
 		if ( true !== $out ) {
+			// Lo que falló a medias no se retoma: la siguiente pasada empieza de nuevo (lo ya borrado no vuelve a salir).
+			delete_post_meta( $id, self::ERASING );
 			return $out;
 		}
 		$post = get_post( $id );
@@ -1197,6 +1232,15 @@ final class Digitalisimo_AI_Admin_Site_Tools extends Digitalisimo_AI_Admin_Tool 
 			'terminado' => true,
 			'hecho'     => ( $removed ? 'Borré o dejé anónimos los datos personales de ' . $mask . ' que había en tu sitio.' : 'No encontré datos personales de ' . $mask . ' que borrar en tu sitio.' ) . ( $retained ? ' Hubo datos que tu sitio conservó (mira los avisos).' : '' ) . ' La solicitud quedó terminada.',
 		) + $facts + array( 'nota' => 'No se puede deshacer. Si la persona tiene una cuenta de usuario en tu sitio, sigue ahí: se quita con la herramienta de usuarios.' );
+	}
+
+	/** Dónde seguir un borrado que no cupo en una pasada: [borrador, página, ya quitó algo, ya conservó algo]. */
+	private static function erasing( $id, $total ) {
+		$saved = (string) get_post_meta( $id, self::ERASING, true );
+		if ( preg_match( '/^(\d+):(\d+):([01]):([01])$/', $saved, $m ) && (int) $m[1] >= 1 && (int) $m[1] <= $total && (int) $m[2] >= 1 ) {
+			return array( (int) $m[1], (int) $m[2], '1' === $m[3], '1' === $m[4] );
+		}
+		return array( 1, 1, false, false );
 	}
 
 	/** Dónde seguir una exportación que no cupo en una pasada: [exportador, página]; si no hay nada a medias, desde el principio. */
@@ -1332,43 +1376,92 @@ final class Digitalisimo_AI_Admin_Site_Tools extends Digitalisimo_AI_Admin_Tool 
 		if ( is_wp_error( $plan ) ) {
 			return null;
 		}
-		// El correo completo sólo si lo escribió la persona en esta misma llamada.
-		$who = 'create' === $plan['do'] || ! empty( $plan['given'] ) ? self::clip( $plan['email'], 120 ) : self::masked( $plan['email'] );
+		$chat = self::in_chat();
 		if ( 'create' === $plan['do'] ) {
+			// El correo lo escribió la persona en esta llamada: la tarjeta lo dice completo.
+			$who  = self::clip( $plan['email'], 120 );
 			$text = 'erase' === $plan['type'] ? 'Voy a registrar una solicitud para borrar los datos personales de ' . $who . '.' : 'Voy a registrar una solicitud para mandarle a ' . $who . ' una copia de sus datos personales.';
 			if ( $plan['send'] ) {
-				return array( 'text' => $text . ' Le va a llegar un correo para que confirme que fue quien la pidió.' . ( 'erase' === $plan['type'] ? ' Todavía no se borra nada: eso se hace después, cuando confirme y tú me lo pidas.' : ' Sus datos se le mandan después, cuando confirme y tú me lo pidas.' ), 'final' => 'El correo sale enseguida y no se puede recoger. Si te arrepientes, puedo quitar la solicitud mientras la persona no confirme.', 'undo' => true, 'ack' => false, 'details' => array() );
+				// Sale un correo a quien diga la llamada: en el chat lo aprueba la persona con la tarjeta; fuera del chat
+				// (el MCP externo) pide el segundo paso, como todo lo que no se puede recoger.
+				return array( 'text' => $text . ' Le va a llegar un correo para que confirme que fue quien la pidió.' . ( 'erase' === $plan['type'] ? ' Todavía no se borra nada: eso se hace después, cuando confirme y tú me lo pidas.' : ' Sus datos se le mandan después, cuando confirme y tú me lo pidas.' ), 'final' => 'El correo sale enseguida y no se puede recoger. Si te arrepientes, puedo quitar la solicitud mientras la persona no confirme.', 'undo' => true, 'details' => array() ) + ( $chat ? array( 'ack' => false ) : array( 'ack' => true, 'ack_label' => 'Sí, entiendo que le llega un correo que no se puede recoger.' ) );
 			}
 			return array( 'text' => $text . ' Queda confirmada sin preguntarle a la persona: no le llega ningún correo.' . ( 'erase' === $plan['type'] ? ' Todavía no se borra nada: eso se hace cuando tú me lo pidas.' : ' Sus datos se le mandan cuando tú me lo pidas.' ), 'undo' => true, 'ack' => false, 'details' => array() );
 		}
+		// Terminar o quitar: el correo completo sólo en la frase si lo escribió la persona en esta misma llamada; si no,
+		// tapado, con el número y las fechas de la solicitud, y completo donde sólo lo ve ella («Ver detalles» del chat).
+		$who   = ! empty( $plan['given'] ) ? self::clip( $plan['email'], 120 ) : self::masked( $plan['email'] );
+		$which = self::which( $plan );
+		$check = ! empty( $plan['given'] ) ? '' : ( $chat ? ' Su correo completo está en «Ver detalles»: revisa que sea la persona correcta.' : ' Revisa en la pantalla de solicitudes de WordPress que sea la persona correcta.' );
+		$rows  = self::rows( $plan, $chat );
 		if ( 'remove' === $plan['do'] ) {
 			return array(
-				'text'      => 'Voy a quitar la solicitud de ' . $who . ' para ' . self::type_word( $plan['type'] ) . ', que está ' . self::STATES[ $plan['status'] ][0] . '. No se borra ningún dato de la persona: sólo la solicitud.',
+				'text'      => 'Voy a quitar la ' . $which . ', de ' . $who . ' para ' . self::type_word( $plan['type'] ) . ', que está ' . self::STATES[ $plan['status'] ][0] . '. No se borra ningún dato de la persona: sólo la solicitud.' . $check,
 				'final'     => 'Quitarla no se puede deshacer: si hace falta, habría que registrarla otra vez.',
 				'undo'      => false,
 				'ack'       => true,
 				'ack_label' => 'Sí, entiendo que la solicitud se quita y no se recupera.',
-				'details'   => array(),
+				'details'   => $rows,
 			);
 		}
 		if ( 'export' === $plan['type'] ) {
 			return array(
-				'text'      => 'Voy a reunir los datos personales de ' . $who . ' que hay en tu sitio y a mandarle por correo un enlace para descargarlos. La solicitud queda terminada.',
+				'text'      => 'Voy a reunir los datos personales de ' . $who . ' que hay en tu sitio y a mandarle por correo un enlace para descargarlos. Es la ' . $which . '. La solicitud queda terminada.' . $check,
 				'final'     => 'Se le mandan sus datos personales por correo: eso no se puede deshacer.',
 				'undo'      => false,
 				'ack'       => true,
 				'ack_label' => 'Sí, entiendo que se le mandan sus datos por correo.',
-				'details'   => array(),
+				'details'   => $rows,
 			);
 		}
 		return array(
-			'text'      => 'Voy a borrar los datos personales de ' . $who . ' en tu sitio: sus comentarios y sus datos se borran o se vuelven anónimos. Su cuenta de usuario no se borra. Al terminar le llega un correo avisándole.',
+			'text'      => 'Voy a borrar los datos personales de ' . $who . ' en tu sitio: sus comentarios y sus datos se borran o se vuelven anónimos. Su cuenta de usuario no se borra. Es la ' . $which . '. Al terminar le llega un correo avisándole.' . $check,
 			'final'     => 'Lo que se borra se borra para siempre: no se puede recuperar ni deshacer.',
 			'undo'      => false,
 			'ack'       => true,
 			'ack_label' => 'Sí, entiendo que sus datos se borran para siempre.',
-			'details'   => array(),
+			'details'   => $rows,
 		);
+	}
+
+	/** «solicitud número N, pedida el … y confirmada por la persona el …»: cuál es, sin su correo. */
+	private static function which( array $plan ) {
+		$out = 'solicitud número ' . (int) $plan['request'] . ', pedida el ' . self::moment( $plan['asked'] );
+		if ( ! empty( $plan['confirmed'] ) ) {
+			return $out . ' y confirmada por la persona el ' . self::moment( $plan['confirmed'] );
+		}
+		return 'request-confirmed' === $plan['status'] ? $out . ' y registrada ya confirmada, sin preguntarle a la persona' : $out;
+	}
+
+	private static function moment( $time ) {
+		return $time ? wp_date( 'd/m/Y H:i', (int) $time ) : 'una fecha que no quedó guardada';
+	}
+
+	/**
+	 * «Ver detalles» de terminar o quitar una solicitud: cuál es y de quién. En el chat estas filas sólo van al
+	 * navegador de la persona: llevan su correo completo y el enlace a la pantalla de WordPress que la busca. Fuera del
+	 * chat las lee otro modelo: el correo va tapado y el enlace, sin él.
+	 *
+	 * @return array<int,array{0:string,1:string}>
+	 */
+	private static function rows( array $plan, $chat ) {
+		$state = self::STATES[ $plan['status'] ] ?? array( (string) $plan['status'], '' );
+		$query = array( 'filter-status' => (string) $plan['status'] );
+		if ( $chat ) {
+			$query = array( 's' => rawurlencode( (string) $plan['email'] ) ) + $query;
+		}
+		$rows = array(
+			array( 'Solicitud', 'Número ' . (int) $plan['request'] ),
+			array( 'Correo de la persona', $chat ? self::clip( $plan['email'], 160 ) : self::masked( $plan['email'] ) . ' (completo en la pantalla de WordPress)' ),
+			array( 'Qué pide', self::ucfirst( self::type_word( $plan['type'] ) ) ),
+			array( 'Estado', self::ucfirst( $state[0] ) . ( '' !== $state[1] ? ': ' . $state[1] : '' ) ),
+			array( 'Se pidió', self::moment( $plan['asked'] ) ),
+		);
+		if ( ! empty( $plan['confirmed'] ) ) {
+			$rows[] = array( 'La persona confirmó', self::moment( $plan['confirmed'] ) );
+		}
+		$rows[] = array( 'Verla en WordPress', add_query_arg( $query, admin_url( 'erase' === $plan['type'] ? 'erase-personal-data.php' : 'export-personal-data.php' ) ) );
+		return $rows;
 	}
 
 	protected static function undo_card( array $plan ) {

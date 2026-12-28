@@ -15,12 +15,15 @@
  *       confirmación sale, se deshace mientras siga pendiente; repetida, correo malo o un correo que no sale;
  *   H7  terminar un borrado: pendiente se niega; confirmada pide casilla, SIN marcarla no se borra nada, y con ella
  *       corren los borradores y queda completada; el resultado dice qué se quitó y qué se conservó, sin el correo;
+ *       la tarjeta dice siempre cuál solicitud es (número y fechas) y el correo completo va sólo a «Ver detalles», que
+ *       el modelo no ve: dos personas con el mismo correo tapado no se confunden; un borrado largo se retoma;
  *   H8  terminar una exportación: los exportadores página por página, el archivo, el correo con el enlace y completada;
  *       lo que no cabe en una pasada se retoma en la siguiente;
  *   H9  un wp_send_json_error() del núcleo o de un exportador no mata el proceso: sale un 500 con el motivo, sin el
  *       correo, y no queda ningún filtro puesto;
  *   H10 quitar una solicitud pide casilla y no borra datos;
- *   H11 por el MCP externo lo irreversible va en dos pasos;
+ *   H11 por el MCP externo lo irreversible va en dos pasos, y también registrar una solicitud (manda un correo);
+ *       ahí el correo completo no sale ni en los detalles;
  *   H12 permisos: quien no administra no pasa; borrar pide su propio permiso;
  *   H13 claves, acciones y valores desconocidos se rechazan diciendo lo válido, con el prefijo de la herramienta.
  * Falla con el código de 1019e04f (la herramienta no existe). Uso: php tests/ia-admin-herramientas.php
@@ -200,9 +203,20 @@ $GLOBALS['post_cats'] = array( 201 => array( 7 ), 202 => array( 7 ), 203 => arra
 // Una solicitud guardada: tipo, estado y correo (el de una persona que no es de la casa).
 $request = function ( $id, $type, $status, $email, $day = '2026-12-01 08:00:00' ) {
 	$GLOBALS['posts'][ $id ] = new WP_Post( array( 'ID' => $id, 'post_type' => 'user_request', 'post_name' => $type . '_personal_data', 'post_title' => $email, 'post_status' => 'request-' . $status, 'post_author' => 0, 'post_content' => '[]', 'post_date_gmt' => $day, 'post_modified_gmt' => $day ) );
-	if ( 'pending' !== $status ) $GLOBALS['meta'][ $id ]['_wp_user_request_confirmed_timestamp'] = 1796000000;
+	if ( in_array( $status, array( 'confirmed', 'completed' ), true ) ) $GLOBALS['meta'][ $id ]['_wp_user_request_confirmed_timestamp'] = 1796000000;
 	return $id;
 };
+// Fuera del chat: la petición ya no es del escritorio del Asistente (como un cliente MCP externo, en otra petición).
+function t_out( $name, array $input ) {
+	$desk = new ReflectionProperty( 'Digitalisimo_AI_Assistant_Context', 'desk' );
+	if ( PHP_VERSION_ID < 80100 ) $desk->setAccessible( true );
+	$desk->setValue( null, 0 );
+	return t_mcp( $name, $input );
+}
+// Sin marcar la casilla la ruta contesta el error de la casilla, y sólo ése.
+$unchecked = function ( array $ev ) { $deny = t_unchecked( $ev ); return is_wp_error( $deny ) && 'digitalisimo_assistant_explicit' === $deny->get_error_code(); };
+$when_1 = gmdate( 'd/m/Y H:i', 1796000000 );
+$when_2 = gmdate( 'd/m/Y H:i', 1796100000 );
 $status = function ( $id ) { return isset( $GLOBALS['posts'][ $id ] ) ? $GLOBALS['posts'][ $id ]->post_status : null; };
 $of     = function ( $email, $type ) { $out = array(); foreach ( $GLOBALS['posts'] as $p ) if ( 'user_request' === $p->post_type && $p->post_title === $email && $p->post_name === $type . '_personal_data' ) $out[] = $p->ID; return $out; };
 // Lo que hay en el sitio de cada persona: comentarios (los quita el borrador) y pedidos (se conservan).
@@ -220,10 +234,11 @@ add_filter( 'wp_privacy_personal_data_exporters', function ( $list ) {
 add_filter( 'wp_privacy_personal_data_erasers', function ( $list ) {
 	$list['comentarios'] = array( 'eraser_friendly_name' => 'Comentarios', 'callback' => function ( $email, $page ) {
 		$hit = false;
+		$GLOBALS['erased'][] = 'comentarios:' . $page;
 		foreach ( $GLOBALS['comments'] as $i => $c ) if ( $c[0] === $email ) { $GLOBALS['comments'][ $i ] = array( '', $c[1] ); $hit = true; }
 		return array( 'items_removed' => $hit, 'items_retained' => false, 'messages' => array(), 'done' => true );
 	} );
-	$list['pedidos'] = array( 'eraser_friendly_name' => 'Pedidos', 'callback' => function ( $email, $page ) { return array( 'items_removed' => false, 'items_retained' => true, 'messages' => array( 'Un pedido de <b>' . $email . '</b> se conserva por ley.' ), 'done' => true ); } );
+	$list['pedidos'] = array( 'eraser_friendly_name' => 'Pedidos', 'callback' => function ( $email, $page ) { $GLOBALS['erased'][] = 'pedidos:' . $page; return array( 'items_removed' => false, 'items_retained' => true, 'messages' => array( 'Un pedido de <b>' . $email . '</b> se conserva por ley.' ), 'done' => $page >= ( $GLOBALS['order_pages'] ?? 1 ) ); } );
 	return $list;
 } );
 
@@ -431,16 +446,16 @@ $before = $snap();
 $ev     = t_ask( $NAME, array( 'action' => 'privacy_request_complete', 'request_id' => $r_pend ), 'borra ya los datos de esa persona' );
 check( ! t_card( $ev ) && 'error' === t_status( $ev ) && false !== strpos( t_error( $ev ), 'todavía no la confirma la persona' ) && $before === $snap(), 'H7: una solicitud pendiente no se termina: la persona tiene que confirmar: ' . t_error( $ev ) );
 $GLOBALS['posts'][ $r_pend ]->post_status = 'request-confirmed';
+$GLOBALS['meta'][ $r_pend ]['_wp_user_request_confirmed_timestamp'] = 1796000000;
 $before = $snap();
 $ev     = t_ask( $NAME, array( 'action' => 'privacy_request_complete', 'request_id' => $r_pend ), 'ya confirmó: borra sus datos' );
 $card   = t_card( $ev );
 check( $card && 'destructive' === $card['kind'] && true === $card['ack'] && false === $card['undo'] && 'Sí, entiendo que sus datos se borran para siempre.' === $card['ack_label'], 'H7: borrar es un cambio importante, con casilla y sin deshacer: ' . t_json( $card ?: t_of( $ev, 'tool' ) ) );
-check( $card && 'Voy a borrar los datos personales de v•••@correo.test en tu sitio: sus comentarios y sus datos se borran o se vuelven anónimos. Su cuenta de usuario no se borra. Al terminar le llega un correo avisándole.' === $card['text'] && false !== strpos( (string) $card['final'], 'para siempre' ), 'H7: la tarjeta avisa fuerte y, sin que la persona haya escrito el correo, lo lleva tapado: ' . t_json( array( $card['text'] ?? '', $card['final'] ?? '' ) ) );
-$deny = t_unchecked( $ev );
-check( is_wp_error( $deny ) && $before === $snap() && 'request-confirmed' === $status( $r_pend ), 'H7: SIN marcar la casilla no se borra nada' );
+check( $card && 'Voy a borrar los datos personales de v•••@correo.test en tu sitio: sus comentarios y sus datos se borran o se vuelven anónimos. Su cuenta de usuario no se borra. Es la solicitud número 301, pedida el 01/12/2026 08:00 y confirmada por la persona el ' . $when_1 . '. Al terminar le llega un correo avisándole. Su correo completo está en «Ver detalles»: revisa que sea la persona correcta.' === $card['text'] && false !== strpos( (string) $card['final'], 'para siempre' ), 'H7: la tarjeta avisa fuerte, dice cuál solicitud es y, sin que la persona haya escrito el correo, lo lleva tapado: ' . t_json( array( $card['text'] ?? '', $card['final'] ?? '' ) ) );
+check( $card && true === $card['ack'] && $unchecked( $ev ) && $before === $snap() && 'request-confirmed' === $status( $r_pend ), 'H7: hubo tarjeta con casilla y, SIN marcarla, no se borra nada' );
 $ev   = t_ask( $NAME, array( 'action' => 'privacy_request_complete', 'email' => 'visitante@correo.test', 'type' => 'erase' ), 'borra los datos de visitante@correo.test' );
 $card = t_card( $ev );
-check( $card && true === $card['ack'] && false !== strpos( $card['text'], 'los datos personales de visitante@correo.test en tu sitio' ), 'H7: por correo y tipo; como la persona lo escribió, la tarjeta lo dice completo: ' . ( $card['text'] ?? t_error( $ev ) ) );
+check( $card && true === $card['ack'] && false !== strpos( $card['text'], 'los datos personales de visitante@correo.test en tu sitio' ) && false !== strpos( $card['text'], 'solicitud número 301' ) && false === strpos( $card['text'], 'Ver detalles' ), 'H7: por correo y tipo; como la persona lo escribió, la tarjeta lo dice completo: ' . ( $card['text'] ?? t_error( $ev ) ) );
 $step = t_yes( $ev );
 $d    = $data();
 check( 'ok' === ( $step['status'] ?? '' ) && 'request-completed' === $status( $r_pend ) && array( array( '', 'Buen artículo' ), array( '', 'Gracias' ), array( 'otra@correo.test', 'Hola' ) ) === $GLOBALS['comments'], 'H7: con la casilla corren los borradores (sólo lo de esa persona) y queda completada: ' . t_json( $step ) );
@@ -456,14 +471,48 @@ check( ! t_card( $ev ) && false !== strpos( t_error( $ev ), 'Hay dos solicitudes
 $ev = t_ask( $NAME, array( 'action' => 'privacy_request_complete', 'request_id' => 201 ) );
 check( ! t_card( $ev ) && false !== strpos( t_error( $ev ), 'No encontré esa solicitud' ), 'H7: un número que no es de una solicitud no pasa: ' . t_error( $ev ) );
 
+// Dos personas cuyo correo tapado es el mismo: la tarjeta dice cuál solicitud es y, sólo a quien confirma, de quién.
+$GLOBALS['comments'][] = array( 'jorge@dominio.test', 'Uno' );
+$GLOBALS['comments'][] = array( 'julia@dominio.test', 'Dos' );
+$r_a = $request( 311, 'remove', 'confirmed', 'jorge@dominio.test', '2026-12-02 08:00:00' );
+$r_b = $request( 312, 'remove', 'confirmed', 'julia@dominio.test', '2026-12-03 09:30:00' );
+$GLOBALS['meta'][ $r_b ]['_wp_user_request_confirmed_timestamp'] = 1796100000;
+$ev_a   = t_ask( $NAME, array( 'action' => 'privacy_request_complete', 'request_id' => $r_a ), 'borra los datos de la primera' );
+$ev_b   = t_ask( $NAME, array( 'action' => 'privacy_request_complete', 'request_id' => $r_b ), 'borra los datos de la segunda' );
+$card_a = t_card( $ev_a );
+$card_b = t_card( $ev_b );
+check( $card_a && $card_b && $card_a['text'] !== $card_b['text'] && false !== strpos( $card_a['text'], 'de j•••@dominio.test en tu sitio' ) && false !== strpos( $card_b['text'], 'de j•••@dominio.test en tu sitio' ), 'H7: dos solicitudes con el mismo correo tapado no dan la misma tarjeta: ' . t_json( array( $card_a['text'] ?? '', $card_b['text'] ?? '' ) ) );
+check( $card_a && $card_b && false !== strpos( $card_a['text'], 'Es la solicitud número 311, pedida el 02/12/2026 08:00 y confirmada por la persona el ' . $when_1 . '.' ) && false !== strpos( $card_b['text'], 'Es la solicitud número 312, pedida el 03/12/2026 09:30 y confirmada por la persona el ' . $when_2 . '.' ) && false === strpos( $card_a['text'] . $card_b['text'], 'jorge@' ) && false === strpos( $card_a['text'] . $card_b['text'], 'julia@' ), 'H7: la frase dice el número y las fechas de cada una, sin el correo completo: ' . ( $card_b['text'] ?? '' ) );
+$rows = array_column( $card_b['details'] ?? array(), 1, 0 );
+check( array( 'Solicitud' => 'Número 312', 'Correo de la persona' => 'julia@dominio.test', 'Qué pide' => 'Borrar sus datos personales', 'Estado' => 'Confirmada: la persona ya confirmó: se puede terminar', 'Se pidió' => '03/12/2026 09:30', 'La persona confirmó' => $when_2, 'Verla en WordPress' => 'https://sitio.test/wp-admin/erase-personal-data.php?s=julia%40dominio.test&filter-status=request-confirmed' ) === $rows, 'H7: «Ver detalles» le dice a quien confirma de quién es, con el enlace a la pantalla de WordPress que la busca: ' . t_json( $rows ) );
+// Entre mostrar la tarjeta y confirmarla cambia algo de lo que decía (la fecha en que confirmó): no se borra.
+$GLOBALS['meta'][ $r_a ]['_wp_user_request_confirmed_timestamp'] = 1796100000;
+$step = t_yes( $ev_a );
+check( 'error' === ( $step['status'] ?? '' ) && false !== strpos( (string) ( $step['detail'] ?? '' ), 'algo de lo que decía la tarjeta cambió' ) && 'request-confirmed' === $status( $r_a ) && array( 'jorge@dominio.test', 'Uno' ) === $GLOBALS['comments'][3], 'H7: lo que la tarjeta dice de la solicitud va atado a la confirmación: si cambia, no se borra: ' . t_json( $step ) );
+$step = t_yes( $ev_b );
+check( 'ok' === ( $step['status'] ?? '' ) && 'request-completed' === $status( $r_b ) && array( '', 'Dos' ) === $GLOBALS['comments'][4] && array( 'jorge@dominio.test', 'Uno' ) === $GLOBALS['comments'][3] && 'request-confirmed' === $status( $r_a ), 'H7: se borran los datos de la solicitud confirmada y sólo de ésa: ' . t_json( $step ) );
+$model = json_encode( $GLOBALS['model_calls'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
+check( false === strpos( $model, 'julia@' ) && false === strpos( $model, 'julia%40' ) && false === strpos( $model, 'jorge@' ) && false === strpos( $model, 'jorge%40' ) && false !== strpos( $model, 'j•••@dominio.test' ), 'H7: el correo completo que vio la persona en la tarjeta nunca pasó por el modelo' );
+// Un borrado largo, con muchas páginas de datos que se conservan: cada pasada sigue donde se quedó la anterior.
+$GLOBALS['order_pages'] = 70;
+$GLOBALS['erased']      = array();
+$GLOBALS['mails']       = array();
+$step = t_yes( t_ask( $NAME, array( 'action' => 'privacy_request_complete', 'request_id' => $r_a ) ) );
+$d    = $data();
+check( 'ok' === ( $step['status'] ?? '' ) && false === ( $d['terminado'] ?? null ) && 60 === count( $GLOBALS['erased'] ) && 'request-confirmed' === $status( $r_a ) && true === ( $d['se_quitaron_datos'] ?? null ) && array( '', 'Uno' ) === $GLOBALS['comments'][3] && array() === $GLOBALS['mails'], 'H7: una pasada de borrado tiene tope: dice que no terminó: ' . t_json( $d ) );
+$step = t_yes( t_ask( $NAME, array( 'action' => 'privacy_request_complete', 'request_id' => $r_a ) ) );
+$d    = $data();
+check( true === ( $d['terminado'] ?? null ) && 71 === count( $GLOBALS['erased'] ) && 'pedidos:60' === ( $GLOBALS['erased'][60] ?? '' ) && 'request-completed' === $status( $r_a ) && true === ( $d['se_quitaron_datos'] ?? null ) && true === ( $d['se_conservaron_datos'] ?? null ) && '' === get_post_meta( $r_a, '_digitalisimo_ai_erase_next', true ), 'H7: la segunda pasada sigue donde se quedó la primera, termina y recuerda lo que ya había quitado: ' . t_json( array( count( $GLOBALS['erased'] ), $d ) ) );
+unset( $GLOBALS['order_pages'] );
+
 /* ---------------- H8: terminar una exportación ---------------- */
 $GLOBALS['mails']    = array();
 $GLOBALS['exported'] = array();
 $r_exp  = $request( 304, 'export', 'confirmed', 'cliente@tienda.test' );
 $ev     = t_ask( $NAME, array( 'action' => 'privacy_request_complete', 'request_id' => $r_exp ), 'mándale sus datos' );
 $card   = t_card( $ev );
-check( $card && 'destructive' === $card['kind'] && true === $card['ack'] && false === $card['undo'] && 'Voy a reunir los datos personales de c•••@tienda.test que hay en tu sitio y a mandarle por correo un enlace para descargarlos. La solicitud queda terminada.' === $card['text'] && false !== strpos( (string) $card['final'], 'no se puede deshacer' ), 'H8: mandar los datos pide casilla y dice que va por correo: ' . t_json( $card ?: t_of( $ev, 'tool' ) ) );
-check( is_wp_error( t_unchecked( $ev ) ) && array() === $GLOBALS['exported'] && array() === $GLOBALS['mails'], 'H8: SIN la casilla no se reúne ni se manda nada' );
+check( $card && 'destructive' === $card['kind'] && true === $card['ack'] && false === $card['undo'] && 'Voy a reunir los datos personales de c•••@tienda.test que hay en tu sitio y a mandarle por correo un enlace para descargarlos. Es la solicitud número 304, pedida el 01/12/2026 08:00 y confirmada por la persona el ' . $when_1 . '. La solicitud queda terminada. Su correo completo está en «Ver detalles»: revisa que sea la persona correcta.' === $card['text'] && 'cliente@tienda.test' === ( array_column( $card['details'], 1, 0 )['Correo de la persona'] ?? '' ) && false !== strpos( (string) ( array_column( $card['details'], 1, 0 )['Verla en WordPress'] ?? '' ), 'export-personal-data.php?s=cliente%40tienda.test' ) && false !== strpos( (string) $card['final'], 'no se puede deshacer' ), 'H8: mandar los datos pide casilla y dice que va por correo: ' . t_json( $card ?: t_of( $ev, 'tool' ) ) );
+check( $card && true === $card['ack'] && $unchecked( $ev ) && array() === $GLOBALS['exported'] && array() === $GLOBALS['mails'] && 'request-confirmed' === $status( $r_exp ), 'H8: hubo tarjeta con casilla y, SIN marcarla, no se reúne ni se manda nada' );
 $step = t_yes( t_ask( $NAME, array( 'action' => 'privacy_request_complete', 'request_id' => $r_exp ) ) );
 $d    = $data();
 check( 'ok' === ( $step['status'] ?? '' ) && array( 'usuario:1', 'comentarios:1', 'comentarios:2' ) === $GLOBALS['exported'] && array( 'usuario:1', 'comentarios:1', 'comentarios:2' ) === $GLOBALS['export_pages'] && 3 === $GLOBALS['export_items'], 'H8: cada exportador, página por página, pasa por el filtro del núcleo: ' . t_json( array( $step, $GLOBALS['exported'] ) ) );
@@ -494,8 +543,8 @@ $step = t_yes( t_ask( $NAME, array( 'action' => 'privacy_request_complete', 'req
 $tx   = $seen();
 check( in_array( $step['status'] ?? '', array( 'unknown', 'error' ), true ) && false !== strpos( $tx, 'No pude terminar de armar la copia de los datos: WordPress dijo «El exportador no pudo leer los comentarios de c•••@tienda.test»' ) && false === strpos( $tx, 'cliente@' ), 'H9: un wp_send_json_error() dentro de un exportador da el motivo, sin el correo, y la prueba sigue viva: ' . $tx );
 check( 'request-confirmed' === $status( $r_dir ) && array() === $GLOBALS['mails'] && false !== strpos( $tx, 'se puede volver a intentar' ) && $clean() && false === apply_filters( 'wp_doing_ajax', false ), 'H9: la solicitud sigue confirmada, no salió ningún correo y no queda ningún filtro puesto' );
-$direct = t_mcp( $AB, array( 'action' => 'privacy_request_complete', 'request_id' => $r_dir ) );
-$direct = Digitalisimo_AI_Confirm::is_pending( $direct ) ? t_mcp( $AB, array( 'action' => 'privacy_request_complete', 'request_id' => $r_dir, 'confirm_code' => $direct['confirm_code'] ) ) : $direct;
+$direct = t_out( $AB, array( 'action' => 'privacy_request_complete', 'request_id' => $r_dir ) );
+$direct = Digitalisimo_AI_Confirm::is_pending( $direct ) ? t_out( $AB, array( 'action' => 'privacy_request_complete', 'request_id' => $r_dir, 'confirm_code' => $direct['confirm_code'] ) ) : $direct;
 check( is_wp_error( $direct ) && $ERR . 'core_stopped' === $direct->get_error_code() && 500 === $direct->get_error_data()['status'] && ! $T::not_applied( $direct ), 'H9: es un 500 con el prefijo de la herramienta (nunca «no se aplicó»)' );
 unset( $GLOBALS['exporter_dies'] );
 // El propio núcleo muere al mandar el correo del archivo.
@@ -516,8 +565,8 @@ check( 'ok' === ( $step['status'] ?? '' ) && 'request-completed' === $status( $r
 $comments = $GLOBALS['comments'];
 $ev       = t_ask( $NAME, array( 'action' => 'privacy_request_remove', 'request_id' => $r_fail ), 'quita esa solicitud' );
 $card     = t_card( $ev );
-check( $card && 'destructive' === $card['kind'] && true === $card['ack'] && false === $card['undo'] && 'Voy a quitar la solicitud de v•••@correo.test para borrar sus datos personales, que está fallida. No se borra ningún dato de la persona: sólo la solicitud.' === $card['text'], 'H10: quitar pide casilla y dice que no borra datos: ' . t_json( $card ?: t_of( $ev, 'tool' ) ) );
-check( is_wp_error( t_unchecked( $ev ) ) && 'request-failed' === $status( $r_fail ), 'H10: SIN la casilla la solicitud sigue ahí' );
+check( $card && 'destructive' === $card['kind'] && true === $card['ack'] && false === $card['undo'] && 'Voy a quitar la solicitud número 303, pedida el 01/12/2026 08:00, de v•••@correo.test para borrar sus datos personales, que está fallida. No se borra ningún dato de la persona: sólo la solicitud. Su correo completo está en «Ver detalles»: revisa que sea la persona correcta.' === $card['text'] && 'visitante@correo.test' === ( array_column( $card['details'], 1, 0 )['Correo de la persona'] ?? '' ), 'H10: quitar pide casilla y dice que no borra datos: ' . t_json( $card ?: t_of( $ev, 'tool' ) ) );
+check( $card && true === $card['ack'] && $unchecked( $ev ) && 'request-failed' === $status( $r_fail ), 'H10: hubo tarjeta con casilla y, SIN marcarla, la solicitud sigue ahí' );
 $step = t_yes( t_ask( $NAME, array( 'action' => 'privacy_request_remove', 'request_id' => $r_fail ) ) );
 check( 'ok' === ( $step['status'] ?? '' ) && null === $status( $r_fail ) && $comments === $GLOBALS['comments'] && false === strpos( t_json( t_sent() ), 'visitante@' ), 'H10: con la casilla se quita, sin tocar los datos de la persona: ' . t_json( $step ) );
 $ev = t_ask( $NAME, array( 'action' => 'privacy_request_remove', 'request_id' => $r_fail ) );
@@ -529,19 +578,29 @@ check( ! t_card( $ev ) && false !== strpos( t_error( $ev ), 'su request_id' ), '
 $GLOBALS['comments'][] = array( 'otra@correo.test', 'Segundo' );
 $r_mcp  = $request( 307, 'remove', 'confirmed', 'otra@correo.test' );
 $before = $snap();
-$first  = t_mcp( $AB, array( 'action' => 'privacy_request_complete', 'request_id' => $r_mcp ) );
+$first  = t_out( $AB, array( 'action' => 'privacy_request_complete', 'request_id' => $r_mcp ) );
 check( Digitalisimo_AI_Confirm::is_pending( $first ) && $before === $snap() && false !== strpos( (string) $first['text'], 'Voy a borrar los datos personales de o•••@correo.test' ) && false !== strpos( (string) $first['final'], 'para siempre' ), 'H11: por el MCP, borrar primero devuelve el aviso y un código, sin hacer nada: ' . t_json( is_wp_error( $first ) ? $first->get_error_message() : $first ) );
-$wrong = t_mcp( $AB, array( 'action' => 'privacy_request_remove', 'request_id' => $r_mcp, 'confirm_code' => $first['confirm_code'] ?? '' ) );
+$rows = is_array( $first ) ? array_column( $first['details'] ?? array(), 1, 0 ) : array();
+check( false !== strpos( (string) ( $first['text'] ?? '' ), 'Es la solicitud número 307, pedida el 01/12/2026 08:00' ) && false !== strpos( (string) $first['text'], 'Revisa en la pantalla de solicitudes de WordPress' ) && 'o•••@correo.test (completo en la pantalla de WordPress)' === ( $rows['Correo de la persona'] ?? '' ) && 'https://sitio.test/wp-admin/erase-personal-data.php?filter-status=request-confirmed' === ( $rows['Verla en WordPress'] ?? '' ) && false === strpos( json_encode( $first, JSON_UNESCAPED_SLASHES ), 'otra@' ) && false === strpos( json_encode( $first ), 'otra%40' ), 'H11: fuera del chat todo lo lee otro modelo: dice cuál solicitud es, pero el correo completo no sale ni en los detalles: ' . t_json( $rows ) );
+$wrong = t_out( $AB, array( 'action' => 'privacy_request_remove', 'request_id' => $r_mcp, 'confirm_code' => $first['confirm_code'] ?? '' ) );
 check( is_wp_error( $wrong ) && $before === $snap(), 'H11: el código de una cosa no sirve para otra' );
-$first  = t_mcp( $AB, array( 'action' => 'privacy_request_complete', 'request_id' => $r_mcp ) );
-$second = t_mcp( $AB, array( 'action' => 'privacy_request_complete', 'request_id' => $r_mcp, 'confirm_code' => $first['confirm_code'] ?? '' ) );
-check( is_array( $second ) && ! empty( $second['ok'] ) && true === $second['terminado'] && 'request-completed' === $status( $r_mcp ) && array( '', 'Hola' ) === $GLOBALS['comments'][2] && array( '', 'Segundo' ) === $GLOBALS['comments'][3] && false === strpos( t_json( $second ), 'otra@' ), 'H11: con el código, se hace: ' . t_json( is_wp_error( $second ) ? $second->get_error_message() : $second ) );
-$made = t_mcp( $AB, array( 'action' => 'privacy_request_create', 'type' => 'export', 'email' => 'otra@correo.test' ) );
-check( is_array( $made ) && ! empty( $made['ok'] ) && 'request-pending' === $status( $made['request_id'] ?? 0 ), 'H11: registrar, que se puede deshacer, va en una sola llamada' );
-$list = t_mcp( $AB, array( 'action' => 'privacy_requests', 'status' => 'pendiente' ) );
+$first  = t_out( $AB, array( 'action' => 'privacy_request_complete', 'request_id' => $r_mcp ) );
+$second = t_out( $AB, array( 'action' => 'privacy_request_complete', 'request_id' => $r_mcp, 'confirm_code' => $first['confirm_code'] ?? '' ) );
+check( is_array( $second ) && ! empty( $second['ok'] ) && true === $second['terminado'] && 'request-completed' === $status( $r_mcp ) && array( '', 'Hola' ) === $GLOBALS['comments'][2] && array( '', 'Segundo' ) === end( $GLOBALS['comments'] ) && false === strpos( t_json( $second ), 'otra@' ), 'H11: con el código, se hace: ' . t_json( is_wp_error( $second ) ? $second->get_error_message() : $second ) );
+// Registrar manda un correo a quien diga la llamada: por el MCP, segundo paso (en el chat basta su tarjeta: H6).
+$GLOBALS['mails'] = array();
+$before = $snap();
+$first  = t_out( $AB, array( 'action' => 'privacy_request_create', 'type' => 'export', 'email' => 'otra@correo.test' ) );
+check( Digitalisimo_AI_Confirm::is_pending( $first ) && $before === $snap() && array() === $of( 'otra@correo.test', 'export' ) && false !== strpos( (string) ( $first['text'] ?? '' ), 'Le va a llegar un correo' ) && true === ( $first['can_undo'] ?? null ), 'H11: por el MCP, registrar una solicitud con su correo de confirmación primero devuelve el aviso y un código: ni solicitud ni correo: ' . t_json( is_wp_error( $first ) ? $first->get_error_message() : $first ) );
+$made = t_out( $AB, array( 'action' => 'privacy_request_create', 'type' => 'export', 'email' => 'otra@correo.test', 'confirm_code' => $first['confirm_code'] ?? '' ) );
+check( is_array( $made ) && ! empty( $made['ok'] ) && 'request-pending' === $status( $made['request_id'] ?? 0 ) && array( array( 'confirma', 'otra@correo.test' ) ) === $GLOBALS['mails'], 'H11: con el código se registra y sale el correo: ' . t_json( is_wp_error( $made ) ? $made->get_error_message() : $made ) );
+$quiet = t_out( $AB, array( 'action' => 'privacy_request_create', 'type' => 'erase', 'email' => 'sincorreo@correo.test', 'send_confirmation' => false ) );
+check( is_array( $quiet ) && ! empty( $quiet['ok'] ) && 'request-confirmed' === $status( $quiet['request_id'] ?? 0 ) && 1 === count( $GLOBALS['mails'] ), 'H11: sin correo de confirmación no sale nada del sitio: va en una sola llamada (terminarla sí pide el segundo paso)' );
+wp_delete_post( $quiet['request_id'] ?? 0, true );
+$list = t_out( $AB, array( 'action' => 'privacy_requests', 'status' => 'pendiente' ) );
 check( is_array( $list ) && array( $made['request_id'] ) === array_column( $list['solicitudes'], 'request_id' ) && 'o•••@correo.test' === $list['solicitudes'][0]['correo'], 'H11: las lecturas, también con el correo tapado' );
-$bad = t_mcp( $AB, array( 'action' => 'privacy_request_create', 'type' => 'erase', 'email' => 'otra@correo.test', 'seal' => str_repeat( 'a', 64 ) ) );
-check( is_wp_error( $bad ) && $ERR . 'changed' === $bad->get_error_code() && array() === $of( 'otra@correo.test', 'remove_x' ) && 1 === count( array_filter( $GLOBALS['posts'], function ( $p ) { return 'user_request' === $p->post_type && 'request-pending' === $p->post_status; } ) ), 'H11: una huella que no corresponde no escribe' );
+$bad = t_out( $AB, array( 'action' => 'privacy_request_create', 'type' => 'erase', 'email' => 'otra@correo.test', 'send_confirmation' => false, 'seal' => str_repeat( 'a', 64 ) ) );
+check( is_wp_error( $bad ) && $ERR . 'changed' === $bad->get_error_code() && array( $r_mcp ) === $of( 'otra@correo.test', 'remove' ) && 1 === count( array_filter( $GLOBALS['posts'], function ( $p ) { return 'user_request' === $p->post_type && 'request-pending' === $p->post_status; } ) ), 'H11: una huella que no corresponde no escribe' );
 
 /* ---------------- H12: permisos ---------------- */
 $GLOBALS['user'] = 2;
@@ -579,7 +638,7 @@ foreach ( array(
 	$ev = t_ask( $NAME, $case[0] );
 	check( ! t_card( $ev ) && 'error' === t_status( $ev ) && false !== strpos( t_error( $ev ), $case[1] ) && $before === $snap(), 'H13: ' . $what . ' se rechaza diciendo lo válido, sin tarjeta: ' . t_error( $ev ) );
 }
-$err = t_mcp( $AB, array( 'action' => 'export', 'content' => 'recetario' ) );
+$err = t_out( $AB, array( 'action' => 'export', 'content' => 'recetario' ) );
 check( is_wp_error( $err ) && $ERR . 'content' === $err->get_error_code() && 400 === $err->get_error_data()['status'] && $T::not_applied( $err ), 'H13: sus errores llevan su prefijo y, en los 4xx, cuentan como «no se aplicó»' );
 $err = wp_get_ability( $AB )->check_permissions( array( 'action' => 'privacy_request_complete', 'request_id' => $made['request_id'] ) );
 check( is_wp_error( $err ) && $ERR . 'pending' === $err->get_error_code() && $T::not_applied( $err ) && 'request-pending' === $status( $made['request_id'] ), 'H13: la solicitud pendiente, por el MCP, es un error de plan: ni aviso ni código' );
