@@ -155,7 +155,7 @@ check( true === ( $meta['annotations']['destructive'] ?? null ), 'P1: anotada co
 $entry = $catalog['digitalisimo-ia/plugins'] ?? array( 'name' => '', 'annotations' => array(), 'schema' => array() );
 check( 'read' === Digitalisimo_AI_Assistant_Tools::kind( $entry, array( 'action' => 'list' ) ) && 'read' === Digitalisimo_AI_Assistant_Tools::kind( $entry, array( 'action' => 'search_directory' ) ) && 'destructive' === Digitalisimo_AI_Assistant_Tools::kind( $entry, array( 'action' => 'activate' ) ), 'P1: listar y buscar son lecturas; lo demás pasa por la tarjeta' );
 check( in_array( 'digitalisimo-ia/plugins', Digitalisimo_AI_Assistant_Ability::server_tools( array() ), true ), 'P1: el servidor MCP del sitio la ofrece' );
-check( false === strpos( (string) $ability()->get_description(), 'No desinstala ni borra' ) && false !== strpos( (string) $ability()->get_description(), 'Borrar complementos o temas, actualizar WordPress o todo lo pendiente junto: herramienta admin-system (grupo sistema).' ), 'P1: la descripción ya no dice que no borra: apunta a la herramienta de sistema, que sí' );
+check( false === strpos( (string) $ability()->get_description(), 'No desinstala ni borra' ) && false !== strpos( (string) $ability()->get_description(), 'Borrarlos, actualizar WordPress o todo junto: admin-system (grupo sistema).' ), 'P1: la descripción ya no dice que no borra: apunta a la herramienta de sistema, que sí' );
 list( , $card ) = $propose( array( 'action' => 'list' ), '¿qué tengo instalado?' );
 $data = $sent()['datos'] ?? array();
 $rows = array_column( $data['complementos'] ?? array(), null, 'nombre' );

@@ -458,19 +458,19 @@ final class Digitalisimo_AI_Assistant_Tools {
 		// La administración de WordPress (Digitalisimo_AI_Admin_Tool, D-0072): cada grupo, por el nombre de sus herramientas.
 		'ajustes'       => array(
 			'label'    => 'los ajustes de tu sitio',
-			'what'     => 'todos los demás ajustes de WordPress, perfil de usuarios y contraseñas de aplicación',
+			'what'     => 'los demás ajustes de WordPress, perfil y contraseñas de aplicación',
 			'prefixes' => array( 'digitalisimo-ia/admin-settings', 'digitalisimo-ia/admin-profile' ),
 			'ask'      => '/(?<![\p{L}])(?:ajustes?(?![\p{L}])|configuraci[oó]n|perfil|contrase[ñn]as? de aplicaci|avatar|idioma del sitio|correo de administraci)/iu',
 		),
 		'sistema'       => array(
 			'label'    => 'el mantenimiento de WordPress',
-			'what'     => 'borrar complementos y temas, actualizar WordPress y todo lo pendiente, exportar, importar, salud del sitio y datos personales',
+			'what'     => 'borrar complementos y temas, actualizar WordPress, exportar, importar, salud del sitio, datos personales',
 			'prefixes' => array( 'digitalisimo-ia/admin-system', 'digitalisimo-ia/admin-site-tools' ),
 			'ask'      => '/(?<![\p{L}])(?:versi[oó]n de wordpress|actuali[zc]\p{L}* (?:de )?(?:wordpress|todo)|actualizaciones|desinstal|(?:borr|elimin|quit)\p{L}* (?:el |la |un |una |ese |este |esos |los )?(?:complemento|plugin|tema(?![\p{L}]))|export\p{L}*|importa(?:r|ci[oó]n)?(?![\p{L}])|salud del sitio|datos personales)/iu',
 		),
 		'apariencia'    => array(
 			'label'    => 'las opciones de tu tema',
-			'what'     => 'opciones y CSS del tema; en temas de bloques, estilos y plantillas',
+			'what'     => 'opciones, CSS, estilos y plantillas del tema',
 			'prefixes' => array( 'digitalisimo-ia/admin-theme' ),
 			'ask'      => '/(?<![\p{L}])(?:css|personalizador|opciones del tema|estilos globales|plantillas? del tema|imagen de (?:cabecera|fondo))/iu',
 		),
