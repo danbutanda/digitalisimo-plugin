@@ -25,7 +25,8 @@
  *       conversación se arma sin tarjeta salvo lo delicado;
  *   W12 permisos: sin `edit_post`, sin permiso de diseño, página que no es del constructor; el prefijo de sus errores
  *       está en NOT_APPLIED_PREFIXES y ningún 4xx sale después de escribir.
- *   W13 un widget con su propia herramienta (dynamic-list); W14 los de WordPress puestos con el constructor (`wp`).
+ *   W13 un widget con su propia herramienta (dynamic-list); W14 los de WordPress puestos con el constructor (`wp`);
+ *   W15 los que muestran lo de otro complemento, los globales y la prueba de pintado como visitante.
  * Falla con el código de main 3ea26843 (IA Tools 1.0.113): la herramienta no existe. Uso: php tests/ia-assistant-widgets-pagina.php
  */
 $tool = 'page-widgets';
@@ -104,6 +105,7 @@ digi_pw_widget( 'gigante', 'Widget enorme', $adv + $many );
 \Elementor\Plugin::$instance->widgets_manager->types['e-heading'] = new Digi_PW_Atomic();
 
 /* ---------------- Las páginas ---------------- */
+if ( ! function_exists( 'wp_set_current_user' ) ) { function wp_set_current_user( $id ) { $GLOBALS['user'] = (int) $id; } }
 function w_page( $title, array $tree, $status = 'publish', $type = 'page' ) {
 	$id = wp_insert_post( array( 'post_type' => $type, 'post_status' => $status, 'post_title' => $title ) );
 	$GLOBALS['meta'][ $id ]['_elementor_edit_mode'] = 'builder';
@@ -604,5 +606,24 @@ $ev  = t_ask( $NAME, array( 'action' => 'configure', 'post_id' => $inicio, 'elem
 t_yes( $ev );
 $now = w_find( w_tree( $inicio ), $one[0] )['settings']['wp'] ?? array();
 check( 'Novedades' === ( $now['title'] ?? '' ) && 5 === (int) ( $now['number'] ?? 0 ), 'W14: cambiar un campo deja los demás como estaban: ' . json_encode( $now ) );
+
+/* ---------------- W15: lo que depende de otro complemento, los globales y la prueba como visitante ---------------- */
+digi_pw_widget( 'bdt-contact-form-7', 'Contact Form 7', $adv );
+$was = w_raw( $inicio );
+$r   = $raw( array( 'action' => 'add', 'post_id' => $inicio, 'widget_type' => 'bdt-contact-form-7' ) );
+check( 'digitalisimo_ia_page_widgets_needs' === w_code( $r ) && false !== strpos( w_msg( $r ), 'complemento Contact Form 7' ) && $was === w_raw( $inicio ), 'W15: un widget que muestra lo de otro complemento no se pone si falta, y se dice cuál: ' . w_msg( $r ) );
+$GLOBALS['options']['active_plugins'] = array( 'contact-form-7/wp-contact-form-7.php' );
+check( ! isset( $run( array( 'action' => 'get', 'widget_type' => 'bdt-contact-form-7' ) )['necesita'] ), 'W15: con el complemento activo, no falta nada' );
+unset( $GLOBALS['options']['active_plugins'] );
+$r = $raw( array( 'action' => 'add', 'post_id' => $inicio, 'widget_type' => 'global' ) );
+check( 'digitalisimo_ia_page_widgets_not_widget' === w_code( $r ) && false !== strpos( w_msg( $r ), 'Widgets globales' ), 'W15: un widget global se explica: ' . w_msg( $r ) );
+digi_pw_widget( 'resenas', 'Reseñas', $adv );
+$GLOBALS['pw_render']['resenas'] = function () { return get_current_user_id() ? '<p>Configura tu clave</p>' : ''; };
+$GLOBALS['product'] = 'el de antes';
+$me = get_current_user_id();
+$ev = t_ask( $NAME, array( 'action' => 'add', 'post_id' => $inicio, 'widget_type' => 'resenas' ), 'pon las reseñas' );
+check( false !== strpos( (string) ( t_card( $ev )['text'] ?? '' ), 'sale vacío' ), 'W15: lo que sólo ve quien administra no cuenta: se prueba como visitante: ' . ( t_card( $ev )['text'] ?? 'sin tarjeta' ) );
+check( $me === get_current_user_id() && 'el de antes' === $GLOBALS['product'], 'W15: y al terminar vuelven el usuario y el producto que había' );
+unset( $GLOBALS['product'] );
 
 echo "OK: $checks comprobaciones\n";

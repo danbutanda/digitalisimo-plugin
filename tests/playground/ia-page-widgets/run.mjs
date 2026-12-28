@@ -151,7 +151,7 @@ if ( modes.includes( 'barrido' ) ) {
 		}
 		let got = [];
 		for ( const one of list ) {
-			got = got.concat( await sweep( [ one ] ) );
+			got = got.concat( ( await sweep( [ one ] ) ).map( ( row ) => ( { ...row, sola: true } ) ) );
 		}
 		return got;
 	};
@@ -221,12 +221,90 @@ if ( modes.includes( 'barrido' ) ) {
 		}
 		console.log( `barrido: ${ rows.length }/${ names.length } (${ rows.filter( ( x ) => x.fail ).length } con falla) ${ Math.round( ( Date.now() - started ) / 1000 ) } s` );
 	}
+	// Lo que la herramienta se niega a poner diciendo qué falta (otro complemento, una plantilla…) no es un widget que
+	// falle ni uno que pase: va aparte.
+	for ( const row of rows ) {
+		const no = String( row.fail || '' ).match( /^(?:crear|esquema): (needs|not_widget): (.*)$/s );
+		if ( no ) {
+			row.niega = no[ 2 ];
+			row.fail = '';
+		}
+	}
+	// Segunda vuelta, para los que en una página corriente no pintan nada (o sólo su caja): con el contenido que una
+	// persona les pondría y, si hace falta, pintados donde van (ficha de producto, tienda, entrada, blog). Se dice aparte.
+	const places = { '': 'página corriente', producto: 'ficha de producto', tienda: 'archivo de la tienda', entrada: 'entrada', blog: 'archivo del blog' };
+	const blank = rows.filter( ( row ) => ! row.niega && ( /^no pinta nada/.test( row.fail || '' ) || ( ! row.fail && row.empty ) ) );
+	const drawn = async ( list ) => {
+		for ( const ctx of Object.keys( places ) ) {
+			let left = list.filter( ( row ) => row.p2 && ! row.lugar );
+			// Primero juntas; si la petición se cae (memoria), una por una.
+			const groups = [ left ];
+			while ( groups.length ) {
+				left = groups.shift();
+				if ( ! left.length ) {
+					continue;
+				}
+				const got = await page( `/?digi_pw_pages=${ left.map( ( row ) => row.p2.post ).join( ',' ) }&ctx=${ ctx }&t=${ token }`, '__lugar__' );
+				if ( got.status !== 200 || ! got.html.includes( '<!--digi-pw:end-->' ) ) {
+					if ( left.length > 1 ) {
+						groups.push( ...left.map( ( row ) => [ row ] ) );
+					} else {
+						left[ 0 ].lugar_error = `${ places[ ctx ] }: la petición no llegó entera (${ got.status })`;
+					}
+					continue;
+				}
+				for ( const row of left ) {
+					const from = got.html.indexOf( `<!--digi-pw:${ row.p2.post }-->` );
+					const probe = { el: row.p2.el };
+					look( probe, from >= 0 ? got.html.slice( from, got.html.indexOf( '<!--digi-pw:', from + 10 ) ) : '' );
+					if ( ! probe.fail && ! probe.empty ) {
+						row.lugar = places[ ctx ];
+					} else if ( ! /^no pinta nada/.test( probe.fail || 'no pinta nada' ) ) {
+						row.lugar_error = probe.fail;
+					}
+				}
+			}
+		}
+	};
+	for ( const fabrica of [ 0, 1 ] ) {
+		const list = blank.filter( ( row ) => ! row.lugar );
+		for ( let i = 0; i < list.length; i += 10 ) {
+			const part = list.slice( i, i + 10 );
+			const ask = async ( which ) => {
+				const res = await api( '/lugar', { widgets: which.map( ( row ) => row.name ), fabrica } );
+				for ( const got of res.rows || [] ) {
+					const row = which.find( ( x ) => x.name === got.name );
+					row.p2 = got.post ? got : null;
+					row.p2_error = got.error;
+					if ( ! fabrica ) {
+						row.puse = got.puse;
+					}
+				}
+				if ( ! res.rows && which.length > 1 ) {
+					for ( const row of which ) {
+						await ask( [ row ] );
+					}
+				}
+			};
+			await ask( part );
+			await drawn( part );
+			console.log( `segunda vuelta${ fabrica ? ' (de fábrica)' : ' (con contenido)' }: ${ Math.min( i + 10, list.length ) }/${ list.length }; se ven ${ blank.filter( ( row ) => row.lugar ).length }` );
+		}
+	}
+	for ( const row of blank ) {
+		if ( row.lugar ) {
+			row.primera = row.fail || 'sólo su caja, sin nada visible';
+			row.fail = '';
+			row.empty = false;
+		}
+		delete row.p2;
+	}
 	// Los errores de PHP de cada página pública, sin los que ya salen en una página cualquiera del sitio.
 	const front = {};
 	const basic = new Set();
 	for ( const line of fs.existsSync( errors ) ? fs.readFileSync( errors, 'utf8' ).split( '\n' ) : [] ) {
 		const [ who, text ] = line.split( '\t' );
-		if ( who === '__base__' || who === '__lote__' ) {
+		if ( who === '__base__' || who === '__lote__' || who === '__lugar__' ) {
 			basic.add( text );
 		} else if ( who && text ) {
 			( front[ who ] = front[ who ] || new Set() ).add( text );
@@ -252,13 +330,17 @@ if ( modes.includes( 'barrido' ) ) {
 	for ( const row of rows ) {
 		row.php = ( row.php || [] ).filter( ( e ) => ! noise.has( e ) );
 		row.front = [ ...( front[ row.name ] || [] ), ...( front[ 'page:' + row.post ] || [] ) ].filter( ( e ) => ! basic.has( e ) && ! loud.has( e ) );
-		const bad = [ ...row.php, ...row.front ];
+		// Varios widgets pesados en una misma petición agotan la memoria del arnés; repetido solo, cuenta lo que hizo solo.
+		const tight = ( e ) => row.sola && /Allowed memory size/.test( e );
+		row.memoria_en_lote = [ ...row.php, ...row.front ].some( tight );
+		const bad = [ ...row.php, ...row.front ].filter( ( e ) => ! tight( e ) );
 		row.deprecated = bad.filter( ( e ) => ! serious( e ) ).length;
-		if ( ! row.fail && bad.some( serious ) ) {
+		if ( ! row.fail && ! row.niega && bad.some( serious ) ) {
 			row.fail = 'aviso de PHP: ' + bad.filter( serious )[ 0 ].slice( 0, 220 );
 		}
 	}
-	const ok = rows.filter( ( x ) => ! x.fail );
+	const ok = rows.filter( ( x ) => ! x.fail && ! x.niega );
+	const no = rows.filter( ( x ) => ! x.fail && x.niega );
 	const bad = rows.filter( ( x ) => x.fail );
 	const reason = ( x ) => x.fail.split( /[:(]/ )[ 0 ].trim() + ( /SIN aviso/.test( x.fail ) ? ' (sin aviso)' : /lo avisó/.test( x.fail ) ? ' (avisado)' : '' );
 	const groups = {};
@@ -280,10 +362,13 @@ if ( modes.includes( 'barrido' ) ) {
 	md.push( `Widgets registrados: ${ all.length } (${ atomic } atómicos, ${ all.length - atomic - names.length } fuera de este barrido, ${ names.length } probados).`, '' );
 	md.push( '| Resultado | Widgets |', '|---|---|' );
 	md.push( `| Pasan todo (esquema, crear, deshacer idéntico, un ajuste de cada tipo, duplicar, mover, quitar, página pública sin errores de PHP y con la pieza) | ${ ok.length } |` );
-	md.push( `| … de ellos, la pieza sale pero sin nada visible (depende de datos o de la página donde va) | ${ ok.filter( ( x ) => x.empty ).length } |` );
+	md.push( `| … de ellos, se ven en una página corriente con un ajuste cambiado de cada tipo | ${ ok.filter( ( x ) => ! x.lugar && ! x.empty ).length } |` );
+	md.push( `| … de ellos, se ven sólo con su contenido puesto o en el lugar donde van (segunda vuelta) | ${ ok.filter( ( x ) => x.lugar ).length } |` );
+	md.push( `| … de ellos, sale su caja pero sin nada visible tampoco en la segunda vuelta | ${ ok.filter( ( x ) => x.empty ).length } |` );
 	md.push( `| … de ellos, con avisos «Deprecated» de PHP (no cuentan como falla) | ${ ok.filter( ( x ) => x.deprecated ).length } |` );
 	md.push( `| … de ellos, ocultos en el panel del editor | ${ ok.filter( ( x ) => x.hidden ).length } |` );
 	md.push( `| … recién puestos con sus valores de fábrica: se ven / sale su caja vacía / no pintan nada | ${ rows.filter( ( x ) => x.de_fabrica === 'visible' ).length } / ${ rows.filter( ( x ) => x.de_fabrica === 'vacia' ).length } / ${ rows.filter( ( x ) => x.de_fabrica === 'no_sale' ).length } |` );
+	md.push( `| No se ponen, y la herramienta dice qué falta (otro complemento) o que no son una pieza | ${ no.length } |` );
 	md.push( `| Fallan | ${ bad.length } |`, '' );
 	md.push( '## Fallas, por motivo', '' );
 	for ( const [ why, list ] of Object.entries( groups ).sort( ( a, b ) => b[ 1 ].length - a[ 1 ].length ) ) {
@@ -293,6 +378,17 @@ if ( modes.includes( 'barrido' ) ) {
 		}
 		md.push( '' );
 	}
+	md.push( '## Los que se ven con su contenido o en su lugar', '' );
+	for ( const [ where ] of Object.entries( Object.groupBy( ok.filter( ( x ) => x.lugar ), ( x ) => x.lugar ) ) ) {
+		const list = ok.filter( ( x ) => x.lugar === where );
+		md.push( `- ${ where } (${ list.length }): ${ list.map( ( x ) => x.name ).join( ', ' ) }` );
+	}
+	md.push( '', '## Sale su caja, sin nada visible', '', ok.filter( ( x ) => x.empty ).map( ( x ) => x.name ).join( ', ' ) || 'ninguno', '' );
+	md.push( '## No se ponen, y se dice por qué', '' );
+	for ( const [ why, list ] of Object.entries( Object.groupBy( no, ( x ) => x.niega.replace( /^No lo puse: /, '' ).slice( 0, 160 ) ) ) ) {
+		md.push( `- ${ why } (${ list.length }): ${ list.map( ( x ) => x.name ).join( ', ' ) }` );
+	}
+	md.push( '' );
 	md.push( '## Tipos de control cambiados (en cuántos widgets)', '', Object.entries( types ).sort( ( a, b ) => b[ 1 ] - a[ 1 ] ).map( ( [ k, n ] ) => `${ k } ${ n }` ).join( ', ' ), '' );
 	md.push( '## Tipos de control que el barrido no supo cambiar (en cuántos widgets)', '', Object.entries( untested ).sort( ( a, b ) => b[ 1 ] - a[ 1 ] ).map( ( [ k, n ] ) => `${ k } ${ n }` ).join( ', ' ) || 'ninguno', '' );
 	md.push( `Esquema más pesado: ${ Math.max( 0, ...rows.map( ( x ) => x.schema?.max_bytes || 0 ) ) } bytes por parte; el widget con más ajustes: ${ Math.max( 0, ...rows.map( ( x ) => x.schema?.reales || 0 ) ) }. Cambios delicados que pidieron el segundo paso: ${ rows.filter( ( x ) => x.two_step ).length }. Páginas pedidas también por su dirección pública, con el tema: ${ singles } (las demás se pintan por lotes con el mismo método del constructor). Avisos de PHP del entorno, iguales en casi todas las páginas y no contados: ${ [ ...noise, ...loud, ...basic ].length }. Tiempo: ${ Math.round( ( Date.now() - started ) / 1000 ) } s.` );
@@ -302,7 +398,7 @@ if ( modes.includes( 'barrido' ) ) {
 	fs.writeFileSync( `${ out }/barrido-${ kind }.json`, JSON.stringify( rows, null, 1 ) );
 	fs.writeFileSync( `${ out }/barrido-${ kind }.md`, md.join( '\n' ) + '\n' );
 	fs.rmSync( partial, { force: true } );
-	console.log( `barrido (${ kind }): ${ ok.length } de ${ names.length } pasan; ${ bad.length } fallan. Tabla: ${ out }/barrido-${ kind }.md` );
+	console.log( `barrido (${ kind }): ${ ok.length } de ${ names.length } pasan; ${ no.length } no se ponen y se dice por qué; ${ bad.length } fallan. Tabla: ${ out }/barrido-${ kind }.md` );
 	for ( const [ why, list ] of Object.entries( groups ) ) {
 		console.log( `  ${ why }: ${ list.length } (p. ej. ${ list.slice( 0, 3 ).map( ( x ) => x.name ).join( ', ' ) })` );
 	}

@@ -1590,7 +1590,7 @@ poner ni configurar. Diseño (esta sección se escribió antes de programar; lo 
   secciones como piezas (se crean sólo como envoltorio de un widget); insertar un widget global existente en otra
   página; el grupo `seo` a pedido (liberaría otros 21 000 caracteres en todos los sitios).
 
-Pruebas: `tests/ia-assistant-widgets-pagina.php` (W1–W14, con un constructor simulado en
+Pruebas: `tests/ia-assistant-widgets-pagina.php` (W1–W15, con un constructor simulado en
 `tests/ia-assistant-agent/elementor-widgets.php`; el nombre `ia-assistant-widgets.php` ya era de las barras laterales
 del tema) y, con WordPress, el constructor y WooCommerce de verdad, `tests/playground/ia-page-widgets.sh`.
 

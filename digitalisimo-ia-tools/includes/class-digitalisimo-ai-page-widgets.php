@@ -83,6 +83,41 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 	const ROUTES = array(
 		'digitalisimo-posts' => array( 'digitalisimo-ia/dynamic-list', 'Para poner «lo último» o las últimas de una categoría (se actualiza sola) o cambiar tarjetas hechas a mano por una lista, usa %s: la deja armada. Con esta herramienta, sólo cuando haga falta un lugar exacto (after, before, inside) u otros ajustes suyos, y para moverla, duplicarla o quitarla.' ),
 	);
+	/**
+	 * Widgets que muestran lo de otro complemento: patrón del tipo => [nombre, parte de la carpeta del complemento, clases,
+	 * funciones o constantes que delatan que está activo]. Sin él sólo sale un hueco o un aviso, así que se dice antes.
+	 * Filtro `digitalisimo_ai_page_widgets_plugins`.
+	 */
+	const PLUGINS = array(
+		'/(^|-)acf(-|$)/'                   => array( 'Advanced Custom Fields', 'advanced-custom-fields', array( 'ACF', 'acf' ) ),
+		'/(^|-)(edd|easy-digital)(-|$)/'    => array( 'Easy Digital Downloads', 'easy-digital-downloads', array( 'Easy_Digital_Downloads', 'EDD' ) ),
+		'/(^|-)charitable(-|$)/'            => array( 'Charitable', 'charitable', array( 'Charitable' ) ),
+		'/(^|-)contact-form-7(-|$)/'        => array( 'Contact Form 7', 'contact-form-7', array( 'WPCF7' ) ),
+		'/(^|-)everest-forms(-|$)/'         => array( 'Everest Forms', 'everest-forms', array( 'EverestForms', 'EVF' ) ),
+		'/(^|-)fluent-forms(-|$)/'          => array( 'Fluent Forms', 'fluentform', array( 'FLUENTFORM' ) ),
+		'/(^|-)formidable-forms(-|$)/'      => array( 'Formidable Forms', 'formidable', array( 'FrmForm' ) ),
+		'/(^|-)forminator-forms(-|$)/'      => array( 'Forminator', 'forminator', array( 'Forminator' ) ),
+		'/(^|-)give(-|$)/'                  => array( 'GiveWP', 'give', array( 'Give' ) ),
+		'/(^|-)gravity-forms?(-|$)/'        => array( 'Gravity Forms', 'gravityforms', array( 'GFForms' ) ),
+		'/(^|-)instagram-feed(-|$)/'        => array( 'Smash Balloon Instagram Feed', 'instagram-feed', array( 'SBIVER' ) ),
+		'/(^|-)layer-slider(-|$)/'          => array( 'LayerSlider', 'layerslider', array( 'LS_PLUGIN_VERSION' ) ),
+		'/(^|-)mailchimp-for-wp(-|$)/'      => array( 'MC4WP', 'mailchimp-for-wp', array( 'MC4WP_VERSION' ) ),
+		'/(^|-)ninja-forms?(-|$)/'          => array( 'Ninja Forms', 'ninja-forms', array( 'Ninja_Forms' ) ),
+		'/(^|-)quform(-|$)/'                => array( 'Quform', 'quform', array( 'Quform' ) ),
+		'/(^|-)revolution-slider(-|$)/'     => array( 'Slider Revolution', 'revslider', array( 'RevSliderFront', 'RevSlider' ) ),
+		'/(^|-)tablepress(-|$)/'            => array( 'TablePress', 'tablepress', array( 'TablePress' ) ),
+		'/(^|-)the-newsletter(-|$)/'        => array( 'Newsletter', 'newsletter', array( 'Newsletter' ) ),
+		'/(^|-)we-forms?(-|$)/'             => array( 'weForms', 'weforms', array( 'WeForms' ) ),
+		'/(^|-)wp-forms(-|$)/'              => array( 'WPForms', 'wpforms', array( 'WPFORMS_VERSION' ) ),
+		'/(^|-)wpdatatables?(-|$)/'         => array( 'wpDataTables', 'wpdatatables', array( 'WDT_ROOT_PATH' ) ),
+		'/(^|-)fooevents(-|$)/'             => array( 'FooEvents', 'fooevents', array( 'FooEvents' ) ),
+		'/(^|-)bbpress(-|$)/'               => array( 'bbPress', 'bbpress', array( 'bbPress' ) ),
+		'/(^|-)buddypress(-|$)/'            => array( 'BuddyPress', 'buddypress', array( 'BuddyPress' ) ),
+		'/(^|-)download-monitor(-|$)/'      => array( 'Download Monitor', 'download-monitor', array( 'WP_DLM', 'DLM_VERSION' ) ),
+		'/(^|-)the-events-calendar(-|$)/'   => array( 'The Events Calendar', 'the-events-calendar', array( 'Tribe__Events__Main' ) ),
+		'/(^|-)learnpress(-|$)/'            => array( 'LearnPress', 'learnpress', array( 'LearnPress' ) ),
+		'/(^|-)tutor-lms(-|$)/'             => array( 'Tutor LMS', 'tutor', array( 'TUTOR_VERSION' ) ),
+	);
 	/** Lo que el constructor registra entre los widgets sin ser una pieza: los ajustes comunes y la sección interior. */
 	const PSEUDO = array( 'common', 'common-base', 'common-optimized', 'inner-section' );
 	const ATOMIC_HINT = 'Ese es un elemento del constructor nuevo (atómico): se crea con elementor/build-composition y se cambia, mueve, duplica o quita con elementor/manage-elements (su esquema, con elementor/get-widget-schema).';
@@ -737,6 +772,9 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		if ( in_array( $type, self::PSEUDO, true ) ) {
 			return self::error( 'not_widget', '«' . self::clip( $type ) . '» no es una pieza que se ponga en una página: es ' . ( 'inner-section' === $type ? 'una sección interior (estructura)' : 'el grupo de ajustes comunes a todos los widgets' ) . '. Aquí se ponen widgets (action list da los de este sitio).' );
 		}
+		if ( in_array( $type, array( 'global', 'digitalisimo-global' ), true ) ) {
+			return self::error( 'not_widget', '«' . self::clip( $type ) . '» es una copia enlazada de un widget global: sus ajustes viven en su plantilla (Plantillas → Widgets globales) y se cambian ahí. Aquí todavía no se inserta una copia nueva; se puede poner el mismo widget con esos ajustes, sin enlazar.' );
+		}
 		$widget = self::widget( $type );
 		if ( ! $widget ) {
 			$plugin = self::plugin();
@@ -1115,6 +1153,12 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		if ( $shop && ! class_exists( 'WooCommerce' ) ) {
 			$missing[] = 'Es un widget de tienda y este sitio no tiene la tienda (WooCommerce) activa.';
 		}
+		foreach ( (array) apply_filters( 'digitalisimo_ai_page_widgets_plugins', self::PLUGINS ) as $pattern => $need ) {
+			if ( is_array( $need ) && @preg_match( (string) $pattern, $type ) && ! self::has_plugin( (string) ( $need[1] ?? '' ), (array) ( $need[2] ?? array() ) ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+				$missing[] = 'Muestra lo del complemento ' . (string) $need[0] . ', y este sitio no lo tiene activo: sin él sólo sale un hueco o un aviso.';
+				break;
+			}
+		}
 		// Un menú del sitio: sin ninguno, el control ni siquiera ofrece opciones (el widget lo cambia por un aviso).
 		if ( isset( $controls['menu'] ) && is_array( $controls['menu'] ) && ( Digitalisimo_AI_Widget_Schema::is_ui( $controls['menu'] ) || ( in_array( (string) ( $controls['menu']['type'] ?? '' ), array( 'select', 'select2' ), true ) && ! Digitalisimo_AI_Widget_Schema::options( $controls['menu'] ) ) ) && function_exists( 'wp_get_nav_menus' ) && ! wp_get_nav_menus() ) {
 			$missing[] = 'Necesita un menú y este sitio no tiene ninguno: créalo primero (digitalisimo-ia/menus).';
@@ -1164,6 +1208,22 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		return array( 'missing' => array_values( array_filter( array_map( 'strval', (array) ( $out['missing'] ?? array() ) ), 'strlen' ) ), 'notes' => array_values( array_filter( array_map( 'strval', (array) ( $out['notes'] ?? array() ) ), 'strlen' ) ) );
 	}
 
+	/** ¿Está activo un complemento? Por una clase, función o constante suya, o por su carpeta. */
+	private static function has_plugin( $folder, array $signs ) {
+		foreach ( $signs as $sign ) {
+			if ( class_exists( (string) $sign ) || function_exists( (string) $sign ) || defined( (string) $sign ) ) {
+				return true;
+			}
+		}
+		$active = array_merge( (array) get_option( 'active_plugins', array() ), function_exists( 'is_multisite' ) && is_multisite() ? array_keys( (array) get_site_option( 'active_sitewide_plugins', array() ) ) : array() );
+		foreach ( $active as $file ) {
+			if ( '' !== $folder && 0 === strpos( (string) $file, $folder ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	/**
 	 * Pinta el widget en seco con esos ajustes: '' si saca algo, o el aviso (sale vacío, o falló). Nunca tumba el cambio:
 	 * un widget que necesita la página real (el producto, la entrada) sale vacío aquí y bien en su lugar.
@@ -1184,27 +1244,47 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		if ( ! $plugin || ! isset( $plugin->elements_manager ) || ! method_exists( $plugin->elements_manager, 'create_element_instance' ) || ! apply_filters( 'digitalisimo_ai_page_widgets_dry_render', true, $node ) ) {
 			return '';
 		}
-		$level = ob_get_level();
+		$level    = ob_get_level();
+		$switched = false;
+		// Como lo vería un visitante: a quien administra, varios widgets le pintan avisos («configura tu clave») que nadie más
+		// ve, y uno de producto pintado antes en esta petición deja su producto puesto.
+		$user    = get_current_user_id();
+		$product = $GLOBALS['product'] ?? null;
+		unset( $GLOBALS['product'] );
+		$back = function () use ( $user, $product ) {
+			if ( get_current_user_id() !== $user ) {
+				wp_set_current_user( $user );
+			}
+			if ( null !== $product ) {
+				$GLOBALS['product'] = $product; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+			} else {
+				unset( $GLOBALS['product'] );
+			}
+		};
 		try {
 			$doc = $plugin->documents->get( (int) $post_id, false );
 			if ( $doc && method_exists( $plugin->documents, 'switch_to_document' ) ) {
 				$plugin->documents->switch_to_document( $doc );
+				$switched = true;
 			}
 			$element = $plugin->elements_manager->create_element_instance( $node );
 			if ( ! $element ) {
 				return '';
 			}
 			ob_start();
+			wp_set_current_user( 0 );
 			$element->print_element();
 			$html = (string) ob_get_clean();
-			if ( $doc && method_exists( $plugin->documents, 'restore_document' ) ) {
-				$plugin->documents->restore_document();
-			}
 		} catch ( \Throwable $e ) {
 			while ( ob_get_level() > $level ) {
 				ob_end_clean();
 			}
 			return 'Al pintarlo de prueba falló (' . self::clip( $e->getMessage(), 120 ) . '): revísalo en la vista previa.';
+		} finally {
+			if ( $switched && method_exists( $plugin->documents, 'restore_document' ) ) {
+				$plugin->documents->restore_document();
+			}
+			$back();
 		}
 		// Sólo su contenido: la envoltura (`elementor-widget-container`) sale siempre.
 		$inner = (string) preg_replace( '#<(script|style)\b.*?</\1>#is', '', $html );
