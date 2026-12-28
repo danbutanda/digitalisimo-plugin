@@ -469,9 +469,36 @@ final class Digitalisimo_AI_Content_Edit extends Digitalisimo_AI_Content_Tool {
 		return array_values( array_map( function ( $v ) { return function_exists( 'maybe_unserialize' ) ? maybe_unserialize( $v ) : $v; }, $raw ) );
 	}
 
+	/**
+	 * ¿El nombre del campo dice que guarda una clave? Lo que ya sabe el Asistente (Tools::is_secret(), nombres en
+	 * inglés) y los nombres en español: «clave», «contraseña», «llave», «secreto», «credencial», «licencia», «pin»,
+	 * «cvv» como palabra del nombre. «palabra_clave» (la del SEO) no es un secreto.
+	 */
+	private static function secret_field( $key ) {
+		$key = (string) $key;
+		if ( Digitalisimo_AI_Assistant_Tools::is_secret( $key ) ) {
+			return true;
+		}
+		$plain = strtolower( (string) preg_replace( '/([a-z])([A-Z])/', '$1_$2', strtr( $key, array( 'ñ' => 'n', 'Ñ' => 'n', 'á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u' ) ) ) );
+		$plain = (string) preg_replace( '/(^|[^a-z0-9])palabras?[^a-z0-9]*claves?($|[^a-z0-9])/', '$1$2', $plain );
+		return (bool) preg_match( '/(^|[^a-z0-9])(claves?|contrasenas?|llaves?|secretos?|credencial(es)?|licencias?|licen[cs]e|pin|cvv|pwd)($|[^a-z0-9])/', $plain );
+	}
+
+	/** ¿El valor tiene forma de clave (la de un proveedor, o una cadena larga sin espacios con letras y números)? */
+	private static function secret_value( $value ) {
+		if ( ! is_scalar( $value ) ) {
+			return false;
+		}
+		$value = (string) $value;
+		if ( Digitalisimo_AI_Assistant_Tools::scrub( $value ) !== $value ) {
+			return true;
+		}
+		return (bool) preg_match( '/^(?=[^\s]*[A-Za-z])(?=[^\s]*[0-9])[A-Za-z0-9_\-\.=+\/]{32,}$/', $value ) && ! preg_match( '#^(https?:)?//|^[\w.\-]+/[\w.\-/]+\.[a-z0-9]{2,5}$#i', $value );
+	}
+
 	/** ¿Se puede tocar ese campo por aquí? '' o el porqué. `$cap`: edit_post_meta, add_post_meta o delete_post_meta. */
 	private static function field_block( $post, $key, $cap = 'edit_post_meta' ) {
-		if ( Digitalisimo_AI_Assistant_Tools::is_secret( $key ) ) {
+		if ( self::secret_field( $key ) ) {
 			return 'El campo «' . self::clip( $key, 60 ) . '» guarda una clave o un dato secreto: no lo leo ni lo cambio desde aquí.';
 		}
 		// Un campo interno sólo se toca si quien lo registró dijo quién puede (como en el editor); si no, nadie, tampoco
@@ -498,6 +525,10 @@ final class Digitalisimo_AI_Content_Edit extends Digitalisimo_AI_Content_Tool {
 				continue;
 			}
 			$values = self::field_values( (int) $post->ID, $key );
+			if ( array_filter( $values, array( __CLASS__, 'secret_value' ) ) ) {
+				++$hidden; // Un valor con forma de clave no sale, se llame como se llame el campo.
+				continue;
+			}
 			$shown  = array_map( function ( $v ) { return is_scalar( $v ) ? Digitalisimo_AI_Assistant_Tools::clip( (string) $v, 300 ) : '(dato con varias partes, de otro complemento)'; }, $values );
 			$out[]  = array( 'campo' => $key, 'valor' => 1 === count( $shown ) ? $shown[0] : $shown );
 			if ( count( $out ) >= 100 ) {
@@ -525,6 +556,9 @@ final class Digitalisimo_AI_Content_Edit extends Digitalisimo_AI_Content_Tool {
 		$why  = self::field_block( $post, $key, $delete ? 'delete_post_meta' : ( $have ? 'edit_post_meta' : 'add_post_meta' ) );
 		if ( '' !== $why ) {
 			return self::error( 'field_blocked', $why . ' No cambié nada.', 403 );
+		}
+		if ( array_filter( $have, array( __CLASS__, 'secret_value' ) ) || ( ! $delete && self::secret_value( $input['value'] ?? null ) ) ) {
+			return self::error( 'field_blocked', 'El campo «' . self::clip( $key, 60 ) . '» guarda o guardaría algo con forma de clave: las claves no se leen ni se escriben desde aquí. No cambié nada.', 403 );
 		}
 		$plan = array( 'action' => $action, 'post' => $post, 'key' => $key, 'have' => $have );
 		if ( $delete ) {

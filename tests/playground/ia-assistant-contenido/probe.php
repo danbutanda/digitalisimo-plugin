@@ -35,18 +35,8 @@ register_shutdown_function(
 	}
 );
 
-/* Un tema clásico mínimo con dos áreas de widgets y dos lugares de menú, y un tipo de contenido propio. */
-$theme = WP_CONTENT_DIR . '/themes/clasico-de-prueba';
-wp_mkdir_p( $theme );
-file_put_contents( $theme . '/style.css', "/*\nTheme Name: Clásico de prueba\n*/" );
-file_put_contents( $theme . '/index.php', '<?php wp_head(); if ( have_posts() ) { the_post(); the_content(); } dynamic_sidebar( "lateral" ); wp_footer();' );
-file_put_contents( $theme . '/functions.php', '<?php add_action( "widgets_init", function () { register_sidebar( array( "name" => "Barra lateral", "id" => "lateral" ) ); register_sidebar( array( "name" => "Pie", "id" => "pie" ) ); } ); add_action( "after_setup_theme", function () { register_nav_menus( array( "principal" => "Menú principal", "pie" => "Menú del pie" ) ); add_theme_support( "post-thumbnails" ); add_theme_support( "post-formats", array( "aside", "gallery" ) ); } );' );
-if ( 'clasico-de-prueba' !== get_stylesheet() ) {
-	switch_theme( 'clasico-de-prueba' );
-	require $theme . '/functions.php';
-	do_action( 'after_setup_theme' );
-	do_action( 'widgets_init' );
-}
+/* El tema clásico mínimo (dos áreas de widgets y dos lugares de menú) lo deja activo setup.php en un paso anterior. */
+k_check( 'clasico-de-prueba' === get_stylesheet() && is_registered_sidebar( 'lateral' ) && isset( get_registered_nav_menus()['pie'] ), 'Preparación: el tema clásico de prueba está activo con sus áreas y sus lugares de menú' );
 register_post_type( 'evento', array( 'label' => 'Eventos', 'labels' => array( 'singular_name' => 'Evento' ), 'public' => true, 'show_ui' => true, 'supports' => array( 'title', 'editor', 'excerpt', 'custom-fields', 'revisions' ) ) );
 register_block_pattern( 'prueba/llamado', array( 'title' => 'Llamado de prueba', 'content' => "<!-- wp:paragraph -->\n<p>Pide tu cotización hoy.</p>\n<!-- /wp:paragraph -->" ) );
 
@@ -60,6 +50,11 @@ function k_run( $name, array $in, $second = true ) {
 	$ab = wp_get_ability( $name );
 	if ( ! $ab ) {
 		return new WP_Error( 'sin_herramienta', 'No existe ' . $name );
+	}
+	// Como el MCP y el Asistente: primero el permiso (execute() esconde su motivo), luego ejecutar.
+	$can = $ab->check_permissions( $in );
+	if ( is_wp_error( $can ) ) {
+		return $can;
 	}
 	$r = $ab->execute( $in );
 	if ( is_array( $r ) && ! empty( $r['needs_confirmation'] ) ) {
@@ -93,17 +88,18 @@ k_check( $ok( $r ) && null === get_post( $nos ), 'E: deshacer lo creado lo borra
 $r   = k_run( $E, array( 'action' => 'create', 'post_type' => 'page', 'set' => array( 'title' => 'Nosotros', 'content' => $doc ) ) );
 $nos = (int) ( $r['post_id'] ?? 0 );
 wp_update_post( array( 'ID' => $nos, 'post_status' => 'publish' ) );
+k_check( 'closed' === get_post( $nos )->comment_status, 'Preparación: una página nace con los comentarios cerrados' );
 $revs = count( wp_get_post_revisions( $nos ) );
 $new  = str_replace( 'ferretería de barrio', 'ferretería de confianza', $doc );
-$r    = k_run( $E, array( 'action' => 'update', 'post_id' => $nos, 'set' => array( 'title' => 'Sobre nosotros', 'content' => $new, 'excerpt' => 'Quiénes somos y cuándo abrimos.', 'slug' => 'sobre-nosotros', 'date' => '2026-03-05 10:30', 'comments' => false, 'order' => 4 ) ) );
+$r    = k_run( $E, array( 'action' => 'update', 'post_id' => $nos, 'set' => array( 'title' => 'Sobre nosotros', 'content' => $new, 'excerpt' => 'Quiénes somos y cuándo abrimos.', 'slug' => 'sobre-nosotros', 'date' => '2026-03-05 10:30', 'comments' => true, 'order' => 4 ) ) );
 $p    = get_post( $nos );
-k_check( $ok( $r ) && 'Sobre nosotros' === $p->post_title && $new === $p->post_content && 'sobre-nosotros' === $p->post_name && '2026-03-05 10:30:00' === $p->post_date && 'closed' === $p->comment_status && 4 === (int) $p->menu_order && 'publish' === $p->post_status, 'E: editar una página publicada cambia sólo lo pedido: ' . k_json( array( $r, $p->post_name, $p->post_date, $p->comment_status, $p->menu_order, $p->post_status ) ) );
+k_check( $ok( $r ) && 'Sobre nosotros' === $p->post_title && $new === $p->post_content && 'sobre-nosotros' === $p->post_name && '2026-03-05 10:30:00' === $p->post_date && 'open' === $p->comment_status && 4 === (int) $p->menu_order && 'publish' === $p->post_status, 'E: editar una página publicada cambia sólo lo pedido: ' . k_json( array( $r, $p->post_name, $p->post_date, $p->comment_status, $p->menu_order, $p->post_status ) ) );
 k_check( count( wp_get_post_revisions( $nos ) ) > $revs, 'E: y deja una revisión de WordPress (' . $revs . ' → ' . count( wp_get_post_revisions( $nos ) ) . ')' );
 $r = k_run( $E, array( 'action' => 'update', 'post_id' => $nos, 'set' => array( 'title' => 'Sobre nosotros' ) ) );
 k_check( is_array( $r ) && ! empty( $r['sin_cambios'] ), 'E: lo que ya está así no cambia nada: ' . k_json( $r ) );
 $r = k_run( $E, array( 'action' => 'undo' ) );
 $p = get_post( $nos );
-k_check( $ok( $r ) && 'Nosotros' === $p->post_title && $doc === $p->post_content && 'open' === $p->comment_status && 0 === (int) $p->menu_order && 'publish' === $p->post_status && 'sobre-nosotros' !== $p->post_name, 'E: deshacer deja título, contenido, dirección y datos como estaban: ' . k_json( array( $r, $p->post_title, $p->post_name, $p->comment_status ) ) );
+k_check( $ok( $r ) && 'Nosotros' === $p->post_title && $doc === $p->post_content && 'closed' === $p->comment_status && 0 === (int) $p->menu_order && 'publish' === $p->post_status && 'sobre-nosotros' !== $p->post_name, 'E: deshacer deja título, contenido, dirección y datos como estaban: ' . k_json( array( $r, $p->post_title, $p->post_name, $p->comment_status ) ) );
 $r = k_run( $E, array( 'action' => 'update', 'post_id' => $nos, 'set' => array( 'color' => 'azul' ) ) );
 k_check( $no( $r ) && $doc === get_post( $nos )->post_content, 'E: una clave que no existe se rechaza sin escribir: ' . k_json( $r ) );
 $r = k_run( $E, array( 'action' => 'update', 'post_id' => $nos, 'set' => array( 'content' => "<!-- wp:paragraph -->\n<p>Sin cerrar." ) ) );
@@ -141,20 +137,21 @@ k_check( $ok( $r ) && $ok( $u ) && array( 'azul' ) === get_post_meta( $nos, 'col
 add_post_meta( $nos, 'varios', 'uno' );
 add_post_meta( $nos, 'varios', 'dos' );
 update_post_meta( $nos, 'clave_api_pagos', 'no-debe-verse' );
-foreach ( array( 'un campo con varios valores' => 'varios', 'un campo interno' => '_edit_lock', 'la plantilla (interno)' => '_wp_page_template', 'un campo con nombre de clave' => 'clave_api_pagos' ) as $what => $field ) {
+update_post_meta( $nos, 'mapa', 'Zx9' . str_repeat( 'k4Tq', 9 ) );
+foreach ( array( 'un campo con varios valores' => 'varios', 'un campo interno' => '_edit_lock', 'la plantilla (interno)' => '_wp_page_template', 'un campo con nombre de clave' => 'clave_api_pagos', 'un campo cuyo valor parece clave' => 'mapa' ) as $what => $field ) {
 	$before = get_post_meta( $nos, $field );
 	$r      = k_run( $E, array( 'action' => 'set_field', 'post_id' => $nos, 'field' => $field, 'value' => 'x' ) );
 	k_check( $no( $r ) && $before === get_post_meta( $nos, $field ) && false === strpos( k_json( $r ), 'no-debe-verse' ), 'E: ' . $what . ' no se cambia: ' . k_json( $r ) );
 }
 $r = k_run( $E, array( 'action' => 'get', 'post_id' => $nos, 'include' => array( 'fields' ) ) );
-k_check( false === strpos( k_json( $r ), 'no-debe-verse' ), 'E: el valor de un campo con nombre de clave nunca sale' );
+k_check( false === strpos( wp_json_encode( $r ), 'no-debe-verse' ) && false === strpos( wp_json_encode( $r ), 'k4Tq' ), 'E: el valor de un campo con nombre o forma de clave nunca sale' );
 // Un tipo de contenido propio.
 $r  = k_run( $E, array( 'action' => 'create', 'post_type' => 'evento', 'set' => array( 'title' => 'Taller de pintura', 'content' => $par( 'El sábado a las diez.' ) ) ) );
 $ev = (int) ( $r['post_id'] ?? 0 );
 k_check( $ok( $r ) && 'evento' === get_post_type( $ev ) && 'draft' === get_post_status( $ev ), 'E: crear en un tipo de contenido propio: ' . k_json( $r ) );
 $r = k_run( $E, array( 'action' => 'update', 'post' => 'Taller de pintura', 'post_type' => 'evento', 'set' => array( 'excerpt' => 'Cupo limitado.' ) ) );
 k_check( $ok( $r ) && 'Cupo limitado.' === get_post( $ev )->post_excerpt, 'E: y editarlo por su título: ' . k_json( $r ) );
-$r = k_run( $E, array( 'action' => 'update', 'post_id' => $mia, 'set' => array( 'format' => 'galería', 'sticky' => true ) ) );
+$r = k_run( $E, array( 'action' => 'update', 'post_id' => $mia, 'set' => array( 'format' => 'gallery', 'sticky' => true ) ) );
 k_check( $ok( $r ) && 'gallery' === get_post_format( $mia ) && is_sticky( $mia ), 'E: formato y fijar en portada de una entrada: ' . k_json( $r ) );
 $u = k_run( $E, array( 'action' => 'undo' ) );
 k_check( $ok( $u ) && false === get_post_format( $mia ) && ! is_sticky( $mia ), 'E: y su deshacer: ' . k_json( $u ) );
@@ -400,7 +397,7 @@ $r     = k_run( $N, array( 'action' => 'add', 'menu' => 'Pie', 'type' => 'page',
 $items = wp_get_nav_menu_items( $menu->term_id );
 k_check( $ok( $r ) && 1 === count( $items ) && (int) $items[0]->object_id === $contact && '_blank' === $items[0]->target && in_array( 'destacado', (array) $items[0]->classes, true ), 'N: agregar una página con sus opciones (pestaña nueva y clase): ' . k_json( array( $r, $items[0]->target ?? null, $items[0]->classes ?? null ) ) );
 $r     = k_run( $N, array( 'action' => 'add', 'menu' => 'Pie', 'type' => 'link', 'title' => 'Mapa', 'url' => 'https://ejemplo.test/mapa' ) );
-$r2    = k_run( $N, array( 'action' => 'edit', 'menu' => 'Pie', 'item' => 'Mapa', 'settings' => array( 'title_attr' => 'Cómo llegar', 'description' => 'Abre el mapa', 'rel' => 'nofollow', 'url' => 'https://ejemplo.test/como-llegar' ) ) );
+$r2    = k_run( $N, array( 'action' => 'edit', 'menu' => 'Pie', 'item' => 'Mapa', 'url' => 'https://ejemplo.test/como-llegar', 'settings' => array( 'title_attr' => 'Cómo llegar', 'description' => 'Abre el mapa', 'rel' => 'nofollow' ) ) );
 $items = wp_get_nav_menu_items( $menu->term_id );
 $mapa  = array_values( array_filter( $items, function ( $i ) { return 'Mapa' === $i->title; } ) )[0] ?? null;
 k_check( $ok( $r ) && $ok( $r2 ) && $mapa && 'Cómo llegar' === $mapa->attr_title && 'Abre el mapa' === $mapa->description && 'nofollow' === $mapa->xfn && 'https://ejemplo.test/como-llegar' === $mapa->url, 'N: editar las opciones de un enlace: ' . k_json( array( $r2, $mapa ? array( $mapa->attr_title, $mapa->description, $mapa->xfn, $mapa->url ) : null ) ) );
@@ -417,12 +414,13 @@ $r = k_run( $N, array( 'action' => 'options' ) );
 k_check( is_array( $r ) && false !== strpos( k_json( $r ), 'new_tab' ), 'N: options dice qué opciones valen: ' . k_json( $r ) );
 
 /* ================= 5. Widgets de barras laterales y pie ================= */
+// Las áreas se leen de su opción: wp_get_sidebars_widgets() guarda en memoria lo que leyó al principio de la petición.
 $W = 'digitalisimo-ia/widgets';
 $r = k_run( $W, array( 'action' => 'list' ) );
 k_check( false !== strpos( k_json( $r ), 'Barra lateral' ), 'W: list ve las áreas del tema: ' . k_json( $r ) );
 $r    = k_run( $W, array( 'action' => 'add', 'area' => 'Barra lateral', 'kind' => 'recent-posts', 'title' => 'Lo último', 'settings' => array( 'number' => 3, 'show_date' => true ) ) );
 $inst = array_values( array_filter( (array) get_option( 'widget_recent-posts', array() ), 'is_array' ) );
-$side = (array) ( wp_get_sidebars_widgets()['lateral'] ?? array() );
+$side = (array) ( get_option( 'sidebars_widgets', array() )['lateral'] ?? array() );
 k_check( $ok( $r ) && $inst && 'Lo último' === ( end( $inst )['title'] ?? '' ) && 3 === (int) ( end( $inst )['number'] ?? 0 ) && ! empty( end( $inst )['show_date'] ) && (bool) preg_grep( '/^recent-posts-\d+$/', $side ), 'W: agregar un widget heredado con sus ajustes: ' . k_json( array( $r, end( $inst ), $side ) ) );
 $r    = k_run( $W, array( 'action' => 'edit', 'widget' => 'Lo último', 'settings' => array( 'number' => 5 ) ) );
 $inst = array_values( array_filter( (array) get_option( 'widget_recent-posts', array() ), 'is_array' ) );
@@ -433,11 +431,11 @@ k_check( $ok( $u ) && 3 === (int) ( end( $inst )['number'] ?? 0 ), 'W: y deshace
 $blk  = "<!-- wp:heading -->\n<h2 class=\"wp-block-heading\">Horario</h2>\n<!-- /wp:heading -->\n\n" . $par( 'Lunes a sábado.' );
 $r    = k_run( $W, array( 'action' => 'add', 'area' => 'Pie', 'kind' => 'block', 'content' => $blk ) );
 $inst = array_values( array_filter( (array) get_option( 'widget_block', array() ), 'is_array' ) );
-k_check( $ok( $r ) && $inst && $blk === ( end( $inst )['content'] ?? '' ) && (bool) preg_grep( '/^block-\d+$/', (array) ( wp_get_sidebars_widgets()['pie'] ?? array() ) ), 'W: agregar un bloque al pie con su marcado exacto: ' . k_json( array( $r, end( $inst ) ) ) );
+k_check( $ok( $r ) && $inst && $blk === ( end( $inst )['content'] ?? '' ) && (bool) preg_grep( '/^block-\d+$/', (array) ( get_option( 'sidebars_widgets', array() )['pie'] ?? array() ) ), 'W: agregar un bloque al pie con su marcado exacto: ' . k_json( array( $r, end( $inst ) ) ) );
 $r    = k_run( $W, array( 'action' => 'move', 'widget' => 'Lo último', 'area' => 'inactivos' ) );
-k_check( $ok( $r ) && (bool) preg_grep( '/^recent-posts-\d+$/', (array) ( wp_get_sidebars_widgets()['wp_inactive_widgets'] ?? array() ) ) && ! preg_grep( '/^recent-posts-\d+$/', (array) ( wp_get_sidebars_widgets()['lateral'] ?? array() ) ), 'W: mandar un widget a inactivos: ' . k_json( $r ) );
+k_check( $ok( $r ) && (bool) preg_grep( '/^recent-posts-\d+$/', (array) ( get_option( 'sidebars_widgets', array() )['wp_inactive_widgets'] ?? array() ) ) && ! preg_grep( '/^recent-posts-\d+$/', (array) ( get_option( 'sidebars_widgets', array() )['lateral'] ?? array() ) ), 'W: mandar un widget a inactivos: ' . k_json( $r ) );
 $u = k_run( $W, array( 'action' => 'undo' ) );
-k_check( $ok( $u ) && (bool) preg_grep( '/^recent-posts-\d+$/', (array) ( wp_get_sidebars_widgets()['lateral'] ?? array() ) ), 'W: y regresarlo: ' . k_json( $u ) );
+k_check( $ok( $u ) && (bool) preg_grep( '/^recent-posts-\d+$/', (array) ( get_option( 'sidebars_widgets', array() )['lateral'] ?? array() ) ), 'W: y regresarlo: ' . k_json( $u ) );
 
 /* ================= 6. Categorías y etiquetas ================= */
 $TT = 'digitalisimo-ia/post-terms';

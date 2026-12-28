@@ -67,7 +67,7 @@ $land  = $mk( array( 'post_title' => 'Promoción', 'post_name' => 'promocion', '
 $nota  = $mk( array( 'post_type' => 'post', 'post_title' => 'Cómo elegir un taladro', 'post_name' => 'como-elegir-un-taladro', 'post_content' => '<p>Mira la potencia.</p>', 'comment_status' => 'open' ) );
 $prod  = $mk( array( 'post_type' => 'product', 'post_title' => 'Martillo', 'post_name' => 'martillo' ) );
 $GLOBALS['meta'][ $land ]['_elementor_edit_mode'] = 'builder';
-$GLOBALS['meta'][ $nos ] = array( 'color_de_fondo' => 'azul', '_edit_lock' => '123:1', '_wp_page_template' => 'default', 'api_token' => 'no-debe-verse', 'horario' => array( 'lunes' => 'nueve' ) );
+$GLOBALS['meta'][ $nos ] = array( 'color_de_fondo' => 'azul', '_edit_lock' => '123:1', '_wp_page_template' => 'default', 'api_token' => 'no-debe-verse', 'horario' => array( 'lunes' => 'nueve' ), 'clave_api_pagos' => 'no-debe-verse-dos', 'ContraseñaDelPortal' => 'no-debe-verse-tres', 'mapa' => 'Zx9' . str_repeat( 'k4Tq', 9 ) );
 Digitalisimo_AI_Assistant_Ability::register();
 $NAME = 'digitalisimo-ia-content-edit';
 $AB   = 'digitalisimo-ia/content-edit';
@@ -75,6 +75,7 @@ $T    = 'Digitalisimo_AI_Assistant_Tools';
 $P    = function ( $id ) { return $GLOBALS['posts'][ $id ]; };
 $fail = function ( array $ev ) { return ! t_card( $ev ) && 'ok' !== ( t_of( $ev, 'tool' )[0]['message']['status'] ?? '' ); };
 $said = function () { return t_json( t_sent() ); };
+$go   = function ( array $input ) use ( $NAME ) { $ev = t_ask( $NAME, $input ); return t_card( $ev ) ? t_yes( $ev ) : array(); };
 
 /* ---------------- E1 ---------------- */
 $catalog = $T::catalog();
@@ -93,7 +94,7 @@ check( is_wp_error( $err ) && $T::not_applied( $err ), 'E1: un rechazo es un «n
 $ev   = t_ask( $NAME, array( 'action' => 'get', 'post' => 'nosotros', 'include' => array( 'content', 'fields' ) ), '¿cómo está la página Nosotros?' );
 $data = t_sent()['datos'] ?? array();
 check( ! t_card( $ev ) && $nos === ( $data['post_id'] ?? 0 ) && 'publicada' === ( $data['estado'] ?? '' ) && 'clásico' === ( $data['editor'] ?? '' ) && 'cerrados' === ( $data['comentarios'] ?? '' ) && false !== strpos( $data['contenido'] ?? '', 'ferretería' ), 'E2: get sin tarjeta, con sus datos y su contenido: ' . t_json( $data ) );
-check( array( array( 'campo' => 'color_de_fondo', 'valor' => 'azul' ), array( 'campo' => 'horario', 'valor' => '(dato con varias partes, de otro complemento)' ) ) === ( $data['campos'] ?? null ) && false === strpos( $said(), 'no-debe-verse' ) && false === strpos( $said(), '_edit_lock' ) && 0 === strpos( $data['campos_internos'] ?? '', '3 más' ), 'E2: los campos personalizados, sin los internos ni los que guardan claves: ' . t_json( $data['campos'] ?? null ) );
+check( array( array( 'campo' => 'color_de_fondo', 'valor' => 'azul' ), array( 'campo' => 'horario', 'valor' => '(dato con varias partes, de otro complemento)' ) ) === ( $data['campos'] ?? null ) && false === strpos( $said(), 'no-debe-verse' ) && false === strpos( $said(), '_edit_lock' ) && 0 === strpos( $data['campos_internos'] ?? '', '6 más' ), 'E2: los campos personalizados, sin los internos ni los que guardan claves: ' . t_json( $data['campos'] ?? null ) );
 $ev   = t_ask( $NAME, array( 'action' => 'options' ), '¿qué puedes cambiar?' );
 $data = t_sent()['datos'] ?? array();
 check( ! t_card( $ev ) && isset( $data['set']['slug'], $data['en_otra'] ) && false !== strpos( $data['set']['format'], 'gallery' ) && false === strpos( $data['set']['format'], 'aside' ), 'E2: options dice qué vale en este sitio' );
@@ -303,6 +304,11 @@ t_yes( t_ask( $NAME, array( 'action' => 'undo', 'change_id' => $ncid ) ) );
 check( ! isset( $GLOBALS['meta'][ $nos ]['telefono_de_ventas'] ), 'E12: deshacer un campo creado lo quita' );
 foreach ( array(
 	'uno que guarda una clave'       => array( array( 'action' => 'set_field', 'post_id' => $nos, 'field' => 'api_token', 'value' => 'x' ), 'guarda una clave' ),
+	'uno con nombre de clave en español' => array( array( 'action' => 'set_field', 'post_id' => $nos, 'field' => 'clave_api_pagos', 'value' => 'x' ), 'guarda una clave' ),
+	'una contraseña'                 => array( array( 'action' => 'delete_field', 'post_id' => $nos, 'field' => 'ContraseñaDelPortal' ), 'guarda una clave' ),
+	'un campo nuevo llamado llave'   => array( array( 'action' => 'set_field', 'post_id' => $nos, 'field' => 'llave-del-mapa', 'value' => 'x' ), 'guarda una clave' ),
+	'uno cuyo valor parece clave'    => array( array( 'action' => 'set_field', 'post_id' => $nos, 'field' => 'mapa', 'value' => 'x' ), 'forma de clave' ),
+	'escribir algo que parece clave' => array( array( 'action' => 'set_field', 'post_id' => $nos, 'field' => 'color_de_fondo', 'value' => 'Qw7' . str_repeat( 'm2Lp', 9 ) ), 'forma de clave' ),
 	'uno interno'                    => array( array( 'action' => 'set_field', 'post_id' => $nos, 'field' => '_wp_page_template', 'value' => 'x' ), 'es interno' ),
 	'borrar uno interno'             => array( array( 'action' => 'delete_field', 'post_id' => $nos, 'field' => '_edit_lock' ), 'es interno' ),
 	'uno con varias partes'          => array( array( 'action' => 'set_field', 'post_id' => $nos, 'field' => 'horario', 'value' => 'x' ), 'varias partes' ),
@@ -313,7 +319,13 @@ foreach ( array(
 	$ev = t_ask( $NAME, $case[0] );
 	check( $fail( $ev ) && false !== strpos( $said(), $case[1] ) && false === strpos( $said(), 'no-debe-verse' ), 'E12: ' . $what . ' se rechaza: ' . $said() );
 }
-check( 'no-debe-verse' === $GLOBALS['meta'][ $nos ]['api_token'] && 'default' === $GLOBALS['meta'][ $nos ]['_wp_page_template'], 'E12: y nada de eso se tocó' );
+check( 'no-debe-verse' === $GLOBALS['meta'][ $nos ]['api_token'] && 'default' === $GLOBALS['meta'][ $nos ]['_wp_page_template'] && 'no-debe-verse-dos' === $GLOBALS['meta'][ $nos ]['clave_api_pagos'] && isset( $GLOBALS['meta'][ $nos ]['ContraseñaDelPortal'] ) && ! isset( $GLOBALS['meta'][ $nos ]['llave-del-mapa'] ) && 0 === strpos( $GLOBALS['meta'][ $nos ]['mapa'], 'Zx9' ) && 'azul' === $GLOBALS['meta'][ $nos ]['color_de_fondo'], 'E12: y nada de eso se tocó' );
+$ev = t_ask( $NAME, array( 'action' => 'get', 'post_id' => $nos, 'include' => array( 'fields' ) ) );
+check( false === strpos( $said(), 'no-debe-verse' ) && false === strpos( $said(), 'k4Tq' ) && false === strpos( $said(), 'clave_api_pagos' ), 'E12: ni los nombres en español ni los valores con forma de clave salen al leer: ' . $said() );
+$r = $go( array( 'action' => 'set_field', 'post_id' => $nos, 'field' => 'palabra_clave', 'value' => 'ferretería en el centro' ) );
+check( 'ferretería en el centro' === ( $GLOBALS['meta'][ $nos ]['palabra_clave'] ?? '' ), 'E12: «palabra_clave» no es un secreto: se guarda' );
+$go( array( 'action' => 'undo' ) );
+check( ! isset( $GLOBALS['meta'][ $nos ]['palabra_clave'] ), 'E12: y se deshace' );
 $ev   = t_ask( $NAME, array( 'action' => 'delete_field', 'post_id' => $nos, 'field' => 'color_de_fondo' ) );
 $card = t_card( $ev );
 check( $card && 0 === strpos( $card['text'], 'Voy a borrar el campo personalizado «color_de_fondo» (hoy dice «azul») de la página «Nosotros».' ), 'E12: borrar un campo dice lo que tiene: ' . ( $card['text'] ?? $said() ) );

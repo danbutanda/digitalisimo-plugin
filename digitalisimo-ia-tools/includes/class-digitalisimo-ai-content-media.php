@@ -307,7 +307,7 @@ final class Digitalisimo_AI_Content_Media extends Digitalisimo_AI_Content_Tool {
 			$limit = $unused ? min( $limit, self::SCAN_USES ) : $limit;
 			$all   = array_values( array_filter( (array) get_posts( $args + array( 'posts_per_page' => self::SCAN ) ), array( __CLASS__, 'is_media' ) ) );
 			if ( $min ) {
-				$all = array_values( array_filter( $all, function ( $att ) use ( $min ) { return self::bytes( (int) $att->ID ) >= $min * 1024; } ) );
+				$all = array_values( array_filter( $all, function ( $att ) use ( $min ) { return (int) ceil( self::bytes( (int) $att->ID ) / 1024 ) >= $min; } ) ); // Como el «kb» que se muestra.
 			}
 			if ( 'size' === $order ) {
 				usort( $all, function ( $a, $b ) { return self::bytes( (int) $b->ID ) <=> self::bytes( (int) $a->ID ); } );
