@@ -149,6 +149,13 @@ check( Digitalisimo_AI_Assistant_History::context_chars( 'anthropic', 'claude-op
 // tienda, 27 000; hosting, seguridad y salud del sitio, 11 000 (165 000 con todo). El tope es el del código
 // (History::PRICE_TOKENS a History::CHARS_PER_TOKEN, a la baja): a los 2,5 caracteres por token medidos en los cuerpos
 // reales deja más de 6 000 tokens de holgura bajo los 100 000 en que cambia la tarifa.
+// Con la sección que se actualiza sola (digitalisimo-ia/dynamic-list) y su regla para los sitios que publican: su
+// descripción, su esquema y su regla cuentan en cada petición.
+require_once dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai-change-tool.php';
+require_once dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai-dynamic-list.php';
+Digitalisimo_AI_Dynamic_List::init();
+Digitalisimo_AI_Dynamic_List::register();
+add_filter( 'digitalisimo_ai_assistant_context', function ( $text ) { return rtrim( (string) $text ) . "\n" . Digitalisimo_AI_Dynamic_List::RULE; } );
 $weight = function ( $prefix, $count ) use ( $ab_meta ) {
 	for ( $i = 0; $i < $count; $i++ ) {
 		wp_register_ability( sprintf( '%s/peso-%02d', $prefix, $i ), array( 'label' => 'Peso ' . $i, 'description' => str_repeat( 'Descripción larga de una herramienta real, con sus acciones y sus reglas, y lo que devuelve. ', 21 ), 'category' => $prefix, 'input_schema' => array( 'type' => 'object', 'properties' => array( 'action' => array( 'type' => 'string', 'enum' => array( 'list', 'get' ) ) ) ), 'permission_callback' => function () { return true; }, 'execute_callback' => function () { return array( 'ok' => true ); }, 'meta' => $ab_meta( true ) ) );
@@ -194,6 +201,8 @@ $long_turn = function ( array $groups, $text, $steps = 14, $reads = 3 ) use ( $T
 $marked = function ( $n ) { $list = array_values( array_filter( end( $GLOBALS['model_calls'] )['messages'], function ( $m ) { return 'tool' === $m['role']; } ) ); $m = $n < 0 ? $list[ count( $list ) + $n ] : $list[ $n ]; return is_array( json_decode( $m['content'], true ) ) && false !== strpos( $m['content'], '[resultado anterior recortado:' ); };
 // Un chat normal que además pide las funciones de diseño: un turno de varias lecturas grandes.
 $run = $long_turn( array(), 'revisa todo mi sitio a fondo', 6, 2 );
+$with_list = false !== strpos( (string) wp_json_encode( end( $GLOBALS['model_calls'] )['tools'] ), 'dynamic-list' ) && false !== strpos( (string) wp_json_encode( end( $GLOBALS['model_calls'] )['system'] ), 'SIEMPRE digitalisimo-ia' );
+check( $with_list, 'C6: la medida incluye la sección que se actualiza sola (su herramienta y su regla)' );
 check( $run['first'] >= 108000 && $run['tools'] >= 126000, sprintf( 'C6: las herramientas de la prueba pesan lo que las reales (%d caracteres las de siempre; %d con las de diseño)', $run['first'], $run['tools'] ) );
 check( $run['steps'] >= 7 && $run['worst'] <= $limit, sprintf( 'C6: con Haiku 5.5, la petición más grande de un turno de %d pasos queda en %d caracteres (unos %d tokens a 2,5; tope %d caracteres)', $run['steps'], $run['worst'], (int) ( $run['worst'] / 2.5 ), $limit ) );
 check( $marked( 1 ) && ! $marked( -1 ) && ! $marked( -2 ), 'C6: si el turno en curso no cabe, se recortan sus resultados más viejos; los del último paso van enteros (' . implode( ', ', array_slice( $run['results'], -4 ) ) . ' bytes los cuatro últimos)' );
