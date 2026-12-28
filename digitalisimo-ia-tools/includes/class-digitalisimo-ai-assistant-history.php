@@ -30,6 +30,10 @@ final class Digitalisimo_AI_Assistant_History {
 	const STORE_TOOL_BYTES  = 3000000;
 	/** Tamaño de un resultado compactado (bytes). */
 	const COMPACT_BYTES     = 1500;
+	/** Lo menos que queda de cada resultado del último paso cuando ni recortando lo anterior cabe la petición (bytes). */
+	const LAST_STEP_BYTES   = 3000;
+	/** Lo que queda de un resultado viejo del turno en curso cuando el turno entero no cabe ni compactado (bytes). */
+	const STUB_BYTES        = 500;
 	/**
 	 * Tope de cada resultado de herramienta de un turno anterior al modelo (bytes; docs/ASSISTANT.md, «Contexto»): ya
 	 * cumplió su papel y, si hace falta otra vez, se vuelve a consultar. Filtro `digitalisimo_ai_assistant_old_result_bytes`
@@ -605,14 +609,44 @@ final class Digitalisimo_AI_Assistant_History {
 					break;
 				}
 			}
-			foreach ( $messages as $i => $m ) {
-				if ( $total <= $budget || $i >= $latest ) {
-					break;
+			// Primero a COMPACT_BYTES; si el turno es tan largo que ni así (decenas de lecturas), los más viejos quedan en
+			// su marca y poco más (STUB_BYTES): el modelo sabe que los leyó y puede volver a pedirlos.
+			foreach ( array( self::COMPACT_BYTES, self::STUB_BYTES ) as $bytes ) {
+				foreach ( $messages as $i => $m ) {
+					if ( $total <= $budget || $i >= $latest ) {
+						break;
+					}
+					if ( 'tool' === $m['role'] ) {
+						$before                    = strlen( (string) wp_json_encode( $m ) );
+						$messages[ $i ]['content'] = self::compact( $m['content'], $bytes );
+						$total                    -= $before - strlen( (string) wp_json_encode( $messages[ $i ] ) );
+					}
 				}
-				if ( 'tool' === $m['role'] ) {
-					$before                    = strlen( (string) wp_json_encode( $m ) );
-					$messages[ $i ]['content'] = self::compact( $m['content'], self::COMPACT_BYTES );
-					$total                    -= $before - strlen( (string) wp_json_encode( $messages[ $i ] ) );
+			}
+			// 4. Y si ni así cabe (muchas herramientas a la vista, con todos los grupos a pedido dentro, y varias lecturas
+			// grandes en el mismo paso), los resultados del último paso se reparten lo que queda, a partes iguales: van
+			// recortados con su marca, nunca por debajo de LAST_STEP_BYTES. La petición no pasa del tope por una lectura.
+			if ( $total > $budget ) {
+				$tools = array();
+				foreach ( $messages as $i => $m ) {
+					if ( $i > $latest && 'tool' === $m['role'] ) {
+						$tools[ $i ] = strlen( (string) wp_json_encode( $m ) );
+					}
+				}
+				if ( $tools ) {
+					asort( $tools );
+					$room = array_sum( $tools ) - ( $total - $budget );
+					$left = count( $tools );
+					foreach ( $tools as $i => $bytes ) {
+						$share = max( self::LAST_STEP_BYTES, (int) floor( $room / $left ) );
+						if ( $bytes > $share ) {
+							// El sobre del mensaje (rol, llamada, nombre y el escapado de su JSON) también cuenta.
+							$messages[ $i ]['content'] = self::compact( $messages[ $i ]['content'], max( self::LAST_STEP_BYTES, (int) ( ( $share - 200 ) * strlen( $messages[ $i ]['content'] ) / max( 1, $bytes ) ) ) );
+							$bytes                     = strlen( (string) wp_json_encode( $messages[ $i ] ) );
+						}
+						$room -= $bytes;
+						$left--;
+					}
 				}
 			}
 		}
