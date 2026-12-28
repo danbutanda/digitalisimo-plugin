@@ -187,7 +187,7 @@ final class Digitalisimo_AI_Confirm {
 		} catch ( \Throwable $e ) {
 			return self::error( 'unknown', 'No pude comprobar si este cambio pide confirmación, así que no lo hice. No se hizo nada.' );
 		}
-		if ( null === $card ) {
+		if ( null === $card && ( null === $code || '' === $code ) ) {
 			return null;
 		}
 		if ( null === $code || '' === $code ) {
@@ -200,6 +200,15 @@ final class Digitalisimo_AI_Confirm {
 		$why = self::take( $code, self::bind( $name, $input ) );
 		if ( '' === $why ) {
 			return null;
+		}
+		if ( null === $card ) {
+			// Lo que se haría AHORA no pide casilla. Un código de más (inventado, vencido, ya usado o ajeno) no estorba,
+			// como siempre; pero un código VIVO de esta persona que era para otra cosa es el de una tarjeta con casilla
+			// cuyo cambio ya no es el que se mostró (el sitio cambió entretanto): seguir de largo podía pisar lo que hizo
+			// otra persona. Entonces no se hace.
+			if ( 'changed' !== $why ) {
+				return null;
+			}
 		}
 		if ( self::in_chat( $name ) ) {
 			return self::error( 'changed', 'Desde que te mostré este cambio, algo de lo que decía la tarjeta cambió en tu sitio. No se hizo nada: pídelo otra vez para ver la tarjeta de nuevo.' );

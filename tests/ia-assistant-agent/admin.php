@@ -23,7 +23,10 @@ function wp_remote_retrieve_header( $r, $h ) { return $r['headers'][ $h ] ?? '';
 function t_unchecked( array $events ) {
 	$card = t_card( $events );
 	$req  = t_req( array( 'conversation' => $events[0]['id'] ?? 0, 'action' => $card['id'] ?? '', 'decision' => 'approve', 'explicit' => '' ) );
-	return true === Digitalisimo_AI_Assistant::permission( $req ) ? Digitalisimo_AI_Assistant::rest_confirm( $req ) : null;
+	$out  = true === Digitalisimo_AI_Assistant::permission( $req ) ? Digitalisimo_AI_Assistant::rest_confirm( $req ) : null;
+	// Sólo cuenta como «pidió la casilla» el error de la casilla sobre una tarjeta que SÍ la llevaba: un 404 porque
+	// nunca hubo tarjeta, o cualquier otro error, no prueba nada (devuelve false y la comprobación falla).
+	return is_wp_error( $out ) && 'digitalisimo_assistant_explicit' === $out->get_error_code() && ! empty( $card['ack'] ) ? $out : false;
 }
 /** La Ability llamada como un cliente MCP (fuera del chat): devuelve lo que contesta. */
 function t_mcp( $name, array $input ) { return wp_get_ability( $name )->execute( $input ); }

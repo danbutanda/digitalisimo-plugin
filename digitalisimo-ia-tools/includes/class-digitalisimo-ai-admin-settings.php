@@ -21,8 +21,10 @@ defined( 'ABSPATH' ) || exit;
  * valor} y `undo`. Lista cerrada (fields()): nunca un update_option libre.
  *
  * Las direcciones del sitio pueden dejarlo inaccesible: sólo se cambian si la dirección nueva responde como ESTE sitio
- * (responds(): una petición a la dirección nueva que sólo este WordPress sabe contestar); si no se puede comprobar, se
- * niega diciendo cómo. Fijadas por constante (WP_HOME, WP_SITEURL) o en una red, se dice. La tarjeta se deriva de la
+ * (responds(): una petición a la dirección nueva que sólo este WordPress sabe contestar, atada al nombre con que
+ * llega); si no se puede comprobar, se niega diciendo cómo. Esa petición sale sólo DESPUÉS del «Sí» sobre la tarjeta
+ * que enseña la dirección entera y antes de escribir (nunca al planear: sería pedir lo que diga el modelo), y no va a
+ * direcciones internas. Fijadas por constante (WP_HOME, WP_SITEURL) o en una red, se dice. La tarjeta se deriva de la
  * diferencia entre lo guardado y lo que quedaría (sentences()); un valor igual al de hoy no cambia nada.
  */
 final class Digitalisimo_AI_Admin_Settings extends Digitalisimo_AI_Admin_Tool {
@@ -259,7 +261,7 @@ final class Digitalisimo_AI_Admin_Settings extends Digitalisimo_AI_Admin_Tool {
 			case 'WPLANG':
 				return array( 'instalados' => array_values( array_unique( array_merge( array( 'en_US' ), self::languages() ) ) ), 'nota' => 'El código del idioma (es_MX). Uno que no está instalado se descarga de WordPress.org si el sitio lo permite.' );
 			case 'default_role':
-				return array_values( array_map( array( __CLASS__, 'role_word' ), array_keys( self::roles() ) ) );
+				return array_values( array_map( array( __CLASS__, 'role_word' ), array_keys( self::offered_roles() ) ) );
 			case 'home':
 			case 'siteurl':
 				return 'una dirección completa (https://…); sólo se cambia si el sitio ya responde en ella';
@@ -315,6 +317,10 @@ final class Digitalisimo_AI_Admin_Settings extends Digitalisimo_AI_Admin_Tool {
 			if ( $f['network'] ) {
 				return new WP_Error( self::ERR . 'network', self::ucfirst( self::lower( $f['say'] ) ) . ' no se cambia en un sitio de una red: lo decide quien administra la red de sitios.', array( 'status' => 403, 'digitalisimo_setting' => true ) );
 			}
+			if ( 'ping_sites' === $f['o'] && '1' !== (string) get_option( 'blog_public' ) ) {
+				// WordPress no usa (ni deja leer) esa lista con el sitio oculto a los buscadores: su pantalla tampoco la ofrece.
+				return new WP_Error( self::ERR . 'hidden', 'Los servicios de actualización sólo se usan cuando tu sitio es visible para los buscadores, y ahora está oculto: WordPress no deja cambiarlos así. Primero hay que hacerlo visible (en los ajustes de lectura).', array( 'status' => 403, 'digitalisimo_setting' => true ) );
+			}
 			$current = array_key_exists( $f['o'], $to ) ? $to[ $f['o'] ] : get_option( $f['o'] );
 			$new     = self::value( $key, $f, $value, $current, $extra );
 			if ( is_wp_error( $new ) ) {
@@ -348,16 +354,23 @@ final class Digitalisimo_AI_Admin_Settings extends Digitalisimo_AI_Admin_Tool {
 		if ( ! $changes ) {
 			return self::error( 'nothing', 'Tu sitio ya está así: no hay nada que cambiar.' );
 		}
-		// Las direcciones nuevas se comprueban al final, y sólo las que de verdad cambian.
-		foreach ( array( 'home', 'siteurl' ) as $option ) {
-			if ( isset( $changes[ $option ] ) ) {
-				$ok = self::responds( $changes[ $option ][1], $option );
-				if ( is_wp_error( $ok ) ) {
-					return $ok;
-				}
-			}
-		}
+		// Las direcciones nuevas NO se piden aquí: planear corre antes del «Sí» (permiso, tarjeta), y una petición a una
+		// dirección que eligió el modelo sin que la persona la haya visto serviría para sacar datos o tocar la red
+		// interna. Se comprueban en apply(), ya confirmada la tarjeta que enseña la dirección entera, y antes de escribir.
 		$extra = array_intersect_key( $extra, array_flip( array( 'download', 'lists' ) ) );
+		// Lo que la tarjeta afirma además de la diferencia (con qué permiso entran las cuentas nuevas, qué página es la de
+		// privacidad y si está publicada) va en el plan: si cambia antes del «Sí», la tarjeta ya no vale.
+		$seen = array();
+		if ( isset( $changes['users_can_register'] ) && ! isset( $changes['default_role'] ) ) {
+			$seen['role'] = (string) get_option( 'default_role' );
+		}
+		if ( isset( $changes['wp_page_for_privacy_policy'] ) && (int) $changes['wp_page_for_privacy_policy'][1] > 0 ) {
+			$page         = get_post( (int) $changes['wp_page_for_privacy_policy'][1] );
+			$seen['page'] = $page ? (string) $page->post_title . '|' . (string) $page->post_status : '';
+		}
+		if ( $seen ) {
+			$extra['seen'] = $seen;
+		}
 		if ( ! isset( $changes['WPLANG'] ) ) {
 			unset( $extra['download'] );
 		}
@@ -519,21 +532,36 @@ final class Digitalisimo_AI_Admin_Settings extends Digitalisimo_AI_Admin_Tool {
 		return array_filter( $roles, 'is_array' );
 	}
 
+	/** Como la pantalla de Ajustes generales: administrador y editor no se ofrecen para las cuentas nuevas. */
+	private static function offered_roles() {
+		$out = (array) apply_filters( 'default_role_dropdown_excluded_roles', array( 'administrator', 'editor' ) );
+		return array_diff_key( self::roles(), array_flip( array_filter( $out, 'is_string' ) ) );
+	}
+
 	public static function role_word( $slug ) {
 		return class_exists( 'Digitalisimo_AI_Users' ) ? Digitalisimo_AI_Users::role_word( (string) $slug ) : (string) $slug;
 	}
 
 	private static function role( $text ) {
-		$roles = self::roles();
+		$all   = self::roles();
+		$roles = self::offered_roles();
 		$key   = self::norm( $text );
-		foreach ( array_keys( $roles ) as $slug ) {
+		$found = '';
+		foreach ( array_keys( $all ) as $slug ) {
 			if ( self::norm( $slug ) === $key || self::norm( self::role_word( $slug ) ) === $key ) {
-				return (string) $slug;
+				$found = (string) $slug;
+				break;
 			}
 		}
 		$alias = class_exists( 'Digitalisimo_AI_Users' ) ? ( Digitalisimo_AI_Users::ROLE_ALIASES[ $key ] ?? '' ) : '';
-		if ( '' !== $alias && isset( $roles[ $alias ] ) ) {
-			return $alias;
+		if ( '' === $found && '' !== $alias && isset( $all[ $alias ] ) ) {
+			$found = $alias;
+		}
+		if ( '' !== $found && isset( $roles[ $found ] ) ) {
+			return $found;
+		}
+		if ( '' !== $found ) {
+			return self::error( 'value', 'WordPress no deja que las cuentas nuevas entren con el permiso de ' . self::role_word( $found ) . ': cualquiera que se registrara podría cambiar tu sitio. Ese permiso se le da a una persona en particular, con la herramienta de usuarios. Para las cuentas nuevas hay: ' . self::join( array_map( array( __CLASS__, 'role_word' ), array_keys( $roles ) ) ) . '.' );
 		}
 		return self::error( 'value', 'No hay un rol «' . self::clip( $text ) . '». Los que hay: ' . self::join( array_map( array( __CLASS__, 'role_word' ), array_keys( $roles ) ) ) . '.' );
 	}
@@ -600,7 +628,7 @@ final class Digitalisimo_AI_Admin_Settings extends Digitalisimo_AI_Admin_Tool {
 
 	/** Lo que parece un correo o una dirección IP de una persona: no se le enseña al modelo. */
 	private static function personal( $item ) {
-		return (bool) preg_match( '/@|^\s*(?:\d{1,3}\.){1,3}[\d*]{0,3}\s*$|^[0-9a-f:]*:[0-9a-f:]+$/i', (string) $item );
+		return (bool) preg_match( '/@|^\s*(?:\d{1,3}\.){1,3}[\d*]{0,3}(?:\/\d{1,3})?\s*$|^\s*[0-9a-f:]*:[0-9a-f:]+(?:\/\d{1,3})?\s*$/i', (string) $item );
 	}
 
 	private static function list_shown( $text ) {
@@ -711,18 +739,30 @@ final class Digitalisimo_AI_Admin_Settings extends Digitalisimo_AI_Admin_Tool {
 	 * Lo que sólo este WordPress sabe contestar para una marca de tiempo reciente (cinco minutos); null para cualquier
 	 * otra cosa: no sirve para firmar nada más.
 	 */
-	public static function probe_body( $time ) {
+	public static function probe_body( $time, $host = '' ) {
 		$time = is_string( $time ) ? $time : '';
-		if ( ! preg_match( '/^\d{9,11}$/', $time ) || abs( time() - (int) $time ) > 300 ) {
+		$host = is_string( $host ) ? strtolower( trim( $host ) ) : '';
+		if ( ! preg_match( '/^\d{9,11}$/', $time ) || abs( time() - (int) $time ) > 300 || ! preg_match( '/^[a-z0-9.\-\[\]:]{1,255}$/', $host ) ) {
 			return null;
 		}
-		return hash_hmac( 'sha256', 'digitalisimo-address-check|' . $time, function_exists( 'wp_salt' ) ? (string) wp_salt( 'auth' ) : self::NAME );
+		// Con el nombre (y puerto) con que LLEGÓ la petición: otro dominio que sólo reenvía la pregunta al sitio real
+		// recibe la marca del nombre real, no la del suyo, y no pasa por «este sitio».
+		return hash_hmac( 'sha256', 'digitalisimo-address-check|' . $time . '|' . $host, function_exists( 'wp_salt' ) ? (string) wp_salt( 'auth' ) : self::NAME );
+	}
+
+	/** El nombre (con su puerto si no es el de siempre) que el navegador mandaría para esa dirección. */
+	private static function host_of( $url ) {
+		$parts = wp_parse_url( (string) $url );
+		$host  = strtolower( (string) ( $parts['host'] ?? '' ) );
+		$port  = (int) ( $parts['port'] ?? 0 );
+		$usual = 'https' === strtolower( (string) ( $parts['scheme'] ?? '' ) ) ? 443 : 80;
+		return $host . ( $port && $port !== $usual ? ':' . $port : '' );
 	}
 
 	/** En `init`: contesta la comprobación de una dirección nueva y termina. */
 	public static function address_probe() {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- no cambia nada: sólo contesta una marca.
-		$body = isset( $_GET[ self::PROBE ] ) ? self::probe_body( $_GET[ self::PROBE ] ) : null;
+		$body = isset( $_GET[ self::PROBE ] ) ? self::probe_body( $_GET[ self::PROBE ], isset( $_SERVER['HTTP_HOST'] ) && is_string( $_SERVER['HTTP_HOST'] ) ? $_SERVER['HTTP_HOST'] : '' ) : null; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- probe_body() valida los dos.
 		if ( null === $body ) {
 			return;
 		}
@@ -745,13 +785,16 @@ final class Digitalisimo_AI_Admin_Settings extends Digitalisimo_AI_Admin_Tool {
 		if ( ! isset( self::$checked[ $key ] ) ) {
 			$time   = (string) time();
 			$target = add_query_arg( array( self::PROBE => $time ), $url . ( 'siteurl' === $option ? '/wp-login.php' : '/' ) );
-			$res    = function_exists( 'wp_remote_get' ) ? wp_remote_get( $target, array( 'timeout' => 8, 'redirection' => 0, 'sslverify' => true, 'headers' => array( 'Cache-Control' => 'no-cache' ) ) ) : new WP_Error( 'http', 'sin red' );
-			self::$checked[ $key ] = ! is_wp_error( $res ) && 200 === (int) wp_remote_retrieve_response_code( $res ) && hash_equals( (string) self::probe_body( $time ), trim( (string) wp_remote_retrieve_body( $res ) ) );
+			// `reject_unsafe_urls`: como wp_safe_remote_get(), no sale hacia direcciones internas ni puertos raros (salvo el
+			// nombre y puerto que el sitio ya usa). Un sitio de red interna que cambia de nombre no se puede comprobar: se niega.
+			$res    = function_exists( 'wp_remote_get' ) ? wp_remote_get( $target, array( 'timeout' => 8, 'redirection' => 0, 'sslverify' => true, 'reject_unsafe_urls' => true, 'headers' => array( 'Cache-Control' => 'no-cache' ) ) ) : new WP_Error( 'http', 'sin red' );
+			$expect = self::probe_body( $time, self::host_of( $url ) );
+			self::$checked[ $key ] = null !== $expect && ! is_wp_error( $res ) && 200 === (int) wp_remote_retrieve_response_code( $res ) && hash_equals( $expect, trim( (string) wp_remote_retrieve_body( $res ) ) );
 		}
 		if ( self::$checked[ $key ] ) {
 			return true;
 		}
-		return self::error( 'unreachable', 'No cambié la dirección: pedí «' . self::clip( $url ) . '» y no me contestó este sitio. Si la cambiara así, tu sitio y este escritorio dejarían de abrir. Primero hay que lograr que esa dirección abra este mismo sitio (el dominio apuntando a este servidor y con su certificado de seguridad); después lo vuelvo a intentar.', 422 );
+		return self::error( 'unreachable', 'No cambié la dirección: pedí «' . self::clip( $url ) . '» y no me contestó este sitio. Si la cambiara así, tu sitio y este escritorio dejarían de abrir. Primero hay que lograr que esa dirección abra este mismo sitio (el dominio apuntando a este servidor y con su certificado de seguridad); después lo vuelvo a intentar. No cambié nada.', 422 );
 	}
 
 	/** Olvida las direcciones ya comprobadas (cada petición empieza sin ninguna; las pruebas corren varias en un proceso). */
@@ -764,6 +807,15 @@ final class Digitalisimo_AI_Admin_Settings extends Digitalisimo_AI_Admin_Tool {
 	/* ------------------------------------------------------------------ */
 
 	protected static function apply( array $plan ) {
+		// Ya con el «Sí» sobre la tarjeta que enseña la dirección entera, y antes de escribir nada: ¿responde este sitio ahí?
+		foreach ( array( 'home', 'siteurl' ) as $option ) {
+			if ( isset( $plan['changes'][ $option ] ) ) {
+				$ok = self::responds( (string) $plan['changes'][ $option ][1], $option );
+				if ( is_wp_error( $ok ) ) {
+					return $ok;
+				}
+			}
+		}
 		$before = array();
 		foreach ( array_keys( $plan['changes'] ) as $option ) {
 			$before[ $option ] = self::raw( $option );
@@ -897,12 +949,12 @@ final class Digitalisimo_AI_Admin_Settings extends Digitalisimo_AI_Admin_Tool {
 		if ( ! $changes ) {
 			return self::error( 'no_change', 'Ese cambio no dejó nada que deshacer.' );
 		}
-		// Volver a una dirección que ya no abre este sitio lo dejaría inaccesible: se comprueba igual que al cambiarla.
+		// Volver a una dirección que ya no abre este sitio lo dejaría inaccesible: se comprueba igual que al cambiarla,
+		// en apply_undo() (ya confirmado) y antes de escribir.
 		foreach ( array( 'home', 'siteurl' ) as $option ) {
 			if ( isset( $changes[ $option ] ) ) {
-				$ok = '' !== $changes[ $option ][1] ? self::responds( $changes[ $option ][1], $option ) : self::error( 'unreachable', 'No tengo la dirección de antes para regresarla.', 422 );
-				if ( is_wp_error( $ok ) ) {
-					return $ok;
+				if ( '' === $changes[ $option ][1] ) {
+					return self::error( 'unreachable', 'No tengo la dirección de antes para regresarla.', 422 );
 				}
 			}
 		}
@@ -911,14 +963,22 @@ final class Digitalisimo_AI_Admin_Settings extends Digitalisimo_AI_Admin_Tool {
 
 	protected static function apply_undo( array $plan ) {
 		$entry = $plan['entry'];
+		foreach ( array( 'home', 'siteurl' ) as $option ) {
+			if ( isset( $plan['changes'][ $option ] ) ) {
+				$ok = self::responds( (string) $plan['changes'][ $option ][1], $option );
+				if ( is_wp_error( $ok ) ) {
+					return $ok;
+				}
+			}
+		}
 		$left  = array();
 		$done  = 0;
 		foreach ( array_reverse( array_keys( (array) $entry['after'] ) ) as $option ) {
 			if ( 'new_admin_email' === $option ) {
-				// Como «Cancelar» en la pantalla de Ajustes generales.
+				// Como «Cancelar» en la pantalla de Ajustes generales; y si antes había otra solicitud pendiente, vuelve ésa.
 				delete_option( 'adminhash' );
 				delete_option( 'new_admin_email' );
-				$ok = '' === self::pending_email();
+				$ok = self::restore( 'new_admin_email', (array) $entry['before'] );
 			} else {
 				$ok = self::restore( $option, (array) $entry['before'] );
 			}
@@ -981,7 +1041,7 @@ final class Digitalisimo_AI_Admin_Settings extends Digitalisimo_AI_Admin_Tool {
 			if ( 'bool' === $f['t'] ) {
 				$lines[] = ( self::is_on( $f, $to ) ? $f['on'] : $f['off'] ) . '.';
 				if ( 'users_can_register' === $option && self::is_on( $f, $to ) ) {
-					$lines[] = '¡Ojo! Cada cuenta nueva entra con el permiso de ' . self::role_word( (string) get_option( 'default_role' ) ) . ', y los programas que crean cuentas falsas también van a poder registrarse.';
+					$lines[] = '¡Ojo! Cada cuenta nueva entra con el permiso de ' . self::role_word( isset( $changes['default_role'] ) ? (string) $changes['default_role'][1] : (string) get_option( 'default_role' ) ) . ', y los programas que crean cuentas falsas también van a poder registrarse.';
 					$acks[]  = 'Sí, entiendo que cualquiera va a poder crear una cuenta en mi sitio.';
 				}
 				continue;
@@ -1016,7 +1076,7 @@ final class Digitalisimo_AI_Admin_Settings extends Digitalisimo_AI_Admin_Tool {
 					break;
 				case 'home':
 				case 'siteurl':
-					$lines[] = ( 'home' === $option ? 'La dirección de tu sitio (la que escriben tus visitantes)' : 'La dirección de WordPress (la del escritorio y sus archivos)' ) . ' va a ser ' . $quote( $to ) . ' (antes: ' . $quote( $from ) . '). Ya comprobé que tu sitio responde en esa dirección. ¡Ojo! Si algo falla, tu sitio y este escritorio pueden dejar de abrir y habría que arreglarlo desde el servidor; y vas a tener que volver a entrar con tu usuario y tu contraseña.';
+					$lines[] = ( 'home' === $option ? 'La dirección de tu sitio (la que escriben tus visitantes)' : 'La dirección de WordPress (la del escritorio y sus archivos)' ) . ' va a ser ' . $quote( $to ) . ' (antes: ' . $quote( $from ) . '). Al confirmar, primero compruebo que tu sitio responde en esa dirección; si no responde, no cambio nada. ¡Ojo! Si algo falla después, tu sitio y este escritorio pueden dejar de abrir y habría que arreglarlo desde el servidor; y vas a tener que volver a entrar con tu usuario y tu contraseña.';
 					$acks[]  = 'Sí, entiendo que mi sitio podría dejar de abrir.';
 					break;
 				case 'default_category':

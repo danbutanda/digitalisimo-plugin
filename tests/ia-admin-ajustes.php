@@ -28,7 +28,7 @@ require __DIR__ . '/ia-assistant-agent/admin.php';
 
 $GLOBALS['wp_version'] = '7.2';
 $GLOBALS['users'][1]['caps'] = array_merge( $GLOBALS['users'][1]['caps'], array( 'manage_privacy_options', 'install_languages' ) );
-$GLOBALS['roles'] = array( 'administrator' => array( 'name' => 'Administrator', 'capabilities' => array( 'manage_options' => true, 'edit_posts' => true ) ), 'editor' => array( 'name' => 'Editor', 'capabilities' => array( 'edit_others_posts' => true ) ), 'subscriber' => array( 'name' => 'Subscriber', 'capabilities' => array( 'read' => true ) ) );
+$GLOBALS['roles'] = array( 'administrator' => array( 'name' => 'Administrator', 'capabilities' => array( 'manage_options' => true, 'edit_posts' => true ) ), 'editor' => array( 'name' => 'Editor', 'capabilities' => array( 'edit_others_posts' => true ) ), 'gerente' => array( 'name' => 'Gerente', 'capabilities' => array( 'edit_others_posts' => true ) ), 'subscriber' => array( 'name' => 'Subscriber', 'capabilities' => array( 'read' => true ) ) );
 function get_editable_roles() { return $GLOBALS['roles']; }
 function get_role( $slug ) { return isset( $GLOBALS['roles'][ $slug ] ) ? (object) $GLOBALS['roles'][ $slug ] : null; }
 function get_available_languages() { return $GLOBALS['languages']; }
@@ -50,10 +50,14 @@ function update_option_new_admin_email( $old, $value ) { if ( get_option( 'admin
 // La red: la dirección contesta como este sitio sólo si está en $GLOBALS['answers'] (con lo que contesta el propio sitio).
 function wp_remote_get( $url, $args = array() ) {
 	$GLOBALS['gets'][] = array( $url, $args );
-	$host = parse_url( $url, PHP_URL_SCHEME ) . '://' . parse_url( $url, PHP_URL_HOST );
+	$name = (string) parse_url( $url, PHP_URL_HOST );
+	$host = parse_url( $url, PHP_URL_SCHEME ) . '://' . $name;
 	parse_str( (string) parse_url( $url, PHP_URL_QUERY ), $q );
+	$time = $q[ Digitalisimo_AI_Admin_Settings::PROBE ] ?? '';
 	if ( empty( $GLOBALS['answers'][ $host ] ) ) return new WP_Error( 'http_request_failed', 'no responde' );
-	return array( 'code' => 200, 'body' => 'otro' === $GLOBALS['answers'][ $host ] ? '<html>Otro sitio</html>' : (string) Digitalisimo_AI_Admin_Settings::probe_body( $q[ Digitalisimo_AI_Admin_Settings::PROBE ] ?? '' ) );
+	if ( 'otro' === $GLOBALS['answers'][ $host ] ) return array( 'code' => 200, 'body' => '<html>Otro sitio</html>' );
+	// «reenvia»: otro dominio que sólo le pasa la pregunta al sitio real (que la contesta con SU nombre).
+	return array( 'code' => 200, 'body' => (string) Digitalisimo_AI_Admin_Settings::probe_body( $time, 'reenvia' === $GLOBALS['answers'][ $host ] ? 'sitio.test' : $name ) );
 }
 class Fake_Rewrite { public function set_category_base( $b ) { update_option( 'category_base', $b ); } public function set_tag_base( $b ) { update_option( 'tag_base', $b ); } public function init() {} }
 $GLOBALS['wp_rewrite'] = new Fake_Rewrite();
@@ -103,7 +107,7 @@ $all  = t_sent()['datos']['ajustes'] ?? array();
 check( array( 'generales', 'escritura', 'lectura', 'comentarios', 'medios', 'enlaces', 'privacidad' ) === array_keys( $all ) && 'duena@ejemplo.test' === ( $all['generales']['admin_email']['actual'] ?? '' ) && 'Sin categoría' === ( $all['escritura']['default_category'] ?? '' ) && 150 === ( $all['medios']['thumb_width'] ?? 0 ), 'A2: get sin pantalla las trae todas' );
 $ev   = t_ask( $NAME, array( 'action' => 'options', 'screen' => 'generales' ), '¿qué puedo cambiar?' );
 $help = t_sent()['datos']['ajustes']['generales'] ?? array();
-check( ! t_card( $ev ) && array( 'administrador', 'editor', 'suscriptor' ) === ( $help['default_role']['valores'] ?? null ) && 'true o false' === ( $help['anyone_can_register']['valores'] ?? '' ) && false !== strpos( t_json( t_sent() ), 'options-writing.php' ), 'A2: options dice la clave y los valores válidos de cada ajuste: ' . t_json( $help ) );
+check( ! t_card( $ev ) && array( 'gerente', 'suscriptor' ) === ( $help['default_role']['valores'] ?? null ) && 'true o false' === ( $help['anyone_can_register']['valores'] ?? '' ) && false !== strpos( t_json( t_sent() ), 'options-writing.php' ), 'A2: options dice la clave y los valores válidos de cada ajuste: ' . t_json( $help ) );
 $ev = t_ask( $NAME, array( 'action' => 'get', 'screen' => 'tienda' ) );
 check( false !== strpos( t_error( $ev ), 'generales' ), 'A2: una pantalla que no existe dice cuáles hay: ' . t_error( $ev ) );
 
@@ -142,7 +146,7 @@ foreach ( array(
 	'un valor que no es de la lista'      => array( array( 'action' => 'update', 'set' => array( 'avatar_rating' => 'ZZ' ) ), 'G, PG, R o X' ),
 	'un sí o no que no lo es'             => array( array( 'action' => 'update', 'set' => array( 'avatars' => 'quizá' ) ), 'true o false' ),
 	'una contraseña'                      => array( array( 'action' => 'update', 'set' => array( 'mail_password' => 'x' ) ), 'no pasan por el chat' ),
-	'un rol que no existe'                => array( array( 'action' => 'update', 'set' => array( 'default_role' => 'jefe' ) ), 'administrador, editor y suscriptor' ),
+	'un rol que no existe'                => array( array( 'action' => 'update', 'set' => array( 'default_role' => 'jefe' ) ), 'gerente y suscriptor' ),
 	'sin set'                             => array( array( 'action' => 'update' ), 'Falta qué ajuste' ),
 	'una acción que no existe'            => array( array( 'action' => 'reset' ), 'get, options, update o undo' ),
 ) as $what => $case ) {
@@ -180,42 +184,71 @@ t_yes( $ev );
 check( '1' === (string) $opt( 'users_can_register' ), 'A7: con la casilla, queda abierto' );
 $before = $snap();
 $ev     = t_ask( $NAME, array( 'action' => 'update', 'set' => array( 'default_role' => 'administrador' ) ), 'que entren como administradores' );
+check( ! t_card( $ev ) && false !== strpos( t_error( $ev ), 'WordPress no deja que las cuentas nuevas entren con el permiso de administrador' ) && false !== strpos( t_error( $ev ), 'gerente y suscriptor' ) && $before === $snap(), 'A7: administrador (o editor) para las cuentas nuevas se niega, como en la pantalla de WordPress: ' . t_error( $ev ) );
+$ev     = t_ask( $NAME, array( 'action' => 'update', 'set' => array( 'default_role' => 'gerente' ) ), 'que entren como gerentes' );
 $card   = t_card( $ev );
-check( $card && true === $card['ack'] && false !== strpos( $card['text'], 'con el permiso de administrador (antes: suscriptor)' ) && false !== strpos( $card['text'], '¡Ojo! Ese permiso deja cambiar cosas de tu sitio' ), 'A7: un rol con poder por omisión avisa fuerte y pide casilla: ' . ( $card['text'] ?? '' ) );
+check( $card && true === $card['ack'] && false !== strpos( $card['text'], 'con el permiso de gerente (antes: suscriptor)' ) && false !== strpos( $card['text'], '¡Ojo! Ese permiso deja cambiar cosas de tu sitio' ), 'A7: un rol con poder por omisión avisa fuerte y pide casilla: ' . ( $card['text'] ?? '' ) );
 check( is_wp_error( t_unchecked( $ev ) ) && $before === $snap(), 'A7: SIN marcar la casilla el rol no cambia' );
+// El permiso que la tarjeta de «abrir el registro» dijo va sellado: si cambia antes del «Sí», no se abre.
+$GLOBALS['options']['users_can_register'] = '0';
+$ev   = t_ask( $NAME, array( 'action' => 'update', 'set' => array( 'anyone_can_register' => true ) ) );
+$GLOBALS['options']['default_role'] = 'gerente';
+$step = t_yes( $ev );
+check( 'error' === ( $step['status'] ?? '' ) && '0' === (string) $opt( 'users_can_register' ), 'A7: si el permiso de las cuentas nuevas cambió después de la tarjeta, el registro no se abre: ' . t_json( $step ) );
+$GLOBALS['options']['default_role'] = 'subscriber';
+$ev   = t_ask( $NAME, array( 'action' => 'update', 'set' => array( 'anyone_can_register' => true, 'default_role' => 'gerente' ) ) );
+$card = t_card( $ev );
+check( $card && false !== strpos( $card['text'], 'Cada cuenta nueva entra con el permiso de gerente' ) && false === strpos( $card['text'], 'entra con el permiso de suscriptor' ), 'A7: pedidos juntos, la tarjeta dice el permiso que va a quedar: ' . ( $card['text'] ?? '' ) );
 $GLOBALS['options']['users_can_register'] = '0';
 
 /* ---------------- A8: la dirección del sitio ---------------- */
 $GLOBALS['answers'] = array();
+$GLOBALS['gets']    = array();
 $before = $snap();
 $ev     = t_ask( $NAME, array( 'action' => 'update', 'set' => array( 'site_address' => 'https://nuevo.test/' ) ), 'cambia mi dominio' );
-check( ! t_card( $ev ) && false !== strpos( t_error( $ev ), 'no me contestó este sitio' ) && false !== strpos( t_error( $ev ), 'Primero hay que lograr' ) && $before === $snap(), 'A8: si la dirección nueva no responde, se niega y dice cómo: ' . t_error( $ev ) );
+$card   = t_card( $ev );
+check( $card && true === $card['ack'] && false !== strpos( $card['text'], 'va a ser «https://nuevo.test» (antes: «http://sitio.test»). Al confirmar, primero compruebo que tu sitio responde en esa dirección; si no responde, no cambio nada.' ) && false !== strpos( $card['text'], 'pueden dejar de abrir' ) && 'Sí, entiendo que mi sitio podría dejar de abrir.' === $card['ack_label'], 'A8: la tarjeta enseña la dirección entera y dice que se comprueba al confirmar: ' . ( $card['text'] ?? '' ) );
+check( array() === $GLOBALS['gets'], 'A8: antes del «Sí» el servidor NO pide ninguna dirección (ni la que diga el modelo): ' . t_json( $GLOBALS['gets'] ) );
+check( is_wp_error( t_unchecked( $ev ) ) && $before === $snap() && array() === $GLOBALS['gets'], 'A8: SIN marcar la casilla la dirección no cambia ni se pide' );
+$step = t_yes( $ev );
+check( 'error' === ( $step['status'] ?? '' ) && false !== strpos( (string) ( $step['detail'] ?? '' ), 'no me contestó este sitio' ) && false !== strpos( (string) ( $step['detail'] ?? '' ), 'Primero hay que lograr' ) && $before === $snap(), 'A8: si la dirección nueva no responde, se niega y dice cómo: ' . t_json( $step ) );
 $last = end( $GLOBALS['gets'] );
-check( 0 === strpos( $last[0], 'https://nuevo.test/?' . $S::PROBE . '=' ) && 0 === $last[1]['redirection'] && true === $last[1]['sslverify'], 'A8: la comprobación pide la portada de la dirección nueva, sin seguir redirecciones y verificando su certificado' );
-$GLOBALS['answers']['https://nuevo.test'] = 'otro';
-$ev = t_ask( $NAME, array( 'action' => 'update', 'set' => array( 'site_address' => 'https://nuevo.test' ) ) );
-check( ! t_card( $ev ) && false !== strpos( t_error( $ev ), 'no me contestó este sitio' ), 'A8: si contesta OTRO sitio, también se niega' );
+check( is_array( $last ) && 0 === strpos( $last[0], 'https://nuevo.test/?' . $S::PROBE . '=' ) && 0 === $last[1]['redirection'] && true === $last[1]['sslverify'] && true === ( $last[1]['reject_unsafe_urls'] ?? false ), 'A8: la comprobación pide la portada de la dirección nueva, sin seguir redirecciones, verificando su certificado y sin salir a direcciones internas' );
+foreach ( array( 'otro' => 'contesta OTRO sitio', 'reenvia' => 'otro dominio sólo reenvía la pregunta al sitio real' ) as $how => $what ) {
+	$GLOBALS['answers']['https://nuevo.test'] = $how;
+	$ev   = t_ask( $NAME, array( 'action' => 'update', 'set' => array( 'site_address' => 'https://nuevo.test' ) ) );
+	$step = t_yes( $ev );
+	check( 'error' === ( $step['status'] ?? '' ) && false !== strpos( (string) ( $step['detail'] ?? '' ), 'no me contestó este sitio' ) && $before === $snap(), 'A8: si ' . $what . ', también se niega' );
+}
 $GLOBALS['answers']['https://nuevo.test'] = true;
 $ev   = t_ask( $NAME, array( 'action' => 'update', 'set' => array( 'site_address' => 'https://nuevo.test', 'wordpress_address' => 'https://nuevo.test' ) ) );
 $card = t_card( $ev );
-check( $card && 'destructive' === $card['kind'] && true === $card['ack'] && 'Sí, entiendo que mi sitio podría dejar de abrir.' === $card['ack_label'] && false !== strpos( $card['text'], 'va a ser «https://nuevo.test» (antes: «http://sitio.test»). Ya comprobé que tu sitio responde en esa dirección.' ) && false !== strpos( $card['text'], 'pueden dejar de abrir' ), 'A8: si responde, tarjeta con casilla que lo dice en llano: ' . ( $card['text'] ?? '' ) );
-check( (bool) array_filter( $GLOBALS['gets'], function ( $g ) { return 0 === strpos( $g[0], 'https://nuevo.test/wp-login.php?' ); } ), 'A8: la dirección de WordPress se comprueba en su wp-login.php' );
-check( is_wp_error( t_unchecked( $ev ) ) && $before === $snap(), 'A8: SIN marcar la casilla la dirección no cambia' );
+check( $card && 'destructive' === $card['kind'] && true === $card['ack'], 'A8: las dos direcciones, tarjeta con casilla' );
 t_yes( $ev );
 $change = t_sent()['datos']['change_id'] ?? '';
-check( 'https://nuevo.test' === $opt( 'home' ) && 'https://nuevo.test' === $opt( 'siteurl' ) && ! empty( $opt( Digitalisimo_AI_Site_Settings::FLUSH ) ), 'A8: con la casilla, quedan las dos direcciones y las reglas se regeneran en la petición siguiente' );
-$ev = t_ask( $NAME, array( 'action' => 'undo', 'change_id' => $change ) );
-check( ! t_card( $ev ) && false !== strpos( t_error( $ev ), 'no me contestó este sitio' ) && 'https://nuevo.test' === $opt( 'home' ), 'A8: no deshace si la dirección de antes ya no abre este sitio' );
+check( (bool) array_filter( $GLOBALS['gets'], function ( $g ) { return 0 === strpos( $g[0], 'https://nuevo.test/wp-login.php?' ); } ), 'A8: la dirección de WordPress se comprueba en su wp-login.php' );
+check( 'https://nuevo.test' === $opt( 'home' ) && 'https://nuevo.test' === $opt( 'siteurl' ) && ! empty( $opt( Digitalisimo_AI_Site_Settings::FLUSH ) ), 'A8: con la casilla y si responde, quedan las dos direcciones y las reglas se regeneran en la petición siguiente' );
+$ev   = t_ask( $NAME, array( 'action' => 'undo', 'change_id' => $change ) );
+check( t_card( $ev ) && true === t_card( $ev )['ack'], 'A8: deshacer va con su casilla' );
+$step = t_yes( $ev );
+check( 'error' === ( $step['status'] ?? '' ) && false !== strpos( (string) ( $step['detail'] ?? '' ), 'no me contestó este sitio' ) && 'https://nuevo.test' === $opt( 'home' ), 'A8: no deshace si la dirección de antes ya no abre este sitio' );
 $GLOBALS['answers']['http://sitio.test'] = true;
 $ev = t_ask( $NAME, array( 'action' => 'undo', 'change_id' => $change ) );
-check( t_card( $ev ) && true === t_card( $ev )['ack'], 'A8: si la de antes responde, deshacer va con su casilla' );
 t_yes( $ev );
-check( 'http://sitio.test' === $opt( 'home' ) && 'http://sitio.test' === $opt( 'siteurl' ), 'A8: y vuelven las dos' );
+check( 'http://sitio.test' === $opt( 'home' ) && 'http://sitio.test' === $opt( 'siteurl' ), 'A8: si la de antes responde, vuelven las dos' );
 foreach ( array( 'sin protocolo' => 'nuevo.test', 'con parámetros' => 'https://nuevo.test/?a=1', 'otro protocolo' => 'ftp://nuevo.test' ) as $what => $bad ) {
 	$ev = t_ask( $NAME, array( 'action' => 'update', 'set' => array( 'site_address' => $bad ) ) );
 	check( ! t_card( $ev ) && false !== strpos( t_error( $ev ), 'va completa' ), 'A8: una dirección ' . $what . ' no pasa' );
 }
-check( null === $S::probe_body( (string) ( time() - 4000 ) ) && null === $S::probe_body( 'abc' ) && 64 === strlen( (string) $S::probe_body( (string) time() ) ), 'A8: el sitio sólo contesta la comprobación de una marca de tiempo reciente' );
+check( null === $S::probe_body( (string) ( time() - 4000 ), 'sitio.test' ) && null === $S::probe_body( 'abc', 'sitio.test' ) && null === $S::probe_body( (string) time(), '' ) && 64 === strlen( (string) $S::probe_body( (string) time(), 'sitio.test' ) ) && $S::probe_body( (string) time(), 'sitio.test' ) !== $S::probe_body( (string) time(), 'nuevo.test' ), 'A8: el sitio sólo contesta la comprobación de una marca de tiempo reciente, y atada al nombre con que le llegó' );
+
+/* ---------------- A8b: servicios de actualización con el sitio oculto a los buscadores ---------------- */
+// Como el núcleo (privacy_ping_filter en option_ping_sites): con el sitio oculto, la lista ni se lee ni se usa.
+$GLOBALS['options']['blog_public'] = '0';
+$before = $snap();
+$ev     = t_ask( $NAME, array( 'action' => 'update', 'set' => array( 'update_services' => 'https://otro.test/ping' ) ) );
+check( ! t_card( $ev ) && 'blocked' === t_status( $ev ) && $before === $snap(), 'A8b: con el sitio oculto a los buscadores los servicios de actualización no se cambian (WordPress no deja leerlos ni usarlos): ' . t_json( t_sent() ) );
+$GLOBALS['options']['blog_public'] = '1';
 
 /* ---------------- A9: listas de moderación y de bloqueo ---------------- */
 $ev   = t_ask( $NAME, array( 'action' => 'update', 'set' => array( 'moderation_add' => array( 'ruleta', 'Casino' ), 'moderation_remove' => array( 'visitante@correo.test' ), 'blocklist_add' => 'criptomonedas, apuestas' ) ), 'ajusta las listas' );
@@ -280,6 +313,17 @@ $GLOBALS['options']['comments_per_page'] = '30'; // Alguien lo cambió mientras 
 $step = t_yes( $ev );
 check( 'error' === ( $step['status'] ?? '' ) && false !== strpos( (string) ( $step['detail'] ?? '' ), 'algo de lo que decía la tarjeta cambió' ) && '30' === $opt( 'comments_per_page' ), 'A12: si algo cambió desde que se mostró, no se escribe: ' . t_json( $step ) );
 $GLOBALS['options']['comments_per_page'] = '50';
+// Tarjeta con casilla (direcciones de categorías) y otro cambio; alguien hace la parte de la casilla y mueve lo otro:
+// lo que se haría ahora ya no pide casilla, pero NO es lo que la tarjeta mostró.
+$was  = $opt( 'category_base' );
+$ev   = t_ask( $NAME, array( 'action' => 'update', 'set' => array( 'category_base' => 'secciones', 'per_page' => 20 ) ) );
+check( true === ( t_card( $ev )['ack'] ?? null ), 'A12: una tarjeta con casilla y dos cambios' );
+$GLOBALS['options']['category_base']     = '/secciones';
+$GLOBALS['options']['comments_per_page'] = '35';
+$step = t_yes( $ev );
+check( 'error' === ( $step['status'] ?? '' ) && '35' === $opt( 'comments_per_page' ), 'A12: si la parte de la casilla ya la hizo alguien y cambió lo demás, tampoco se escribe: ' . t_json( $step ) );
+$GLOBALS['options']['category_base']     = $was;
+$GLOBALS['options']['comments_per_page'] = '50';
 $ev = t_ask( $NAME, array( 'action' => 'update', 'set' => array( 'category_base' => 'secciones' ) ) );
 $GLOBALS['options']['category_base'] = '/otra';
 $step = t_yes( $ev );
@@ -332,5 +376,21 @@ $GLOBALS['download_ok'] = true;
 $ev = t_ask( $NAME, array( 'action' => 'update', 'set' => array( 'site_language' => 'fr_FR' ) ) );
 t_yes( $ev );
 check( 'fr_FR' === $opt( 'WPLANG' ), 'A15: con la descarga hecha, queda el idioma' );
+
+/* ---------------- A16: remates de la revisión ---------------- */
+// Deshacer el correo de administración deja la solicitud que ya estaba pendiente, no la borra.
+$GLOBALS['options']['new_admin_email'] = 'previa@ejemplo.test';
+$GLOBALS['options']['adminhash']       = array( 'hash' => 'h-previa', 'newemail' => 'previa@ejemplo.test' );
+$ev = t_ask( $NAME, array( 'action' => 'update', 'set' => array( 'admin_email' => 'otra@ejemplo.test' ) ) );
+t_yes( $ev );
+check( 'otra@ejemplo.test' === ( $opt( 'adminhash' )['newemail'] ?? '' ), 'A16: el correo pedido queda pendiente' );
+$ev = t_ask( $NAME, array( 'action' => 'undo' ) );
+t_yes( $ev );
+check( array( 'hash' => 'h-previa', 'newemail' => 'previa@ejemplo.test' ) === $opt( 'adminhash' ) && 'previa@ejemplo.test' === $opt( 'new_admin_email' ), 'A16: deshacer deja la solicitud pendiente de antes, idéntica: ' . t_json( $opt( 'adminhash' ) ) );
+unset( $GLOBALS['options']['new_admin_email'], $GLOBALS['options']['adminhash'] );
+// Un rango de direcciones IP también es dato de una persona: no sale al modelo.
+$GLOBALS['options']['disallowed_keys'] = "apuestas\n203.0.113.0/24\n2001:db8::/32";
+t_ask( $NAME, array( 'action' => 'get', 'screen' => 'comentarios' ) );
+check( false === strpos( t_json( t_sent() ), '203.0.113' ) && false === strpos( t_json( t_sent() ), '2001:db8' ) && false !== strpos( t_json( t_sent() ), 'apuestas' ), 'A16: los rangos de direcciones IP de las listas tampoco salen: ' . t_json( t_sent()['datos']['blocklist'] ?? null ) );
 
 echo "Asistente IA, más ajustes de WordPress: $checks comprobaciones correctas.\n";
