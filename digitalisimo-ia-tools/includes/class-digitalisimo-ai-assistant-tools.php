@@ -162,7 +162,7 @@ final class Digitalisimo_AI_Assistant_Tools {
 	 * (`digitalisimo_site_`: Digitalisimo_AI_Site_Builder y Site_Look) valida antes de escribir; sus 409 y 500 nunca
 	 * cuentan (p. ej. `digitalisimo_site_none` en un sitio que no se creó con el asistente: no se aplicó nada).
 	 */
-	const NOT_APPLIED_PREFIXES = array( 'digitalisimo_sales_', 'digitalisimo_ia_post_terms_', 'digitalisimo_ia_site_settings_', 'digitalisimo_ia_comments_', 'digitalisimo_ia_post_manage_', 'digitalisimo_ia_post_create_', 'digitalisimo_ia_users_', 'digitalisimo_ia_plugins_', 'digitalisimo_ia_menus_', 'digitalisimo_ia_widgets_', 'digitalisimo_ia_site_identity_', 'digitalisimo_ia_contact_forms_', 'digitalisimo_ia_confirm_', 'digitalisimo_mcp_confirm_', 'digitalisimo_woo_mcp_customer_', 'digitalisimo_woo_skydropx_guia_', 'digitalisimo_site_' );
+	const NOT_APPLIED_PREFIXES = array( 'digitalisimo_sales_', 'digitalisimo_ia_post_terms_', 'digitalisimo_ia_site_settings_', 'digitalisimo_ia_comments_', 'digitalisimo_ia_post_manage_', 'digitalisimo_ia_post_create_', 'digitalisimo_ia_users_', 'digitalisimo_ia_plugins_', 'digitalisimo_ia_menus_', 'digitalisimo_ia_widgets_', 'digitalisimo_ia_site_identity_', 'digitalisimo_ia_contact_forms_', 'digitalisimo_ia_content_', 'digitalisimo_ia_confirm_', 'digitalisimo_mcp_confirm_', 'digitalisimo_woo_mcp_customer_', 'digitalisimo_woo_skydropx_guia_', 'digitalisimo_site_' );
 	/** La huella del contenido que dejó la última generación o edición del Asistente (para saber si alguien lo tocó). */
 	const STAMP_META     = '_digitalisimo_ai_assistant_stamp';
 
@@ -452,6 +452,12 @@ final class Digitalisimo_AI_Assistant_Tools {
 			'what'     => 'pasar el sitio de otros constructores y temas a los propios',
 			'prefixes' => array( 'digitalisimo-migration/' ),
 			'ask'      => '/(?<![\p{L}])(?:migra)/iu',
+		),
+		'contenido'     => array(
+			'label'    => 'el contenido de tu sitio',
+			'what'     => 'páginas, entradas y otros contenidos sin el constructor (crear, editar texto y datos, duplicar), campos personalizados, bloques, patrones y biblioteca de medios',
+			'prefixes' => array( 'digitalisimo-ia/content-' ),
+			'ask'      => '/(?<![\p{L}])(?:campos? personalizad|bloques?(?![\p{L}])|patr[oó]n(?![\p{L}])|patrones|biblioteca|medios(?![\p{L}])|duplica|extracto|reemplaz|recort|voltea|sin usar)/iu',
 		),
 	);
 
