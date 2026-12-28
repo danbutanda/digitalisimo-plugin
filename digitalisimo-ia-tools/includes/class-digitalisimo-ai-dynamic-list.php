@@ -521,7 +521,8 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 		// Lo que muestra: lo pedido; si no, lo que ya mostraba, también con OTRO diseño (se traslada). Sólo al salir de
 		// unos titulares se usa lo que el diseño nuevo muestra por omisión: no llevan foto por su diseño, no porque
 		// alguien la quitara.
-		$redo  = $had && isset( $input['layout'] ) && $layout !== (string) $had['layout'];
+		// (o el mismo, si en el editor le cambiaron la piel al listado: la piel real es la que cuenta).
+		$redo  = $had && isset( $input['layout'] ) && ( $layout !== (string) $had['layout'] || self::off_skin( $place['previous'] ) );
 		$show  = isset( $input['show'] ) ? (array) $input['show'] : ( $had && ! ( $redo && 'headlines' === (string) $had['layout'] ) ? (array) $had['show'] : self::LAYOUTS[ $layout ]['show'] );
 		if ( 'headlines' === $layout ) {
 			$show = array_values( array_diff( $show, array( 'image' ) ) );
@@ -573,6 +574,9 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 		if ( '' !== $place['replace'] && ! isset( $input['layout'] ) ) {
 			// Cambiar un listado («ahora que sean seis») no le cambia el diseño: mismas columnas, mismo marco, mismo título.
 			$spec = self::like( $spec, $place['previous'] );
+			if ( $had && ! isset( $input['show'] ) ) {
+				$spec['show'] = (array) $had['show']; // Lo que muestra de verdad (unos titulares a los que les pusieron foto, también).
+			}
 		}
 		if ( '' !== $place['replace'] ) {
 			// Un listado puesto dentro de otra sección (convert) se cambia igual: en su lugar, con su ancho y sin otro título.
@@ -851,10 +855,18 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 		}
 		$count = 0;
 		$on    = array();
+		$extra = array();
+		$terms = array();
 		foreach ( $all as $one ) {
 			$s      = (array) ( $one['settings'] ?? array() );
 			$p      = self::listing_settings( $one )['skin'] . '_';
 			$count += self::listing_settings( $one )['count'];
+			$terms[] = self::listing_settings( $one )['terms'];
+			// De la piel en uso: si salen los títulos y el botón de «leer más», con qué texto.
+			$extra[] = array(
+				'titles' => 'yes' === (string) ( $s[ $p . 'show_title' ] ?? 'yes' ),
+				'more'   => '' !== (string) ( $s[ $p . 'show_read_more' ] ?? 'yes' ) ? array( $s[ $p . 'read_more_text' ] ?? null, $s['__dynamic__'][ $p . 'read_more_text' ] ?? null ) : false,
+			);
 			// Al guardar, el editor quita lo que vale lo de fábrica: sin la clave, el resumen y la categoría SÍ salen.
 			$meta   = (array) ( $s[ $p . 'meta_data' ] ?? array( 'date', 'comments' ) );
 			$on     = array_merge(
@@ -881,6 +893,8 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 			'show'      => array_values( array_intersect( array_keys( self::SHOW ), $on ) ),
 			'count'     => max( 1, $count ), // Las que muestra de verdad (en el editor le pudieron poner más de doce).
 			'no_repeat' => ! array_filter( $all, function ( $one ) { return ! self::listing_settings( $one )['avoid']; } ),
+			'terms'     => $terms, // Las categorías de cada listado.
+			'extra'     => $extra,
 		);
 	}
 
@@ -1270,7 +1284,7 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 		if ( count( $new ) !== count( $mine ) ) {
 			return self::error( 'restructure', 'Pasar una sección de un listado a una «destacada» (featured: dos listados en dos columnas), o al revés, sería rearmarla, y replace sólo cambia los ajustes del listado que ya está: no cambié nada. Para ese diseño pon otra sección con action add; la anterior se quita deshaciendo su cambio (undo) o en el editor.', 422 );
 		}
-		$redo = isset( $input['layout'] ) && (string) $spec['layout'] !== $was_as;
+		$redo = isset( $input['layout'] ) && ( (string) $spec['layout'] !== $was_as || self::off_skin( $old ) );
 		// Lo que de verdad cambia: un parámetro que repite lo que el listado ya tiene no cambia nada (ni arrastra otra cosa).
 		$had     = (array) self::had( $old );
 		$show    = array_values( array_intersect( array_keys( self::SHOW ), (array) $spec['show'] ) );
@@ -1427,14 +1441,18 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 		$plain = function ( array $list ) {
 			return array_values( array_diff( $list, array( 'category' ) ) );
 		};
+		// Se comprueba SIEMPRE, se haya pedido o no cada cosa, contra los ajustes finales de la piel en uso: cuántas, de
+		// qué tipo y categoría, en qué orden, qué muestra de cada una, si repite, y si salen los títulos y el botón.
 		if ( ! $after
-			|| ( isset( $input['count'] ) && (int) $after['count'] !== (int) $spec['count'] )
-			|| ( in_array( 'term', $changed, true ) && array_filter( self::listings( $fresh ), function ( $one ) use ( $terms ) { return self::listing_settings( $one )['terms'] !== $terms; } ) )
-			|| ( '' !== self::clean( $input['type'] ?? '', 60 ) && (string) $after['type'] !== (string) $spec['type'] )
-			|| ( isset( $input['order'] ) && (string) $after['order'] !== (string) $spec['order'] )
-			|| ( ( isset( $input['show'] ) || $redo ) && $plain( (array) $after['show'] ) !== $plain( $show ) )
-			|| ( isset( $input['no_repeat'] ) && (bool) $after['no_repeat'] !== (bool) $spec['no_repeat'] )
-			|| (string) $after['layout'] !== (string) $spec['layout'] ) {
+			|| (int) $after['count'] !== (int) $spec['count']
+			|| (string) $after['type'] !== (string) $spec['type']
+			|| ( in_array( 'term', $changed, true ) ? (bool) array_filter( $after['terms'], function ( $ids ) use ( $terms ) { return $ids !== $terms; } ) : $after['terms'] !== $had['terms'] )
+			|| ( isset( $input['order'] ) ? (string) $after['order'] !== (string) $spec['order'] : (string) $after['order_words'] !== (string) $had['order_words'] )
+			|| $plain( (array) $after['show'] ) !== $plain( $show )
+			|| array_diff( (array) $after['show'], $show ) // Tampoco sale la categoría si la tarjeta no la dice.
+			|| (bool) $after['no_repeat'] !== (bool) $spec['no_repeat']
+			|| (string) $after['layout'] !== (string) $spec['layout']
+			|| $after['extra'] !== $had['extra'] ) {
 			return $broken;
 		}
 		// Lo que cambia del listado, en llano: de la diferencia real de sus ajustes, no de lo que se mandó.
@@ -1545,18 +1563,24 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 		'type'      => '/^(posts_post_type|posts_include|posts_include_term_ids|posts_exclude|posts_exclude_term_ids|cards_show_badge|cards_badge_taxonomy|digitalisimo_post_terms)$/',
 		'order'     => '/^posts_(orderby|order)$/',
 		'no_repeat' => '/^posts_avoid_duplicates$/',
-		'image'     => '/^(classic|cards)_(thumbnail|image_width|item_ratio)(_tablet|_mobile)?$/',
+		'image'     => '/^(classic|cards)_(thumbnail|image_width|item_ratio)' . self::DEVICES . '$/',
 		'date'      => '/^(classic|cards)_meta_data$/',
 		'author'    => '/^(classic|cards)_meta_data$/',
 		'excerpt'   => '/^(classic|cards)_show_excerpt$/',
 		'category'  => '/^(cards_show_badge|cards_badge_taxonomy|digitalisimo_post_terms)$/',
-		'layout'    => '/^(classic|cards)_(columns|thumbnail|image_width|item_ratio|row_gap|column_gap)(_tablet|_mobile)?$/',
+		'layout'    => '/^(classic|cards)_(columns|thumbnail|image_width|item_ratio|row_gap|column_gap)' . self::DEVICES . '$/',
 		'skip'      => '/^posts_offset$/',
 		'unexclude' => '/^(posts_exclude|posts_exclude_term_ids)$/',
 	);
 
 	/** Los ajustes que son el acomodo de un diseño: con otro `layout` son los del diseño nuevo, los tenga como los tenga. */
 	const DESIGN = 'columns|thumbnail|image_width|item_ratio|row_gap|column_gap';
+
+	/** El sufijo de un ajuste por dispositivo: todos los puntos de quiebre que un sitio puede tener activos. */
+	const DEVICES = '(_(mobile|mobile_extra|tablet|tablet_extra|laptop|widescreen))?';
+
+	/** Delante de una clave en spread(): un color o letra global, o una etiqueta dinámica. */
+	const PRE = '((?:__globals__|__dynamic__)\\.)?';
 
 	/** Lo que sólo existe en una piel del listado (sin su prefijo): no tiene equivalente en la otra. */
 	const SKIN_ONLY = array(
@@ -1577,31 +1601,65 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 		'/^image_width/'                           => '',
 	);
 
-	/** Los ajustes de un listado en una sola lista: los colores y letras globales (`__globals__`) como `__globals__.clave`. */
+	/**
+	 * Los ajustes de un listado en una sola lista: los colores y letras globales (`__globals__`) y las etiquetas
+	 * dinámicas (`__dynamic__`) como `__globals__.clave` y `__dynamic__.clave`, para que sigan a su clave.
+	 */
 	private static function spread( array $settings ) {
-		$globals = (array) ( $settings['__globals__'] ?? array() );
-		unset( $settings['__globals__'] );
-		foreach ( $globals as $name => $value ) {
-			$settings[ '__globals__.' . $name ] = $value;
+		foreach ( array( '__globals__', '__dynamic__' ) as $group ) {
+			$inner = $settings[ $group ] ?? null;
+			if ( ! is_array( $inner ) ) {
+				continue;
+			}
+			unset( $settings[ $group ] );
+			foreach ( $inner as $name => $value ) {
+				$settings[ $group . '.' . $name ] = $value;
+			}
 		}
 		return $settings;
 	}
 
 	/** Lo contrario de spread(). */
 	private static function gather( array $flat ) {
-		$out     = array();
-		$globals = array();
+		$out    = array();
+		$groups = array();
 		foreach ( $flat as $name => $value ) {
-			if ( 0 === strpos( (string) $name, '__globals__.' ) ) {
-				$globals[ substr( (string) $name, 12 ) ] = $value;
+			if ( preg_match( '/^(__globals__|__dynamic__)\.(.+)$/', (string) $name, $m ) ) {
+				$groups[ $m[1] ][ $m[2] ] = $value;
 			} else {
 				$out[ $name ] = $value;
 			}
 		}
-		if ( $globals ) {
-			$out['__globals__'] = $globals;
+		return $out + $groups;
+	}
+
+	/**
+	 * Unos ajustes (spread()) sin lo de las pieles que no están en uso. El editor guarda también lo que se probó en otra
+	 * piel: al cambiar de piel la única verdad es la que estaba activa, y esos restos no pueden revivir.
+	 */
+	private static function active( array $flat, $skin ) {
+		foreach ( array_keys( $flat ) as $name ) {
+			if ( preg_match( '/^' . self::PRE . '(classic|cards|full_content)_/', (string) $name, $m ) && $m[2] !== (string) $skin ) {
+				unset( $flat[ $name ] );
+			}
 		}
-		return $out;
+		return $flat;
+	}
+
+	/**
+	 * ¿Al listado de esa sección le cambiaron la piel en el editor? Una lista, unos titulares o una «destacada» son de
+	 * piel clásica; unas tarjetas, de «Tarjetas» (o clásicas de origen, sin marco: ésas no tienen ajustes de tarjetas).
+	 */
+	private static function off_skin( $section ) {
+		$layout = is_array( $section ) && preg_match( '/' . preg_quote( self::CSS_CLASS, '/' ) . '--(grid|featured|list|headlines)/', (string) ( $section['settings']['css_classes'] ?? '' ), $m ) ? $m[1] : '';
+		foreach ( '' !== $layout ? self::listings( $section ) : array() as $one ) {
+			$s    = (array) ( $one['settings'] ?? array() );
+			$skin = self::skin_of( $s );
+			if ( 'grid' === $layout ? ( 'cards' !== $skin && preg_grep( '/^cards_/', array_map( 'strval', array_keys( $s ) ) ) ) : 'classic' !== $skin ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/** La piel de unos ajustes de listado. */
@@ -1613,7 +1671,7 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 	private static function in_skin( array $flat, $skin ) {
 		$out = array();
 		foreach ( $flat as $name => $value ) {
-			$out[ (string) preg_replace( '/^(__globals__\.)?(classic|cards)_/', '${1}' . $skin . '_', (string) $name ) ] = $value;
+			$out[ (string) preg_replace( '/^' . self::PRE . '(classic|cards)_/', '${1}' . $skin . '_', (string) $name ) ] = $value;
 		}
 		return $out;
 	}
@@ -1648,12 +1706,15 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 		$b    = self::in_skin( self::spread( $built ), $new );
 		$out  = $redo ? self::spread( $now ) : $now;
 		if ( $redo ) {
+			if ( $new !== $own ) {
+				$out = self::active( $out, $own ); // Lo guardado de otra piel no es de este listado: no se traslada ni revive.
+			}
 			$t     = self::in_skin( self::spread( $twin ), $own );
 			$only  = $new !== $own ? '/^(' . self::SKIN_ONLY[ $own ] . ')/' : '';
 			$moved = array();
 			foreach ( $out as $name => $value ) {
 				$name = (string) $name;
-				if ( ! preg_match( '/^(__globals__\.)?' . preg_quote( $own, '/' ) . '_(.+)$/', $name, $m ) ) {
+				if ( ! preg_match( '/^' . self::PRE . preg_quote( $own, '/' ) . '_(.+)$/', $name, $m ) ) {
 					$moved[ $name ] = $value; // Su consulta y sus ajustes comunes.
 					continue;
 				}
@@ -1676,7 +1737,7 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 				}
 				$moved['_skin'] = $new;
 				foreach ( $b as $name => $value ) {
-					if ( preg_match( '/^(__globals__\.)?' . $p . '(' . self::SKIN_ONLY[ $new ] . ')/', (string) $name ) ) {
+					if ( preg_match( '/^' . self::PRE . $p . '(' . self::SKIN_ONLY[ $new ] . ')/', (string) $name ) ) {
 						$moved[ $name ] = $value; // Lo que sólo tiene la piel nueva: lo del diseño recién armado.
 					}
 				}
@@ -1710,9 +1771,18 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 		};
 		$badge = '/^(cards_show_badge|cards_badge_taxonomy|digitalisimo_post_terms)$/';
 		if ( $redo ) {
-			$take( '/^' . $p . '(' . self::DESIGN . ')(_tablet|_mobile)?$/' );
+			$take( '/^' . $p . '(' . self::DESIGN . ')' . self::DEVICES . '$/' );
 			if ( $new !== $own ) {
 				$take( $badge ); // La categoría va de otra manera en cada piel.
+				// Y es la misma taxonomía que mostraba (categoría o etiquetas), no la de fábrica del diseño nuevo.
+				$tax = 'cards' === $own ? (string) ( $now['cards_badge_taxonomy'] ?? '' ) : (string) ( array_values( (array) ( $now['digitalisimo_post_terms'] ?? array() ) )[0] ?? '' );
+				if ( in_array( $tax, array( 'category', 'post_tag' ), true ) && ! in_array( 'category', $changed, true ) ) {
+					if ( 'classic' === $new && ! empty( $out['digitalisimo_post_terms'] ) ) {
+						$out['digitalisimo_post_terms'] = array( $tax );
+					} elseif ( 'cards' === $new && 'yes' === (string) ( $out['cards_show_badge'] ?? '' ) ) {
+						$out['cards_badge_taxonomy'] = $tax;
+					}
+				}
 			}
 		}
 		foreach ( $changed as $what ) {
@@ -1777,6 +1847,17 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 					break;
 				case 'category':
 					$take( $badge );
+					if ( 'cards' === $new ) {
+						// En «Tarjetas» la insignia sale si no se apaga (lo de fábrica es encendida): se escribe siempre.
+						$shown = in_array( 'category', (array) $spec['show'], true ) && '' !== (string) ( $spec['badge'] ?? '' );
+						$out['cards_show_badge'] = $shown ? 'yes' : '';
+						if ( $shown && '' === (string) ( $out['cards_badge_taxonomy'] ?? '' ) ) {
+							$out['cards_badge_taxonomy'] = (string) $spec['badge'];
+						}
+						if ( ! $shown ) {
+							unset( $out['digitalisimo_post_terms'] );
+						}
+					}
 					break;
 			}
 		}
@@ -1811,14 +1892,15 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 		$t = self::in_skin( self::spread( $twin ), $new );
 		$m = self::in_skin( self::spread( $built ), $new );
 		if ( $own !== $new ) {
+			$a     = self::active( $a, $own ); // Antes sólo contaba la piel en uso: lo guardado de otra no es una diferencia.
 			$moved = array();
 			foreach ( $a as $name => $value ) {
-				$to = preg_match( '/^(__globals__\.)?' . preg_quote( $own, '/' ) . '_(.+)$/', (string) $name, $x ) && ! preg_match( '/^(' . self::SKIN_ONLY[ $own ] . ')/', $x[2] ) ? $x[1] . $new . '_' . $x[2] : (string) $name;
+				$to = preg_match( '/^' . self::PRE . preg_quote( $own, '/' ) . '_(.+)$/', (string) $name, $x ) && ! preg_match( '/^(' . self::SKIN_ONLY[ $own ] . ')/', $x[2] ) ? $x[1] . $new . '_' . $x[2] : (string) $name;
 				$moved[ $to ] = $value;
 			}
 			$a    = $moved;
 			$ok[] = '/^_skin$/';
-			$ok[] = '/^(__globals__\.)?(' . $own . '_(' . self::SKIN_ONLY[ $own ] . ')|' . $new . '_(' . self::SKIN_ONLY[ $new ] . '))/';
+			$ok[] = '/^' . self::PRE . '(' . $own . '_(' . self::SKIN_ONLY[ $own ] . ')|' . $new . '_(' . self::SKIN_ONLY[ $new ] . '))/';
 			$ok[] = self::TOUCHES['category'];
 		}
 		$bad = array();
