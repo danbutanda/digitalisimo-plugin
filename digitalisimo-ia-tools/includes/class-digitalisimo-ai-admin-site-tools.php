@@ -420,11 +420,13 @@ final class Digitalisimo_AI_Admin_Site_Tools extends Digitalisimo_AI_Admin_Tool 
 		if ( '' !== self::text( $input['part'] ?? '' ) && 'info' !== $section ) {
 			return self::error( 'section', '«part» sólo sirve con section info.' );
 		}
-		// Como WP_Site_Health::wp_cron_scheduled_check(): fuera del escritorio, las pruebas piden sus funciones.
-		if ( defined( 'ABSPATH' ) && file_exists( ABSPATH . 'wp-admin/includes/admin.php' ) ) {
-			require_once ABSPATH . 'wp-admin/includes/admin.php';
+		if ( 'status' !== $section ) {
+			// Como WP_Site_Health::wp_cron_scheduled_check(): fuera del escritorio, las pruebas piden sus funciones.
+			if ( defined( 'ABSPATH' ) && file_exists( ABSPATH . 'wp-admin/includes/admin.php' ) ) {
+				require_once ABSPATH . 'wp-admin/includes/admin.php';
+			}
+			self::load_admin( array( 'WP_Site_Health' => 'class-wp-site-health.php', 'WP_Debug_Data' => 'class-wp-debug-data.php' ) );
 		}
-		self::load_admin( array( 'WP_Site_Health' => 'class-wp-site-health.php', 'WP_Debug_Data' => 'class-wp-debug-data.php' ) );
 		$out = array();
 		if ( '' === $section || 'status' === $section ) {
 			$out['estado'] = self::health_status();
