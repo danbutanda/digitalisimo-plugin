@@ -59,7 +59,8 @@ function wp_remote_get( $url, $args = array() ) {
 	// «reenvia»: otro dominio que sólo le pasa la pregunta al sitio real (que la contesta con SU nombre).
 	return array( 'code' => 200, 'body' => (string) Digitalisimo_AI_Admin_Settings::probe_body( $time, 'reenvia' === $GLOBALS['answers'][ $host ] ? 'sitio.test' : $name ) );
 }
-class Fake_Rewrite { public function set_category_base( $b ) { update_option( 'category_base', $b ); } public function set_tag_base( $b ) { update_option( 'tag_base', $b ); } public function init() {} }
+// Como el núcleo: se guardan con «/» y get_option() las da sin ella (_wp_filter_taxonomy_base()).
+class Fake_Rewrite { public function set_category_base( $b ) { $GLOBALS['base_set'][] = $b; update_option( 'category_base', trim( $b, '/' ) ); } public function set_tag_base( $b ) { $GLOBALS['base_set'][] = $b; update_option( 'tag_base', trim( $b, '/' ) ); } public function init() {} }
 $GLOBALS['wp_rewrite'] = new Fake_Rewrite();
 $GLOBALS['languages']  = array( 'es_MX' );
 $GLOBALS['cats']       = array( 1 => (object) array( 'term_id' => 1, 'name' => 'Sin categoría', 'slug' => 'sin-categoria' ), 7 => (object) array( 'term_id' => 7, 'name' => 'Noticias', 'slug' => 'noticias' ), 8 => (object) array( 'term_id' => 8, 'name' => 'Noticias locales', 'slug' => 'noticias-locales' ) );
@@ -90,7 +91,7 @@ $snap = function () { $o = $GLOBALS['options']; foreach ( array_keys( $o ) as $k
 $catalog = $T::catalog();
 check( isset( $catalog[ $AB ] ) && ! isset( $T::offered( $catalog )[ $AB ] ) && isset( $T::offered( $catalog, array( 'ajustes' ) )[ $AB ] ), 'A1: no viaja en cada petición; entra con el grupo «ajustes»' );
 check( 'ajustes' === $T::group_of( $AB ) && in_array( $AB, $T::catalog_groups( $catalog )['ajustes'] ?? array(), true ), 'A1: su grupo es «ajustes»' );
-check( false !== strpos( $T::more_tool_definition( $T::catalog_groups( $catalog ) )['description'], 'ajustes: todos los demás ajustes de WordPress' ), 'A1: el catálogo fijo lo dice en una línea' );
+check( false !== strpos( $T::more_tool_definition( $T::catalog_groups( $catalog ) )['description'], 'ajustes: los demás ajustes de WordPress' ), 'A1: el catálogo fijo lo dice en una línea' );
 check( in_array( 'ajustes', $T::asked_groups( 'cambia los ajustes de los comentarios' ), true ) && array() === $T::asked_groups( 'cambia el título de la página de inicio' ), 'A1: entra solo cuando la persona habla de ajustes, y no con cualquier cosa' );
 check( in_array( $AB, Digitalisimo_AI_Assistant_Ability::server_tools( array() ), true ), 'A1: el MCP del sitio la ofrece' );
 check( $T::not_applied( new WP_Error( 'digitalisimo_ia_admin_settings_value', 'x', array( 'status' => 400 ) ) ) && ! $T::not_applied( new WP_Error( 'digitalisimo_ia_admin_settings_apply_failed', 'x', array( 'status' => 500 ) ) ), 'A1: un 4xx suyo es «no se aplicó»; un 500, no' );
@@ -270,7 +271,7 @@ check( $card && true === $card['ack'] && false !== strpos( $card['text'], 'van a
 check( is_wp_error( t_unchecked( $ev ) ) && $before === $snap(), 'A10: SIN marcar la casilla no cambia' );
 delete_option( Digitalisimo_AI_Site_Settings::FLUSH );
 t_yes( $ev );
-check( '/temas' === $opt( 'category_base' ) && ! empty( $opt( Digitalisimo_AI_Site_Settings::FLUSH ) ), 'A10: queda guardada y las reglas se regeneran después' );
+check( 'temas' === $opt( 'category_base' ) && array( '/temas' ) === ( $GLOBALS['base_set'] ?? null ) && ! empty( $opt( Digitalisimo_AI_Site_Settings::FLUSH ) ), 'A10: queda guardada y las reglas se regeneran después' );
 $ev = t_ask( $NAME, array( 'action' => 'update', 'set' => array( 'tag_base' => 'wp-admin' ) ) );
 check( ! t_card( $ev ) && false !== strpos( t_error( $ev ), 'carpeta del propio WordPress' ), 'A10: una carpeta de WordPress no sirve de base' );
 $GLOBALS['multisite'] = true;

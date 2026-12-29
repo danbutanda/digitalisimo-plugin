@@ -330,7 +330,7 @@ final class Digitalisimo_AI_Admin_Settings extends Digitalisimo_AI_Admin_Tool {
 		}
 		$changes = array();
 		foreach ( $to as $option => $new ) {
-			$now = get_option( $option );
+			$now = self::is_base( $option ) ? trim( (string) get_option( $option ), '/' ) : get_option( $option );
 			$f   = self::field_of( $option, $fields );
 			if ( 'new_admin_email' === $option ) {
 				// Lo que cambia es el correo pendiente; pedir el que ya es, o el que ya está pedido, no cambia nada.
@@ -467,6 +467,14 @@ final class Digitalisimo_AI_Admin_Settings extends Digitalisimo_AI_Admin_Tool {
 	}
 
 	/** El valor como lo guarda WordPress (sanitize_option), para comparar con lo que ya hay. */
+	/**
+	 * Las palabras de las direcciones de categorías y etiquetas: WordPress las guarda con «/» delante, pero get_option()
+	 * las da sin ella (_wp_filter_taxonomy_base()), así que aquí siempre se comparan sin la «/».
+	 */
+	private static function is_base( $option ) {
+		return in_array( $option, array( 'category_base', 'tag_base' ), true );
+	}
+
 	private static function stored( $option, $value ) {
 		if ( function_exists( 'sanitize_option' ) && ! in_array( $option, array( 'siteurl', 'home', 'category_base', 'tag_base' ), true ) ) {
 			$clean = sanitize_option( $option, $value );
@@ -691,7 +699,7 @@ final class Digitalisimo_AI_Admin_Settings extends Digitalisimo_AI_Admin_Tool {
 		if ( strlen( $text ) > 60 || ! preg_match( '#^[\p{L}\p{N}_-]+(/[\p{L}\p{N}_-]+)*$#u', $text ) || preg_match( '#^(wp-json|wp-admin|wp-content|wp-includes)(/|$)#i', $text ) ) {
 			return self::error( 'value', self::ucfirst( self::lower( $f['say'] ) ) . ' es una palabra corta, sin espacios ni signos (por ejemplo «temas»), y no puede ser una carpeta del propio WordPress.' );
 		}
-		return '/' . $text;
+		return $text;
 	}
 
 	private static function privacy_page( $text ) {
@@ -864,12 +872,12 @@ final class Digitalisimo_AI_Admin_Settings extends Digitalisimo_AI_Admin_Tool {
 		if ( 'new_admin_email' === $option ) {
 			return self::ask_admin_email( (string) $value );
 		}
-		if ( in_array( $option, array( 'category_base', 'tag_base' ), true ) ) {
+		if ( self::is_base( $option ) ) {
 			global $wp_rewrite;
 			$method = 'category_base' === $option ? 'set_category_base' : 'set_tag_base';
 			if ( is_object( $wp_rewrite ) && method_exists( $wp_rewrite, $method ) ) {
-				$wp_rewrite->$method( (string) $value );
-				return self::same( get_option( $option ), $value );
+				$wp_rewrite->$method( '' === (string) $value ? '' : '/' . $value );
+				return trim( (string) get_option( $option ), '/' ) === (string) $value;
 			}
 		}
 		update_option( $option, $value );
@@ -895,11 +903,18 @@ final class Digitalisimo_AI_Admin_Settings extends Digitalisimo_AI_Admin_Tool {
 	}
 
 	private static function restore( $option, array $before ) {
-		$ok = self::put_back( $option, $before[ $option ] );
+		if ( self::is_base( $option ) && ! empty( $before[ $option ]['exists'] ) && '' !== (string) $before[ $option ]['value'] ) {
+			// WordPress la guarda con su «/» delante y la lee sin ella: se regresa como la guarda.
+			$was = trim( (string) $before[ $option ]['value'], '/' );
+			update_option( $option, '/' . $was );
+			$ok = trim( (string) get_option( $option ), '/' ) === $was;
+		} else {
+			$ok = self::put_back( $option, $before[ $option ] );
+		}
 		if ( 'new_admin_email' === $option && isset( $before['adminhash'] ) ) {
 			$ok = self::put_back( 'adminhash', $before['adminhash'] ) && $ok;
 		}
-		if ( in_array( $option, array( 'category_base', 'tag_base' ), true ) ) {
+		if ( self::is_base( $option ) ) {
 			global $wp_rewrite;
 			if ( is_object( $wp_rewrite ) && method_exists( $wp_rewrite, 'init' ) ) {
 				$wp_rewrite->init();
