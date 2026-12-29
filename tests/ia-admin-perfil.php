@@ -191,7 +191,7 @@ check( ! empty( $GLOBALS['hooks']['admin_post_digitalisimo_ai_app_password'] ) &
 $ev   = t_ask( $NAME, array( 'action' => 'get' ), '¿cómo está mi perfil?' );
 $data = t_sent()['datos'] ?? array();
 $prof = $data['perfil'] ?? array();
-check( ! t_card( $ev ) && 'Ana Admin' === ( $prof['persona'] ?? '' ) && true === ( $prof['es_tu_usuario'] ?? null ) && 'Ana' === ( $prof['first_name'] ?? '' ) && 'ana@ejemplo.test' === ( $prof['email']['actual'] ?? '' ) && 'sitio' === ( $prof['language'] ?? '' ) && true === ( $prof['show_toolbar'] ?? null ) && false === ( $prof['keyboard_shortcuts'] ?? null ), 'P2: get sin user es el perfil de quien chatea, sin tarjeta: ' . t_json( $prof ) );
+check( ! t_card( $ev ) && 'Ana Admin' === ( $prof['persona'] ?? '' ) && true === ( $prof['es_tu_usuario'] ?? null ) && 'Ana' === ( $prof['first_name'] ?? '' ) && 'a***@ejemplo.test' === ( $prof['email']['actual'] ?? '' ) && 'sitio' === ( $prof['language'] ?? '' ) && true === ( $prof['show_toolbar'] ?? null ) && false === ( $prof['keyboard_shortcuts'] ?? null ), 'P2: get sin user es el perfil de quien chatea, sin tarjeta: ' . t_json( $prof ) );
 check( array( 'ana', 'Ana', 'Admin', 'Ana Admin', 'Admin Ana' ) === ( $prof['display_name']['opciones'] ?? null ) && 'Ana Admin' === ( $prof['display_name']['actual'] ?? '' ), 'P2: el nombre a mostrar con las combinaciones de la pantalla: ' . t_json( $prof['display_name'] ?? null ) );
 $list = $data['contrasenas_de_aplicacion']['lista'] ?? array();
 check( 3 === count( $list ) && array( 'nombre' => 'Celular', 'creada' => '2026-12-01 10:30', 'ultimo_uso' => '2026-12-20' ) === $list[0] && 'nunca' === $list[1]['ultimo_uso'] && true === ( $data['contrasenas_de_aplicacion']['disponibles'] ?? null ), 'P2: de cada contraseña de aplicación, nombre, cuándo se creó y cuándo se usó: ' . t_json( $list ) );
@@ -277,7 +277,7 @@ $GLOBALS['users'] = unserialize( $before );
 $_POST  = array( 'otra' => 'cosa' );
 $ev     = t_ask( $NAME, array( 'action' => 'update', 'set' => array( 'email' => 'Ana.Nueva@ejemplo.test' ) ), 'cambia mi correo' );
 $card   = t_card( $ev );
-check( $card && 'write' === $card['kind'] && false === $card['ack'] && 'En tu perfil: WordPress va a mandar un mensaje a «Ana.Nueva@ejemplo.test» para confirmarlo: tu correo sigue siendo «ana@ejemplo.test» hasta que abras el enlace de ese mensaje.' === $card['text'], 'P7: la tarjeta dice que el cambio espera a un mensaje: ' . ( $card['text'] ?? t_error( $ev ) ) );
+check( $card && 'write' === $card['kind'] && false === $card['ack'] && 'En tu perfil: WordPress va a mandar un mensaje a «Ana.Nueva@ejemplo.test» para confirmarlo: tu correo sigue siendo «a***@ejemplo.test» hasta que abras el enlace de ese mensaje.' === $card['text'] && in_array( 'ana@ejemplo.test', array_column( $card['details'], 1 ), true ), 'P7: la tarjeta dice que el cambio espera a un mensaje: ' . ( $card['text'] ?? t_error( $ev ) ) );
 check( $before === $snap() && array() === $GLOBALS['mails'], 'P7: antes de «Sí» no sale ningún mensaje' );
 $step = t_yes( $ev );
 check( 'ok' === ( $step['status'] ?? '' ) && 'Ana.Nueva@ejemplo.test' === ( $um( 1, '_new_email' )['newemail'] ?? '' ) && 'ana@ejemplo.test' === $mail( 1 ) && array( array( 'confirm', 'Ana.Nueva@ejemplo.test' ) ) === $GLOBALS['mails'], 'P7: con «Sí» WordPress deja el pedido y manda su mensaje; el correo todavía no cambia: ' . t_json( $step ) );
@@ -285,12 +285,12 @@ check( array( 'otra' => 'cosa' ) === $_POST && ! isset( $GLOBALS['errors'] ), 'P
 check( false !== strpos( (string) ( t_sent()['datos']['nota'] ?? '' ), 'todavía no cambia' ), 'P7: al modelo se le dice que todavía no cambia: ' . t_json( t_sent() ) );
 $change = t_sent()['datos']['change_id'] ?? '';
 t_ask( $NAME, array( 'action' => 'get' ) );
-check( 'Ana.Nueva@ejemplo.test' === ( t_sent()['datos']['perfil']['email']['pendiente_de_confirmar'] ?? '' ), 'P7: get enseña el correo que espera confirmación' );
+check( 'A***@ejemplo.test' === ( t_sent()['datos']['perfil']['email']['pendiente_de_confirmar'] ?? '' ), 'P7: get enseña el correo que espera confirmación' );
 $ev = t_ask( $NAME, array( 'action' => 'update', 'set' => array( 'email' => 'ana.nueva@ejemplo.test' ) ) );
 check( ! t_card( $ev ) && 'ok' === t_status( $ev ) && false !== strpos( t_json( t_sent() ), 'ya está pendiente' ) && 1 === count( $GLOBALS['mails'] ), 'P7: pedir el mismo correo no manda otro mensaje: ' . t_json( t_sent() ) );
 $ev   = t_ask( $NAME, array( 'action' => 'undo', 'change_id' => $change ), 'cancélalo' );
 $card = t_card( $ev );
-check( $card && 'Voy a dejar tu perfil como estaba antes de mi cambio: Se cancela el cambio de correo a «Ana.Nueva@ejemplo.test» que espera confirmación: tu correo sigue siendo «ana@ejemplo.test».' === $card['text'], 'P7: deshacer es cancelar el pedido: ' . ( $card['text'] ?? t_error( $ev ) ) );
+check( $card && 'Voy a dejar tu perfil como estaba antes de mi cambio: Se cancela el cambio de correo a «A***@ejemplo.test» que espera confirmación: tu correo sigue siendo «a***@ejemplo.test».' === $card['text'], 'P7: deshacer es cancelar el pedido: ' . ( $card['text'] ?? t_error( $ev ) ) );
 t_yes( $ev );
 check( $before === $snap(), 'P7: cancelado, el perfil queda idéntico (sin pedido pendiente)' );
 $ev = t_ask( $NAME, array( 'action' => 'update', 'set' => array( 'email' => 'ana.nueva@ejemplo.test' ) ) );
@@ -309,7 +309,7 @@ $_POST            = array();
 $ev   = t_ask( $NAME, array( 'action' => 'update', 'user' => 'Eli Editora', 'set' => array( 'email' => 'eli.nueva@ejemplo.test' ) ), 'cámbiale el correo a Eli' );
 $card = t_card( $ev );
 check( $card && 'destructive' === $card['kind'] && true === $card['ack'] && 'Sí, entiendo que quien controle ese correo puede entrar a esa cuenta.' === $card['ack_label'], 'P8: el correo de otra persona es un cambio importante, con casilla: ' . t_json( $card ?: t_error( $ev ) ) );
-check( $card && 'En el perfil de «Eli Editora»: El correo va a ser «eli.nueva@ejemplo.test» (antes: «eli@ejemplo.test»). Quien controle ese correo puede cambiar la contraseña de esa cuenta y entrar como «Eli Editora». WordPress le avisa del cambio a su correo de antes.' === $card['text'], 'P8: la tarjeta avisa fuerte qué significa: ' . ( $card['text'] ?? '' ) );
+check( $card && 'En el perfil de «Eli Editora»: El correo va a ser «eli.nueva@ejemplo.test» (antes: «e***@ejemplo.test»). Quien controle ese correo puede cambiar la contraseña de esa cuenta y entrar como «Eli Editora». WordPress le avisa del cambio a su correo de antes.' === $card['text'], 'P8: la tarjeta avisa fuerte qué significa: ' . ( $card['text'] ?? '' ) );
 $no = t_unchecked( $ev );
 check( is_wp_error( $no ) && $before === $snap() && array() === $GLOBALS['mails'], 'P8: SIN marcar la casilla no pasa nada' );
 $step = t_yes( $ev );
@@ -319,7 +319,7 @@ $ev     = t_ask( $NAME, array( 'action' => 'update', 'user' => 'eli', 'set' => a
 check( ! t_card( $ev ) && false !== strpos( t_error( $ev ), 'ya lo usa otra cuenta' ), 'P8: un correo que ya usa otra cuenta se niega: ' . t_error( $ev ) );
 $ev   = t_ask( $NAME, array( 'action' => 'undo', 'change_id' => $change ) );
 $card = t_card( $ev );
-check( $card && true === $card['ack'] && false !== strpos( $card['text'], 'Voy a dejar el perfil de «Eli Editora» como estaba antes de mi cambio: El correo va a ser «eli@ejemplo.test» (antes: «eli.nueva@ejemplo.test»).' ), 'P8: deshacerlo también pide casilla y dice a cuál vuelve: ' . ( $card['text'] ?? t_error( $ev ) ) );
+check( $card && true === $card['ack'] && false !== strpos( $card['text'], 'Voy a dejar el perfil de «Eli Editora» como estaba antes de mi cambio: El correo va a ser «e***@ejemplo.test» (antes: «e***@ejemplo.test»).' ) && in_array( 'eli@ejemplo.test', array_column( $card['details'], 1 ), true ), 'P8: deshacerlo también pide casilla y dice a cuál vuelve: ' . ( $card['text'] ?? t_error( $ev ) ) );
 $GLOBALS['mails'] = array();
 t_yes( $ev );
 check( $before === $snap(), 'P8: deshacer regresa el correo de antes' );
@@ -588,6 +588,24 @@ unset( $GLOBALS['app_delete_fail'] );
 check( is_wp_error( $fail ) && 500 === $fail->get_error_data()['status'] && ! $T::not_applied( $fail ) && array( 'Respaldo', 'Respaldo' ) === $apps( 1 ) && false !== strpos( $fail->get_error_message(), 'Revoqué «Celular»' ), 'P16: revocar varias que falla a medias es 500 y dice hasta dónde llegó: ' . ( is_wp_error( $fail ) ? $fail->get_error_message() : '' ) );
 $GLOBALS['users'] = unserialize( $before );
 check( empty( $GLOBALS['password_writes'] ), 'P16: en toda la prueba, ninguna escritura tocó la contraseña de una cuenta' );
+
+/* ---------------- P17: el correo propio por el MCP, tapado, y sin guardar su código ---------------- */
+$GLOBALS['users'][1]['meta']['_new_email'] = array( 'hash' => 'codigo-de-antes', 'newemail' => 'otra@ejemplo.test' );
+$GLOBALS['mails'] = array();
+$in    = array( 'action' => 'update', 'set' => array( 'email' => 'mcp@ejemplo.test' ) );
+$first = t_mcp( $AB, $in );
+check( Digitalisimo_AI_Confirm::is_pending( $first ) && array() === $GLOBALS['mails'] && 'otra@ejemplo.test' === ( $um( 1, '_new_email' )['newemail'] ?? '' ) && false === strpos( t_json( $first ), $mail( 1 ) ), 'P17: por el MCP, el correo propio también va en dos pasos y el de hoy, tapado: ' . t_json( $first ) );
+$done = t_mcp( $AB, $in + array( 'confirm_code' => is_array( $first ) ? ( $first['confirm_code'] ?? '' ) : '' ) );
+check( is_array( $done ) && ! empty( $done['ok'] ) && 'mcp@ejemplo.test' === ( $um( 1, '_new_email' )['newemail'] ?? '' ) && false === strpos( t_json( $done ), 'mcp@ejemplo.test' ), 'P17: con el código se pide, y el resultado va tapado: ' . t_json( $done ) );
+$log = t_json( $GLOBALS['options']['digitalisimo_ai_admin_profile_changes'] ?? array() );
+check( false === strpos( $log, 'codigo-de-antes' ) && false === strpos( $log, 'pending_before' ) && false === strpos( $log, (string) ( $um( 1, '_new_email' )['hash'] ?? 'x' ) ), 'P17: el registro no guarda el código de ningún pedido: ' . $log );
+$ev = t_ask( $NAME, array( 'action' => 'undo' ) );
+check( t_card( $ev ) && false !== strpos( t_card( $ev )['text'], 'no vuelve a quedar pendiente' ), 'P17: la tarjeta avisa que el pedido anterior no vuelve: ' . t_json( t_card( $ev ) ) );
+t_yes( $ev );
+check( empty( $um( 1, '_new_email' ) ), 'P17: y deshacer cancela el pedido' );
+$plain = t_mcp( $AB, array( 'action' => 'update', 'set' => array( 'nickname' => 'Anita' ) ) );
+check( is_array( $plain ) && ! empty( $plain['ok'] ), 'P17: lo sencillo sigue en una sola llamada: ' . t_json( $plain ) );
+$GLOBALS['users'] = unserialize( $before );
 
 if ( ! empty( $GLOBALS['fallas'] ) ) {
 	echo 'FALLARON ' . $GLOBALS['fallas'] . " comprobaciones.\n";

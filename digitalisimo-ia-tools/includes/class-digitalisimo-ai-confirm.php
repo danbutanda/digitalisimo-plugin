@@ -205,8 +205,9 @@ final class Digitalisimo_AI_Confirm {
 			// Lo que se haría AHORA no pide casilla. Un código de más (inventado, vencido, ya usado o ajeno) no estorba,
 			// como siempre; pero un código VIVO de esta persona que era para otra cosa es el de una tarjeta con casilla
 			// cuyo cambio ya no es el que se mostró (el sitio cambió entretanto): seguir de largo podía pisar lo que hizo
-			// otra persona. Entonces no se hace.
-			if ( 'changed' !== $why ) {
+			// otra persona. Entonces no se hace. En el chat el código lo puso este servidor al confirmar una tarjeta con
+			// casilla: si no vale, por lo que sea, esa tarjeta ya no es la de este cambio.
+			if ( 'changed' !== $why && ! self::in_chat( $name ) ) {
 				return null;
 			}
 		}

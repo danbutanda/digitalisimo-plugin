@@ -1009,24 +1009,6 @@ final class Digitalisimo_AI_Admin_Site_Tools extends Digitalisimo_AI_Admin_Tool 
 		return array( 'asked' => (int) strtotime( (string) ( $post->post_date_gmt ?? '' ) . ' UTC' ), 'confirmed' => (int) get_post_meta( $post->ID, '_wp_user_request_confirmed_timestamp', true ) );
 	}
 
-	/**
-	 * ¿Esta petición es del chat del escritorio, donde la tarjeta la ve la persona en su navegador? El contexto del
-	 * Asistente sólo se abre en una petición suya (su nonce, sin contraseña de aplicación) y para el mismo usuario; fuera
-	 * de ahí (el MCP externo) lo que se contesta lo lee otro modelo.
-	 */
-	private static function in_chat() {
-		if ( ! class_exists( 'Digitalisimo_AI_Assistant_Context', false ) || ! class_exists( 'Digitalisimo_AI_Assistant', false ) ) {
-			return false;
-		}
-		return true === Digitalisimo_AI_Assistant_Context::with(
-			self::NAME,
-			'read',
-			function () {
-				return Digitalisimo_AI_Assistant_Context::allows( self::NAME );
-			}
-		);
-	}
-
 	private static function writable( $dir ) {
 		return function_exists( 'wp_is_writable' ) ? wp_is_writable( $dir ) : is_writable( $dir );
 	}

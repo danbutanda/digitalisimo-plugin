@@ -105,6 +105,15 @@ final class Digitalisimo_AI_Admin_Profile extends Digitalisimo_AI_Admin_Tool {
 		return is_array( $card ) && ! empty( $card['ack'] );
 	}
 
+	/** Fuera del chat, también el correo propio: con él se elige otra contraseña y se entra a la cuenta. */
+	protected static function second_step( array $input ) {
+		if ( parent::second_step( $input ) ) {
+			return true;
+		}
+		$plan = 'undo' === (string) ( $input['action'] ?? '' ) ? self::undo_plan( $input ) : self::plan( $input );
+		return ! is_array( $plan ) || isset( $plan['changes']['user_email'] );
+	}
+
 	/* ------------------------------------------------------------------ */
 	/* La persona y el permiso.                                             */
 	/* ------------------------------------------------------------------ */
@@ -171,7 +180,7 @@ final class Digitalisimo_AI_Admin_Profile extends Digitalisimo_AI_Admin_Tool {
 				continue;
 			}
 			$names[ (int) $user->ID ] = array( (string) ( $user->display_name ?? '' ), (string) ( $user->user_login ?? '' ), (string) ( $user->user_nicename ?? '' ), (string) ( $user->user_email ?? '' ) );
-			$shown[ (int) $user->ID ] = '«' . self::clip( (string) ( $user->display_name ?? '' ) ) . '» (su usuario es ' . self::clip( (string) ( $user->user_login ?? '' ) ) . ')';
+			$shown[ (int) $user->ID ] = '«' . self::foreign( (string) ( $user->display_name ?? '' ) ) . '» (su usuario es ' . self::clip( self::handle( $user ) ) . ')';
 		}
 		$hit = self::pick( $text, $names, 'a nadie en tu sitio', $shown );
 		return is_wp_error( $hit ) ? $hit : (int) $hit;
@@ -198,9 +207,9 @@ final class Digitalisimo_AI_Admin_Profile extends Digitalisimo_AI_Admin_Tool {
 		$user = get_user_by( 'id', (int) $id );
 		$name = is_object( $user ) ? trim( (string) ( $user->display_name ?? '' ) ) : '';
 		if ( '' === $name ) {
-			$name = is_object( $user ) ? (string) ( $user->user_login ?? '' ) : '';
+			$name = is_object( $user ) ? self::handle( $user ) : '';
 		}
-		return '' !== $name ? '«' . self::clip( self::plain_text( $name ) ) . '»' : 'esa persona';
+		return '' !== $name ? '«' . self::foreign( self::plain_text( $name ) ) . '»' : 'esa persona';
 	}
 
 	/** «tu cuenta» o «la cuenta de «Ana López»». */
@@ -335,13 +344,13 @@ final class Digitalisimo_AI_Admin_Profile extends Digitalisimo_AI_Admin_Tool {
 		$out     = array(
 			'perfil' => array(
 				'persona'             => self::plain_text( $now['display_name'] ),
-				'usuario'             => self::login( $id ),
+				'usuario'             => self::handle( get_user_by( 'id', $id ) ),
 				'es_tu_usuario'       => self::is_me( $id ),
 				'first_name'          => $now['first_name'],
 				'last_name'           => $now['last_name'],
 				'nickname'            => $now['nickname'],
 				'display_name'        => array( 'actual' => $now['display_name'], 'opciones' => $options ),
-				'email'               => array( 'actual' => $now['user_email'] ) + ( '' !== $pending ? array( 'pendiente_de_confirmar' => $pending ) : array() ),
+				'email'               => array( 'actual' => Digitalisimo_AI_Users::masked_email( $now['user_email'] ) ) + ( '' !== $pending ? array( 'pendiente_de_confirmar' => Digitalisimo_AI_Users::masked_email( $pending ) ) : array() ),
 				'website'             => $now['user_url'],
 				'bio'                 => Digitalisimo_AI_Assistant_Tools::clip( $now['description'], 1500 ),
 				'language'            => '' === $now['locale'] ? 'sitio' : $now['locale'],
@@ -742,14 +751,16 @@ final class Digitalisimo_AI_Admin_Profile extends Digitalisimo_AI_Admin_Tool {
 			}
 		}
 		$entry = array( 'kind' => 'update', 'target' => $id, 'before' => $before, 'after' => array(), 'pending' => '' !== $mail ? 1 : 0 );
+		$had = '' !== $mail ? get_user_meta( $id, self::PENDING, true ) : '';
 		if ( '' !== $mail ) {
-			$entry['pending_before'] = get_user_meta( $id, self::PENDING, true );
+			// Sólo que había otro esperando: el pedido lleva el código de su enlace, y ése no se guarda en el registro.
+			$entry['waiting'] = '' !== self::pending( $id ) ? 1 : 0;
 		}
 		$change = self::begin( $entry );
 		$off    = self::write( $id, $want );
 		if ( ! $off && '' !== $mail && ! self::ask_own_email( $id, $mail ) ) {
 			$off = array( 'user_email' );
-			self::pending_back( $id, $entry['pending_before'] );
+			self::pending_back( $id, $had );
 		}
 		if ( $off ) {
 			$left = self::write( $id, array_intersect_key( $before, $want ) );
@@ -762,7 +773,7 @@ final class Digitalisimo_AI_Admin_Profile extends Digitalisimo_AI_Admin_Tool {
 		return array(
 			'ok'        => true,
 			'change_id' => $change,
-			'hecho'     => self::sentences( $plan )['lines'],
+			'hecho'     => self::sentences( $plan, false, true )['lines'],
 			'nota'      => ( '' !== $mail ? 'El correo todavía no cambia: WordPress mandó un mensaje a la dirección nueva y cambia cuando la persona abra su enlace. ' : '' ) . 'Se puede deshacer con action undo y este change_id.',
 		);
 	}
@@ -1107,7 +1118,7 @@ final class Digitalisimo_AI_Admin_Profile extends Digitalisimo_AI_Admin_Tool {
 				return self::error( 'email_taken', 'El correo de antes ahora lo usa otra cuenta: no lo puedo regresar.', 409 );
 			}
 		}
-		return array( 'kind' => 'update', 'user' => $id, 'self' => self::is_me( $id ), 'changes' => $changes, 'confirm_email' => $pending && isset( $changes['user_email'] ) );
+		return array( 'kind' => 'update', 'user' => $id, 'self' => self::is_me( $id ), 'changes' => $changes, 'confirm_email' => $pending && isset( $changes['user_email'] ), 'waiting' => $pending && ! empty( $entry['waiting'] ) );
 	}
 
 	protected static function apply_undo( array $plan ) {
@@ -1124,16 +1135,16 @@ final class Digitalisimo_AI_Admin_Profile extends Digitalisimo_AI_Admin_Tool {
 		}
 		$left = self::says( self::write( $id, $values ) );
 		if ( $cancel ) {
-			// Como «Cancelar» en la pantalla «Perfil»; si antes esperaba otro correo, vuelve a esperar ése.
-			self::pending_back( $id, $plan['entry']['pending_before'] ?? '' );
-			if ( 0 === strcasecmp( self::pending( $id ), (string) $plan['changes']['user_email'][0] ) ) {
+			// Como «Cancelar» en la pantalla «Perfil». Si antes esperaba otro, ese pedido no vuelve: la tarjeta lo dice.
+			self::pending_back( $id, '' );
+			if ( '' !== self::pending( $id ) ) {
 				$left[] = 'el correo que espera confirmación';
 			}
 		}
 		if ( $left ) {
 			return self::error( 'undo_partial', 'No pude regresar ' . self::join( $left ) . ' a como estaba' . ( count( $left ) < count( $plan['changes'] ) ? '; lo demás sí quedó como antes' : '' ) . '. Revísalo antes de volver a intentarlo.', 500 );
 		}
-		return array( 'ok' => true, 'hecho' => self::sentences( $plan, true )['lines'] );
+		return array( 'ok' => true, 'hecho' => self::sentences( $plan, true, true )['lines'] );
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -1188,17 +1199,24 @@ final class Digitalisimo_AI_Admin_Profile extends Digitalisimo_AI_Admin_Tool {
 		}
 		$says  = self::sentences( $plan, $undo );
 		$whose = $plan['self'] ? 'tu perfil' : 'el perfil de ' . self::who( $id );
-		$card  = array( 'text' => ( $undo ? 'Voy a dejar ' . $whose . ' como estaba antes de mi cambio: ' : 'En ' . $whose . ': ' ) . implode( ' ', $says['lines'] ), 'undo' => ! $undo, 'details' => array() );
+		$card  = array( 'text' => ( $undo ? 'Voy a dejar ' . $whose . ' como estaba antes de mi cambio: ' : 'En ' . $whose . ': ' ) . implode( ' ', $says['lines'] ), 'undo' => ! $undo, 'details' => self::email_rows( $plan, $undo ) );
 		return '' !== $says['ack'] ? $card + array( 'ack' => true, 'ack_label' => $says['ack'] ) : $card + array( 'ack' => false );
 	}
 
 	/**
 	 * Una frase por dato que cambia, de la diferencia entre el perfil de hoy y el que quedaría, y la casilla si cambia
-	 * el correo de otra persona. `$undo`: es un deshacer (el correo pendiente se cancela).
+	 * el correo de otra persona. `$undo`: es un deshacer (el correo pendiente se cancela). `$done`: es el resultado. Los
+	 * correos van tapados, menos el que se pidió en esta misma llamada; completos, en «Ver detalles» (email_rows()).
 	 *
 	 * @return array{lines:string[],ack:string}
 	 */
-	private static function sentences( array $plan, $undo = false ) {
+	private static function sentences( array $plan, $undo = false, $done = false ) {
+		$veil  = function ( $email ) {
+			return '«' . self::clip( Digitalisimo_AI_Users::masked_email( $email ) ) . '»';
+		};
+		$given = function ( $email ) use ( $veil, $undo, $done ) {
+			return $undo || $done ? $veil( $email ) : '«' . self::clip( $email, 160 ) . '»';
+		};
 		$lines = array();
 		$ack   = '';
 		$quote = function ( $text, $none, $max = 80 ) {
@@ -1225,13 +1243,30 @@ final class Digitalisimo_AI_Admin_Profile extends Digitalisimo_AI_Admin_Tool {
 				$lines[] = 'El idioma del escritorio va a ser ' . self::language_word( $new ) . ' (antes: ' . self::language_word( $old ) . ').';
 			} elseif ( 'user_email' === $field && ! empty( $plan['confirm_email'] ) ) {
 				$lines[] = $undo
-					? 'Se cancela el cambio de correo a «' . self::clip( $old ) . '» que espera confirmación: tu correo sigue siendo «' . self::clip( $new ) . '».'
-					: 'WordPress va a mandar un mensaje a «' . self::clip( $new ) . '» para confirmarlo: tu correo sigue siendo «' . self::clip( $old ) . '» hasta que abras el enlace de ese mensaje.';
+					? 'Se cancela el cambio de correo a ' . $veil( $old ) . ' que espera confirmación: tu correo sigue siendo ' . $veil( $new ) . '.' . ( empty( $plan['waiting'] ) ? '' : ' El otro correo que esperaba antes no vuelve a quedar pendiente: si lo quieres, hay que pedirlo otra vez.' )
+					: 'WordPress va a mandar un mensaje a ' . $given( $new ) . ' para confirmarlo: tu correo sigue siendo ' . $veil( $old ) . ' hasta que abras el enlace de ese mensaje.';
 			} elseif ( 'user_email' === $field ) {
-				$lines[] = 'El correo va a ser «' . self::clip( $new ) . '» (antes: «' . self::clip( $old ) . '»). Quien controle ese correo puede cambiar la contraseña de esa cuenta y entrar como ' . self::who( $plan['user'] ) . '. WordPress le avisa del cambio a su correo de antes.';
+				$lines[] = 'El correo va a ser ' . $given( $new ) . ' (antes: ' . $veil( $old ) . '). Quien controle ese correo puede cambiar la contraseña de esa cuenta y entrar como ' . self::who( $plan['user'] ) . '. WordPress le avisa del cambio a su correo de antes.';
 				$ack     = 'Sí, entiendo que quien controle ese correo puede entrar a esa cuenta.';
 			}
 		}
 		return array( 'lines' => $lines, 'ack' => $ack );
+	}
+
+	/** «Ver detalles»: los correos del cambio, completos donde sólo los ve la persona (email_for_person()). */
+	private static function email_rows( array $plan, $undo ) {
+		if ( ! isset( $plan['changes']['user_email'] ) ) {
+			return array();
+		}
+		list( $old, $new ) = $plan['changes']['user_email'];
+		if ( $undo && ! empty( $plan['confirm_email'] ) ) {
+			return array( array( 'Correo que se cancela', self::email_for_person( $old ) ), array( 'Correo de hoy', self::email_for_person( $new ) ) );
+		}
+		return array( array( $undo ? 'Correo al que vuelve' : 'Correo nuevo', $undo ? self::email_for_person( $new ) : self::clip( (string) $new, 160 ) ), array( 'Correo de hoy', self::email_for_person( $old ) ) );
+	}
+
+	/** Con qué usuario se nombra a esa persona ante el modelo: el suyo, o su versión para direcciones si es un correo. */
+	private static function handle( $user ) {
+		return is_object( $user ) ? Digitalisimo_AI_Users::handle( $user ) : '';
 	}
 }

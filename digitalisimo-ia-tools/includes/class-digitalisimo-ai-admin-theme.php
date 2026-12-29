@@ -1921,6 +1921,15 @@ final class Digitalisimo_AI_Admin_Theme extends Digitalisimo_AI_Admin_Tool {
 		);
 	}
 
+	/** Regresar el CSS o una plantilla también cambia cómo se ve todo el sitio: fuera del chat va en dos pasos. */
+	protected static function second_step( array $input ) {
+		if ( 'undo' === (string) ( $input['action'] ?? '' ) ) {
+			$plan = static::undo_plan( $input );
+			return ! is_array( $plan ) || in_array( (string) ( $plan['do'] ?? '' ), self::DESTRUCTIVE, true );
+		}
+		return parent::second_step( $input );
+	}
+
 	protected static function undo_card( array $plan ) {
 		$entry = $plan['entry'];
 		$lead  = 'Voy a dejar como estaba antes de mi cambio: ';

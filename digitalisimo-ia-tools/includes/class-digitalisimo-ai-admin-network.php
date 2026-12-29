@@ -184,11 +184,31 @@ final class Digitalisimo_AI_Admin_Network extends Digitalisimo_AI_Admin_Tool {
 			case 'settings_update':
 				return array_key_exists( 'registration', $set ) || array_key_exists( 'admin_email', $set );
 			case 'undo':
-				$id    = trim( (string) ( is_scalar( $input['change_id'] ?? '' ) ? ( $input['change_id'] ?? '' ) : '' ) );
-				$entry = '' !== $id ? self::get( $id ) : self::last_change( (int) get_current_user_id() );
-				return ! $entry || in_array( (string) ( $entry['kind'] ?? '' ), array( 'super', 'plugins' ), true );
+				// Según lo que haría de verdad al deshacer, no según qué clase de cambio fue.
+				$plan = self::undo_plan( $input );
+				return ! is_array( $plan ) || self::heavy( $plan );
 		}
 		return false;
+	}
+
+	/** ¿Lo que haría este plan esconde un sitio, deja a alguien fuera, toca permisos o complementos, o abre el registro? */
+	private static function heavy( array $plan ) {
+		switch ( $plan['action'] ) {
+			case 'user_spam':
+				return (bool) $plan['spam'];
+			case 'site_status':
+				foreach ( array( 'archived', 'deleted', 'spam' ) as $col ) {
+					if ( 1 === (int) ( $plan['changes'][ $col ][1] ?? 0 ) ) {
+						return true;
+					}
+				}
+				return false;
+			case 'settings_update':
+				return isset( $plan['changes']['registration'] ) || isset( $plan['changes']['admin_email'] );
+			case 'theme_network':
+				return false;
+		}
+		return true;
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -220,8 +240,8 @@ final class Digitalisimo_AI_Admin_Network extends Digitalisimo_AI_Admin_Tool {
 			'ok'     => true,
 			'ayuda'  => array(
 				'claves_por_accion' => $help,
-				'site'              => 'El nombre del sitio, su dirección o su número (id de sites).',
-				'user'              => 'El nombre, el usuario o el correo de la persona.',
+				'site'              => 'La dirección completa del sitio (la más segura), su nombre o su número (id de sites).',
+				'user'              => 'El usuario de la persona (@usuario busca sólo por usuario), su correo completo o su nombre.',
 				'site_status.set'   => 'archived, deactivated, spam, public y mature, cada uno true o false.',
 				'site_create'       => 'address es sólo la parte propia (letras, números y guiones): ' . ( self::subdomains() ? 'queda como subdominio de la red.' : 'queda como carpeta de la red.' ) . ' admin es alguien con cuenta o un correo nuevo.',
 				'settings_update'   => $settings,
@@ -280,10 +300,11 @@ final class Digitalisimo_AI_Admin_Network extends Digitalisimo_AI_Admin_Tool {
 		foreach ( (array) get_users( $args ) as $user ) {
 			$id  = (int) $user->ID;
 			$row = array(
-				'nombre'  => (string) $user->display_name,
-				'usuario' => (string) $user->user_login,
-				'correo'  => (string) $user->user_email,
-				'sitios'  => count( (array) get_blogs_of_user( $id ) ),
+				'nombre'  => Digitalisimo_AI_Users::hide_emails( $user->display_name ),
+				'usuario' => Digitalisimo_AI_Users::handle( $user ),
+				'correo'  => Digitalisimo_AI_Users::masked_email( $user->user_email ),
+				// También los archivados, desactivados o marcados como spam: ahí también tiene acceso y contenido.
+				'sitios'  => count( (array) get_blogs_of_user( $id, true ) ),
 			);
 			if ( is_super_admin( $id ) ) {
 				$row['administra_la_red'] = true;
@@ -297,7 +318,7 @@ final class Digitalisimo_AI_Admin_Network extends Digitalisimo_AI_Admin_Tool {
 			$rows[] = $row;
 		}
 		$total = function_exists( 'get_user_count' ) ? (int) get_user_count() : count( $rows );
-		$out   = array( 'ok' => true, 'usuarios' => $rows, 'pagina' => $page );
+		$out   = array( 'ok' => true, 'usuarios' => $rows, 'pagina' => $page, 'correos' => 'Van tapados; search sí encuentra por el correo completo. Para decir de quién se trata usa su usuario.' );
 		if ( '' === $search ) {
 			$out['total']   = $total;
 			$out['paginas'] = (int) max( 1, ceil( $total / self::PER_PAGE ) );
@@ -347,13 +368,13 @@ final class Digitalisimo_AI_Admin_Network extends Digitalisimo_AI_Admin_Tool {
 			if ( in_array( $field['t'], array( 'long' ), true ) ) {
 				$value = self::clip( (string) $value, 600 );
 			}
-			$out[ $key ] = $value;
+			$out[ $key ] = in_array( $field['t'], array( 'mail', 'email' ), true ) ? Digitalisimo_AI_Users::masked_email( $value ) : $value;
 		}
 		$pending = self::pending_email();
 		if ( '' !== $pending ) {
-			$out['admin_email_pendiente'] = $pending . ' (falta que abran el enlace del correo de confirmación)';
+			$out['admin_email_pendiente'] = Digitalisimo_AI_Users::masked_email( $pending ) . ' (falta que abran el enlace del correo de confirmación)';
 		}
-		return array( 'ok' => true, 'ajustes_de_la_red' => $out, 'nota' => 'Los textos largos van recortados. options dice qué admite cada ajuste.' );
+		return array( 'ok' => true, 'ajustes_de_la_red' => $out, 'nota' => 'Los textos largos van recortados y los correos, tapados. options dice qué admite cada ajuste.' );
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -427,7 +448,8 @@ final class Digitalisimo_AI_Admin_Network extends Digitalisimo_AI_Admin_Tool {
 				return 'not_found' === substr( (string) $user->get_error_code(), -9 ) ? self::error( 'not_found', 'No encontré en la red a nadie que se llame «' . self::clip( $admin ) . '». Para crearle una cuenta nueva, dame su correo en admin.' ) : $user;
 			}
 			$plan['user'] = (int) $user->ID;
-			$plan['who']  = (string) $user->display_name;
+			$plan        += array( 'name' => (string) $user->display_name, 'handle' => Digitalisimo_AI_Users::handle( $user ), 'user_email' => (string) $user->user_email );
+			$plan['who']  = self::person( $plan );
 		}
 		if ( array_key_exists( 'language', $input ) ) {
 			$lang = self::language( $input['language'] );
@@ -448,8 +470,14 @@ final class Digitalisimo_AI_Admin_Network extends Digitalisimo_AI_Admin_Tool {
 		if ( ! is_array( $set ) || ! $set ) {
 			return self::error( 'value', 'Falta set: qué cambiar del sitio (' . self::join( array_keys( self::STATUS ), ' o ' ) . ', cada uno true o false).' );
 		}
+		return self::status_of( $site, $set );
+	}
+
+	/** El plan de dejar un sitio con esos estados: el mismo para el cambio directo y para deshacer uno. */
+	private static function status_of( $site, array $set ) {
 		$id      = (int) $site->blog_id;
 		$name    = self::site_title( $id );
+		$place   = self::place( self::address( $site ), $name );
 		$changes = array();
 		foreach ( $set as $key => $value ) {
 			if ( ! isset( self::STATUS[ $key ] ) ) {
@@ -462,23 +490,23 @@ final class Digitalisimo_AI_Admin_Network extends Digitalisimo_AI_Admin_Tool {
 			$col  = self::STATUS[ $key ];
 			$have = (int) ( $site->$col ?? 0 );
 			if ( ! in_array( $have, array( 0, 1 ), true ) ) {
-				return self::setting( 'fixed', 'Eso de «' . $name . '» lo maneja otro complemento de tu red: no se cambia desde aquí.' );
+				return self::setting( 'fixed', 'Eso de ' . $place . ' lo maneja otro complemento de tu red: no se cambia desde aquí.' );
 			}
 			if ( ( 1 === $have ) === $want ) {
 				continue;
 			}
 			if ( $want && 'public' !== $key && 'mature' !== $key ) {
 				if ( self::is_main( $id ) ) {
-					return self::error( 'main', '«' . $name . '» es el sitio principal de la red: no se puede archivar, desactivar ni marcar como spam.', 422 );
+					return self::error( 'main', $place . ' es el sitio principal de la red: no se puede archivar, desactivar ni marcar como spam.', 422 );
 				}
 				if ( $id === (int) get_current_blog_id() ) {
-					return self::error( 'current', '«' . $name . '» es el sitio desde el que estás hablando conmigo: si lo escondo, este chat deja de funcionar. Hazlo desde otro sitio de la red.', 422 );
+					return self::error( 'current', $place . ' es el sitio desde el que estás hablando conmigo: si lo escondo, este chat deja de funcionar. Hazlo desde otro sitio de la red.', 422 );
 				}
 			}
 			$changes[ $col ] = array( $have, $want ? 1 : 0 );
 		}
 		if ( ! $changes ) {
-			return self::error( 'nothing', 'El sitio «' . $name . '» ya está así: no hay nada que cambiar.' );
+			return self::error( 'nothing', 'El sitio ' . $place . ' ya está así: no hay nada que cambiar.' );
 		}
 		return array( 'action' => 'site_status', 'id' => $id, 'name' => $name, 'address' => self::address( $site ), 'registered' => substr( (string) ( $site->registered ?? '' ), 0, 10 ), 'changes' => $changes );
 	}
@@ -490,14 +518,23 @@ final class Digitalisimo_AI_Admin_Network extends Digitalisimo_AI_Admin_Tool {
 		}
 		$id   = (int) $site->blog_id;
 		$name = self::site_title( $id );
+		$place = self::place( self::address( $site ), $name );
 		if ( self::is_main( $id ) ) {
-			return self::error( 'main', '«' . $name . '» es el sitio principal de la red: no se puede borrar.', 422 );
+			return self::error( 'main', $place . ' es el sitio principal de la red: no se puede borrar.', 422 );
 		}
 		if ( $id === (int) get_current_blog_id() ) {
-			return self::error( 'current', '«' . $name . '» es el sitio desde el que estás hablando conmigo: no lo borro desde aquí. Si de verdad hay que borrarlo, pídelo desde otro sitio de la red.', 422 );
+			return self::error( 'current', $place . ' es el sitio desde el que estás hablando conmigo: no lo borro desde aquí. Si de verdad hay que borrarlo, pídelo desde otro sitio de la red.', 422 );
 		}
 		if ( ! current_user_can( 'delete_site', $id ) ) {
-			return self::forbidden( 'Tu usuario no puede borrar el sitio «' . $name . '».' );
+			return self::forbidden( 'Tu usuario no puede borrar el sitio ' . $place . '.' );
+		}
+		// Donde wpmu_delete_blog() no borra: sólo le quitaría sus usuarios y lo dejaría desactivado, sin decirlo.
+		$net = get_network();
+		if ( 1 === $id || ( $net && (string) $site->domain === (string) $net->domain && (string) $site->path === (string) $net->path ) ) {
+			return self::error( 'undeletable', $place . ' es el primer sitio de la red: WordPress no lo borra; sólo le quitaría sus usuarios y lo dejaría desactivado. Si lo que quieres es que deje de verse, lo puedo archivar.', 422 );
+		}
+		if ( self::net_get( 'ms_files_rewriting' ) && '' === trim( (string) get_blog_option( $id, 'upload_path' ) ) ) {
+			return self::error( 'undeletable', 'Por cómo guarda tu red los archivos (es una red antigua), WordPress no borra ' . $place . ': sólo le quitaría sus usuarios y lo dejaría desactivado. Si lo que quieres es que deje de verse, lo puedo archivar.', 422 );
 		}
 		$counts = self::site_counts( $id );
 		return array( 'action' => 'site_delete', 'id' => $id, 'name' => $name, 'address' => self::address( $site ), 'posts' => $counts['posts'], 'pages' => $counts['pages'], 'users' => self::site_users( $id ), 'registered' => substr( (string) ( $site->registered ?? '' ), 0, 10 ) );
@@ -512,27 +549,32 @@ final class Digitalisimo_AI_Admin_Network extends Digitalisimo_AI_Admin_Tool {
 		if ( is_wp_error( $user ) ) {
 			return $user;
 		}
+		return self::super_of( $user, $grant );
+	}
+
+	/** El plan de darle o quitarle la administración de la red a esa cuenta: el mismo para el cambio directo y para deshacer. */
+	private static function super_of( $user, $grant ) {
 		if ( isset( $GLOBALS['super_admins'] ) ) {
 			return self::setting( 'fixed', 'Quién administra la red está fijado en el archivo de configuración del servidor: no se cambia desde aquí ni desde el escritorio.' );
 		}
 		$id   = (int) $user->ID;
-		$name = (string) $user->display_name;
+		$name = self::person( $user );
 		$is   = (bool) is_super_admin( $id );
 		if ( $is === $grant ) {
-			return self::error( 'nothing', $grant ? '«' . $name . '» ya administra la red.' : '«' . $name . '» ya no administra la red.' );
+			return self::error( 'nothing', $grant ? $name . ' ya administra la red.' : $name . ' ya no administra la red.' );
 		}
 		if ( ! $grant ) {
 			if ( $id === (int) get_current_user_id() ) {
 				return self::error( 'self', 'No te quito a ti la administración de la red desde este chat: te quedarías sin poder regresar.', 422 );
 			}
 			if ( count( (array) get_super_admins() ) < 2 ) {
-				return self::error( 'last', '«' . $name . '» es la única persona que administra la red: no se le puede quitar.', 422 );
+				return self::error( 'last', $name . ' es la única persona que administra la red: no se le puede quitar.', 422 );
 			}
 			if ( 0 === strcasecmp( (string) $user->user_email, (string) self::net_get( 'admin_email', '' ) ) ) {
-				return self::error( 'network_email', '«' . $name . '» tiene el correo de administración de la red: WordPress no deja quitarle la administración mientras lo tenga. Primero hay que cambiar ese correo en los ajustes de la red.', 422 );
+				return self::error( 'network_email', $name . ' tiene el correo de administración de la red: WordPress no deja quitarle la administración mientras lo tenga. Primero hay que cambiar ese correo en los ajustes de la red.', 422 );
 			}
 		}
-		return array( 'action' => 'user_super', 'id' => $id, 'name' => $name, 'login' => (string) $user->user_login, 'email' => (string) $user->user_email, 'registered' => substr( (string) ( $user->user_registered ?? '' ), 0, 10 ), 'grant' => $grant );
+		return array( 'action' => 'user_super', 'grant' => (bool) $grant ) + self::who( $user );
 	}
 
 	private static function plan_user_delete( array $input ) {
@@ -541,22 +583,22 @@ final class Digitalisimo_AI_Admin_Network extends Digitalisimo_AI_Admin_Tool {
 			return $user;
 		}
 		$id   = (int) $user->ID;
-		$name = (string) $user->display_name;
+		$name = self::person( $user );
 		if ( $id === (int) get_current_user_id() ) {
 			return self::error( 'self', 'No borro tu propia cuenta desde este chat.', 422 );
 		}
 		if ( is_super_admin( $id ) ) {
-			return self::error( 'super', '«' . $name . '» administra la red: WordPress no deja borrar su cuenta. Primero habría que quitarle la administración de la red.', 422 );
+			return self::error( 'super', $name . ' administra la red: WordPress no deja borrar su cuenta. Primero habría que quitarle la administración de la red.', 422 );
 		}
 		if ( ! current_user_can( 'delete_user', $id ) ) {
-			return self::forbidden( 'Tu usuario no puede borrar la cuenta de «' . $name . '».' );
+			return self::forbidden( 'Tu usuario no puede borrar la cuenta de ' . $name . '.' );
 		}
 		$mode = self::one_of( $input['content'] ?? '', array( 'delete', 'reassign' ), 'content (qué pasa con lo que escribió: delete lo borra, reassign se lo pasa a otra persona)' );
 		if ( is_wp_error( $mode ) ) {
 			return $mode;
 		}
 		$sites = self::user_sites( $id );
-		$plan  = array( 'action' => 'user_delete', 'id' => $id, 'name' => $name, 'login' => (string) $user->user_login, 'email' => (string) $user->user_email, 'registered' => substr( (string) ( $user->user_registered ?? '' ), 0, 10 ), 'mode' => $mode, 'to' => 0, 'to_name' => '', 'sites' => array_values( $sites ), 'count' => (int) array_sum( array_column( $sites, 'count' ) ) );
+		$plan  = array( 'action' => 'user_delete', 'mode' => $mode, 'to' => 0, 'to_name' => '', 'sites' => array_values( $sites ), 'count' => (int) array_sum( array_column( $sites, 'count' ) ) ) + self::who( $user );
 		if ( 'reassign' !== $mode ) {
 			if ( array_key_exists( 'to', $input ) ) {
 				return self::error( 'value', 'to sólo va con content reassign.' );
@@ -570,13 +612,18 @@ final class Digitalisimo_AI_Admin_Network extends Digitalisimo_AI_Admin_Tool {
 		if ( (int) $to->ID === $id ) {
 			return self::error( 'value', 'El contenido no se puede pasar a la misma cuenta que se borra.' );
 		}
+		// Con la lista completa: is_user_member_of_blog() contesta que no en los sitios archivados, desactivados o spam.
+		$member = array();
+		foreach ( (array) get_blogs_of_user( (int) $to->ID, true ) as $blog ) {
+			$member[ (int) $blog->userblog_id ] = true;
+		}
 		foreach ( $sites as $site ) {
-			if ( ! is_user_member_of_blog( (int) $to->ID, (int) $site['id'] ) ) {
-				return self::error( 'not_member', '«' . (string) $to->display_name . '» no es parte del sitio «' . $site['name'] . '», donde «' . $name . '» tiene contenido o acceso: no le puedo pasar lo de ese sitio. Primero hay que agregarla a ese sitio, o elegir a otra persona.', 422 );
+			if ( ! isset( $member[ (int) $site['id'] ] ) ) {
+				return self::error( 'not_member', self::person( $to ) . ' no es parte del sitio ' . $site['place'] . ', donde ' . $name . ' tiene contenido o acceso: no le puedo pasar lo de ese sitio. Primero hay que agregarla a ese sitio, o elegir a otra persona.', 422 );
 			}
 		}
 		$plan['to']      = (int) $to->ID;
-		$plan['to_name'] = (string) $to->display_name;
+		$plan['to_name'] = self::person( $to );
 		return $plan;
 	}
 
@@ -589,18 +636,23 @@ final class Digitalisimo_AI_Admin_Network extends Digitalisimo_AI_Admin_Tool {
 		if ( is_wp_error( $user ) ) {
 			return $user;
 		}
+		return self::spam_of( $user, $spam );
+	}
+
+	/** El plan de poner o quitar la marca de spam a esa cuenta: el mismo para el cambio directo y para deshacer. */
+	private static function spam_of( $user, $spam ) {
 		$id   = (int) $user->ID;
-		$name = (string) $user->display_name;
+		$name = self::person( $user );
 		if ( $id === (int) get_current_user_id() ) {
 			return self::error( 'self', 'No marco tu propia cuenta como spam: te quedarías sin poder entrar.', 422 );
 		}
 		if ( is_super_admin( $id ) ) {
-			return self::error( 'super', '«' . $name . '» administra la red: WordPress no deja marcar su cuenta.', 422 );
+			return self::error( 'super', $name . ' administra la red: WordPress no deja marcar su cuenta.', 422 );
 		}
 		if ( self::spammy( $user ) === $spam ) {
-			return self::error( 'nothing', $spam ? '«' . $name . '» ya está marcada como spam.' : '«' . $name . '» ya no está marcada como spam.' );
+			return self::error( 'nothing', $spam ? $name . ' ya está marcada como spam.' : $name . ' ya no está marcada como spam.' );
 		}
-		return array( 'action' => 'user_spam', 'id' => $id, 'name' => $name, 'login' => (string) $user->user_login, 'email' => (string) $user->user_email, 'registered' => substr( (string) ( $user->user_registered ?? '' ), 0, 10 ), 'spam' => $spam );
+		return array( 'action' => 'user_spam', 'spam' => (bool) $spam ) + self::who( $user );
 	}
 
 	private static function plan_plugins( array $input ) {
@@ -618,10 +670,8 @@ final class Digitalisimo_AI_Admin_Network extends Digitalisimo_AI_Admin_Tool {
 		foreach ( $plugins as $file => $data ) {
 			$find[ $file ] = array( self::plugin_name( $file, $data ), dirname( (string) $file ) );
 		}
-		$guard = class_exists( 'Digitalisimo_AI_Plugins' ) ? Digitalisimo_AI_Plugins::protected_files( $plugins ) : array();
 		$items = array();
 		$same  = array();
-		self::load_admin( array( 'validate_plugin' => 'plugin.php' ) );
 		foreach ( $names as $wanted ) {
 			$file = self::pick( $wanted, $find, 'ningún complemento instalado' );
 			if ( is_wp_error( $file ) ) {
@@ -630,35 +680,97 @@ final class Digitalisimo_AI_Admin_Network extends Digitalisimo_AI_Admin_Tool {
 			$file = (string) $file;
 			$name = $find[ $file ][0];
 			if ( in_array( $file, $net, true ) === $on ) {
-				$same[] = '«' . $name . '»';
+				$same[] = '«' . self::foreign( $name ) . '»';
 				continue;
-			}
-			if ( ! $on ) {
-				if ( in_array( $file, $guard, true ) ) {
-					return self::error( 'protected', '«' . $name . '» sostiene a este Asistente en toda la red: no se desactiva desde aquí.', 403 );
-				}
-				if ( class_exists( 'WP_Plugin_Dependencies' ) && method_exists( 'WP_Plugin_Dependencies', 'has_active_dependents' ) && WP_Plugin_Dependencies::has_active_dependents( $file ) ) {
-					return self::error( 'dependents', 'Otros complementos activos necesitan a «' . $name . '»: si lo desactivo, dejarían de funcionar. Primero hay que desactivar esos.', 422 );
-				}
-			} else {
-				if ( class_exists( 'Digitalisimo_Elements_Core' ) && method_exists( 'Digitalisimo_Elements_Core', 'bundled' ) && defined( 'Digitalisimo_Elements_Core::EXTERNAL_PLUGINS' ) && Digitalisimo_Elements_Core::bundled() && in_array( $file, (array) Digitalisimo_Elements_Core::EXTERNAL_PLUGINS, true ) ) {
-					return self::error( 'bundled', '«' . $name . '» ya viene incluido en DIGITALÍSIMO Elements: activarlo aparte rompería los sitios.', 422 );
-				}
-				$valid = function_exists( 'validate_plugin' ) ? validate_plugin( $file ) : 0;
-				if ( is_wp_error( $valid ) ) {
-					return self::error( 'invalid', 'No encuentro los archivos de «' . $name . '»: puede que esté incompleto.', 422 );
-				}
-				$needs = function_exists( 'validate_plugin_requirements' ) ? validate_plugin_requirements( $file ) : true;
-				if ( is_wp_error( $needs ) ) {
-					return self::error( 'requirements', '«' . $name . '» no se puede activar en tu red: ' . wp_strip_all_tags( (string) $needs->get_error_message() ), 422 );
-				}
 			}
 			$items[ $file ] = array( 'file' => $file, 'name' => $name );
 		}
 		if ( ! $items ) {
 			return self::error( 'nothing', self::join( $same ) . ( 1 === count( $same ) ? ' ya está ' : ' ya están ' ) . ( $on ? 'activo para toda la red.' : 'sin activar para toda la red.' ) );
 		}
-		return array( 'action' => 'plugin_network', 'activate' => $on, 'items' => array_values( $items ) );
+		return self::plugins_of( $items, $on );
+	}
+
+	/**
+	 * El plan de activar o desactivar esos complementos para toda la red: el mismo para el cambio directo y para deshacer.
+	 *
+	 * @param array<string,array{file:string,name:string}> $items
+	 */
+	private static function plugins_of( array $items, $on ) {
+		self::load_admin( array( 'validate_plugin' => 'plugin.php' ) );
+		$guard = class_exists( 'Digitalisimo_AI_Plugins' ) ? Digitalisimo_AI_Plugins::protected_files( self::plugins() ) : array();
+		$deps  = class_exists( 'WP_Plugin_Dependencies' ) && method_exists( 'WP_Plugin_Dependencies', 'get_dependents' );
+		$batch = array();
+		foreach ( array_keys( $items ) as $file ) {
+			$batch[ self::plugin_slug( $file ) ] = (string) $file;
+		}
+		$needs = array();
+		foreach ( $items as $file => $item ) {
+			$file = (string) $file;
+			$name = self::foreign( $item['name'] );
+			if ( $deps && method_exists( 'WP_Plugin_Dependencies', 'initialize' ) ) {
+				WP_Plugin_Dependencies::initialize();
+			}
+			$needs[ $file ] = $deps ? array_values( array_intersect( (array) WP_Plugin_Dependencies::get_dependencies( $file ), array_keys( $batch ) ) ) : array();
+			if ( ! $on ) {
+				if ( in_array( $file, $guard, true ) ) {
+					return self::error( 'protected', '«' . $name . '» sostiene a este Asistente en toda la red: no se desactiva desde aquí.', 403 );
+				}
+				foreach ( $deps ? (array) WP_Plugin_Dependencies::get_dependents( self::plugin_slug( $file ) ) : array() as $other ) {
+					// Uno que se desactiva en esta misma lista no estorba, salvo que este sitio lo tenga activo por su cuenta.
+					if ( is_plugin_active( $other ) && ( ! isset( $items[ $other ] ) || in_array( (string) $other, (array) get_option( 'active_plugins', array() ), true ) ) ) {
+						return self::error( 'dependents', 'Otros complementos activos necesitan a «' . $name . '»: si lo desactivo, dejarían de funcionar. Primero hay que desactivar esos.', 422 );
+					}
+				}
+				continue;
+			}
+			if ( class_exists( 'Digitalisimo_Elements_Core' ) && method_exists( 'Digitalisimo_Elements_Core', 'bundled' ) && defined( 'Digitalisimo_Elements_Core::EXTERNAL_PLUGINS' ) && Digitalisimo_Elements_Core::bundled() && in_array( $file, (array) Digitalisimo_Elements_Core::EXTERNAL_PLUGINS, true ) ) {
+				return self::error( 'bundled', '«' . $name . '» ya viene incluido en DIGITALÍSIMO Elements: activarlo aparte rompería los sitios.', 422 );
+			}
+			$valid = function_exists( 'validate_plugin' ) ? validate_plugin( $file ) : 0;
+			if ( is_wp_error( $valid ) ) {
+				return self::error( 'invalid', 'No encuentro los archivos de «' . $name . '»: puede que esté incompleto.', 422 );
+			}
+			$bad = function_exists( 'validate_plugin_requirements' ) ? validate_plugin_requirements( $file ) : true;
+			if ( is_wp_error( $bad ) && ! self::met_by_batch( $bad, $batch ) ) {
+				return self::error( 'requirements', '«' . $name . '» no se puede activar en tu red: ' . wp_strip_all_tags( (string) $bad->get_error_message() ), 422 );
+			}
+		}
+		// Primero lo que otros de la lista necesitan; al desactivar, al revés.
+		$order = array();
+		while ( $items ) {
+			$ready = array_filter(
+				array_keys( $items ),
+				function ( $file ) use ( $needs, $items, $batch ) {
+					foreach ( $needs[ $file ] as $slug ) {
+						if ( isset( $items[ $batch[ $slug ] ] ) && $batch[ $slug ] !== (string) $file ) {
+							return false;
+						}
+					}
+					return true;
+				}
+			);
+			foreach ( $ready ? $ready : array_keys( $items ) as $file ) {
+				$order[] = $items[ $file ];
+				unset( $items[ $file ] );
+			}
+		}
+		return array( 'action' => 'plugin_network', 'activate' => (bool) $on, 'items' => $on || ! array_filter( $needs ) ? $order : array_reverse( $order ) );
+	}
+
+	/** ¿Lo único que falta para activarlo es otro complemento de esta misma lista, que se activa antes? */
+	private static function met_by_batch( $error, array $batch ) {
+		if ( 'plugin_missing_dependencies' !== $error->get_error_code() ) {
+			return false;
+		}
+		$lacks = (array) $error->get_error_data();
+		return empty( $lacks['not_installed'] ) && ! array_diff( array_map( 'strval', array_keys( (array) ( $lacks['inactive'] ?? array() ) ) ), array_map( 'strval', array_keys( $batch ) ) );
+	}
+
+	/** Con qué nombre lo piden otros complementos en su «Requires Plugins» (como el núcleo). */
+	private static function plugin_slug( $file ) {
+		$file = (string) $file;
+		return 'hello.php' === $file ? 'hello-dolly' : ( false !== strpos( $file, '/' ) ? dirname( $file ) : str_replace( '.php', '', $file ) );
 	}
 
 	private static function plan_themes( array $input ) {
@@ -676,8 +788,6 @@ final class Digitalisimo_AI_Admin_Network extends Digitalisimo_AI_Admin_Tool {
 		foreach ( $themes as $slug => $name ) {
 			$find[ $slug ] = array( $name, (string) $slug );
 		}
-		$usage = $on ? array() : self::theme_usage();
-		$main  = function_exists( 'get_blog_option' ) ? (string) get_blog_option( self::main_id(), 'stylesheet' ) : '';
 		$items = array();
 		$same  = array();
 		foreach ( $names as $wanted ) {
@@ -687,15 +797,27 @@ final class Digitalisimo_AI_Admin_Network extends Digitalisimo_AI_Admin_Tool {
 			}
 			$slug = (string) $slug;
 			if ( isset( $allowed[ $slug ] ) === $on ) {
-				$same[] = '«' . $themes[ $slug ] . '»';
+				$same[] = '«' . self::foreign( $themes[ $slug ] ) . '»';
 				continue;
 			}
-			$items[ $slug ] = array( 'slug' => $slug, 'name' => $themes[ $slug ], 'used' => $on ? 0 : ( null === $usage ? -1 : (int) ( $usage[ $slug ] ?? 0 ) ), 'main' => ! $on && $slug === $main );
+			$items[ $slug ] = $themes[ $slug ];
 		}
 		if ( ! $items ) {
 			return self::error( 'nothing', self::join( $same ) . ( 1 === count( $same ) ? ' ya está ' : ' ya están ' ) . ( $on ? 'habilitado en la red.' : 'deshabilitado en la red.' ) );
 		}
-		return array( 'action' => 'theme_network', 'enable' => $on, 'items' => array_values( $items ) );
+		return self::themes_of( $items, $on );
+	}
+
+	/** El plan de habilitar o deshabilitar esos temas (carpeta => nombre): el mismo para el cambio directo y para deshacer. */
+	private static function themes_of( array $names, $on ) {
+		$usage = $on ? array() : self::theme_usage();
+		$main  = function_exists( 'get_blog_option' ) ? (string) get_blog_option( self::main_id(), 'stylesheet' ) : '';
+		$items = array();
+		foreach ( $names as $slug => $name ) {
+			$slug    = (string) $slug;
+			$items[] = array( 'slug' => $slug, 'name' => (string) $name, 'used' => $on ? 0 : ( null === $usage ? -1 : (int) ( $usage[ $slug ] ?? 0 ) ), 'main' => ! $on && $slug === $main );
+		}
+		return array( 'action' => 'theme_network', 'enable' => (bool) $on, 'items' => $items );
 	}
 
 	private static function plan_settings( array $input ) {
@@ -811,9 +933,9 @@ final class Digitalisimo_AI_Admin_Network extends Digitalisimo_AI_Admin_Tool {
 		}
 		$out = array(
 			'ok'    => true,
-			'hecho' => 'Creé el sitio «' . $plan['title'] . '» en ' . $plan['address'] . '.',
+			'hecho' => 'Creé el sitio ' . self::place( $plan['address'], $plan['title'] ) . '.',
 			'sitio' => array( 'id' => $id, 'direccion' => $plan['address'] ),
-			'nota'  => ( $new ? 'A ' . $plan['email'] . ' le llegó un correo de WordPress para elegir su contraseña (su usuario es «' . $plan['login'] . '») y otro de bienvenida. ' : 'A «' . $plan['who'] . '» le llegó el correo de bienvenida del sitio. ' ) . 'Crear un sitio no se deshace solo: para quitarlo está site_delete.',
+			'nota'  => ( $new ? 'A ' . Digitalisimo_AI_Users::masked_email( $plan['email'] ) . ' le llegó un correo de WordPress para elegir su contraseña (su usuario es «' . $plan['login'] . '») y otro de bienvenida. ' : 'A ' . $plan['who'] . ' le llegó el correo de bienvenida del sitio. ' ) . 'Crear un sitio no se deshace solo: para quitarlo está site_delete.',
 		);
 		if ( function_exists( 'get_admin_url' ) ) {
 			$out['sitio']['escritorio'] = (string) get_admin_url( $id );
@@ -829,17 +951,17 @@ final class Digitalisimo_AI_Admin_Network extends Digitalisimo_AI_Admin_Tool {
 			$before[ $col ] = (int) $pair[0];
 			$after[ $col ]  = (int) $pair[1];
 		}
-		$entry = self::begin( array( 'kind' => 'site_status', 'site' => $id, 'name' => (string) $plan['name'], 'before' => $before, 'after' => $after ) );
+		$entry = self::begin( array( 'kind' => 'site_status', 'site' => $id, 'before' => $before, 'after' => $after ) );
 		$bad   = self::write_status( $id, $after );
 		if ( null !== $bad ) {
 			$back = null === self::write_status( $id, $before );
 			if ( $back ) {
 				self::drop( $entry );
 			}
-			return self::failed( 'No pude cambiar el estado del sitio «' . $plan['name'] . '»', $back, 'el sitio quedó a medio cambiar' );
+			return self::failed( 'No pude cambiar el estado del sitio ' . self::place( $plan['address'], $plan['name'] ), $back, 'el sitio quedó a medio cambiar' );
 		}
 		self::done( $entry );
-		return array( 'ok' => true, 'change_id' => $entry, 'hecho' => self::ucfirst( self::join( self::status_words( $plan, true ) ) ) . '.', 'nota' => 'Se puede deshacer con action undo y este change_id.' );
+		return array( 'ok' => true, 'change_id' => $entry, 'hecho' => 'El sitio ' . self::place( $plan['address'], $plan['name'] ) . ' ' . self::join( self::status_words( $plan, true ) ) . '.', 'nota' => 'Se puede deshacer con action undo y este change_id.' );
 	}
 
 	/** Escribe esos estados de un sitio como la pantalla; devuelve la columna que no quedó, o null si quedaron todas. */
@@ -886,7 +1008,7 @@ final class Digitalisimo_AI_Admin_Network extends Digitalisimo_AI_Admin_Tool {
 			clean_blog_cache( $id );
 		}
 		$left = get_site( $id );
-		$what = 'el sitio «' . $plan['name'] . '» (' . $plan['address'] . ')';
+		$what = 'el sitio ' . self::place( $plan['address'], $plan['name'] );
 		if ( $left ) {
 			// Ya empezó: nunca es un «no se hizo». Las redes antiguas sólo lo dejan marcado y sin usuarios.
 			return self::error( 'delete_failed', 'No pude terminar de borrar ' . $what . ': sigue en la red' . ( 1 === (int) ( $left->deleted ?? 0 ) ? ', desactivado y quizá ya sin sus usuarios' : '' ) . '. Revísalo en el escritorio de la red → Sitios antes de volver a intentarlo.', 500 );
@@ -897,17 +1019,17 @@ final class Digitalisimo_AI_Admin_Network extends Digitalisimo_AI_Admin_Tool {
 	private static function apply_super( array $plan ) {
 		$id    = (int) $plan['id'];
 		$grant = (bool) $plan['grant'];
-		$entry = self::begin( array( 'kind' => 'super', 'target' => $id, 'name' => (string) $plan['name'], 'grant' => $grant ) );
+		$entry = self::begin( array( 'kind' => 'super', 'target' => $id, 'grant' => $grant ) );
 		$done  = $grant ? grant_super_admin( $id ) : revoke_super_admin( $id );
 		if ( ! $done || (bool) is_super_admin( $id ) !== $grant ) {
 			$same = (bool) is_super_admin( $id ) !== $grant;
 			if ( $same ) {
 				self::drop( $entry );
 			}
-			return self::failed( $grant ? 'No pude darle a «' . $plan['name'] . '» la administración de la red' : 'No pude quitarle a «' . $plan['name'] . '» la administración de la red', $same, 'revisa quién administra la red' );
+			return self::failed( $grant ? 'No pude darle a ' . self::person( $plan ) . ' la administración de la red' : 'No pude quitarle a ' . self::person( $plan ) . ' la administración de la red', $same, 'revisa quién administra la red' );
 		}
 		self::done( $entry );
-		return array( 'ok' => true, 'change_id' => $entry, 'hecho' => $grant ? '«' . $plan['name'] . '» ya administra toda la red.' : '«' . $plan['name'] . '» ya no administra la red; conserva su cuenta.', 'nota' => 'Se puede deshacer con action undo y este change_id.' );
+		return array( 'ok' => true, 'change_id' => $entry, 'hecho' => $grant ? self::person( $plan ) . ' ya administra toda la red.' : self::person( $plan ) . ' ya no administra la red; conserva su cuenta.', 'nota' => 'Se puede deshacer con action undo y este change_id.' );
 	}
 
 	private static function apply_user_delete( array $plan ) {
@@ -918,24 +1040,38 @@ final class Digitalisimo_AI_Admin_Network extends Digitalisimo_AI_Admin_Tool {
 		}
 		if ( 'reassign' === $plan['mode'] ) {
 			// Como la pantalla: en cada sitio se le quita el acceso pasando su contenido, y al final se borra la cuenta.
-			foreach ( $plan['sites'] as $site ) {
-				remove_user_from_blog( $id, (int) $site['id'], (int) $plan['to'] );
+			foreach ( $plan['sites'] as $i => $site ) {
+				$moved = remove_user_from_blog( $id, (int) $site['id'], (int) $plan['to'] );
+				if ( is_wp_error( $moved ) || ! $moved ) {
+					return self::error( 'delete_failed', 'No pude pasar lo que tiene ' . self::person( $plan ) . ' en el sitio ' . $site['place'] . ' a ' . $plan['to_name'] . ', así que no borré su cuenta' . ( $i ? '; en ' . self::how_many( $i, 'sitio', 'sitios' ) . ' su contenido ya pasó y ya no tiene acceso' : '' ) . '. Revísalo en el escritorio de la red → Usuarios.', 500 );
+				}
 			}
 		}
-		$done = wpmu_delete_user( $id );
+		// El núcleo sólo borra lo de los sitios a la vista: en los archivados, desactivados o spam dejaría su contenido sin
+		// dueño. Mientras borra esta cuenta, su lista de sitios es la completa, la misma que contó la tarjeta.
+		$all  = (array) get_blogs_of_user( $id, true );
+		$full = function ( $sites, $user, $every = false ) use ( $id, $all ) {
+			return null === $sites && ! $every && (int) $user === $id ? array_filter( $all, function ( $blog ) { return (bool) get_site( (int) $blog->userblog_id ); } ) : $sites;
+		};
+		add_filter( 'pre_get_blogs_of_user', $full, 10, 3 );
+		try {
+			$done = wpmu_delete_user( $id );
+		} finally {
+			remove_filter( 'pre_get_blogs_of_user', $full, 10 );
+		}
 		if ( function_exists( 'clean_user_cache' ) ) {
 			clean_user_cache( $id );
 		}
 		if ( ! $done || get_user_by( 'id', $id ) ) {
-			return self::error( 'delete_failed', 'No pude terminar de borrar la cuenta de «' . $plan['name'] . '»: sigue en la red' . ( 'reassign' === $plan['mode'] ? ', pero su contenido ya pasó a «' . $plan['to_name'] . '» y ya no tiene acceso a sus sitios' : '' ) . '. Revísalo en el escritorio de la red → Usuarios.', 500 );
+			return self::error( 'delete_failed', 'No pude terminar de borrar la cuenta de ' . self::person( $plan ) . ': sigue en la red' . ( 'reassign' === $plan['mode'] ? ', pero su contenido ya pasó a ' . $plan['to_name'] . ' y ya no tiene acceso a sus sitios' : '' ) . '. Revísalo en el escritorio de la red → Usuarios.', 500 );
 		}
-		return array( 'ok' => true, 'hecho' => 'Borré la cuenta de «' . $plan['name'] . '» de toda la red.' . ( 'reassign' === $plan['mode'] ? ' Su contenido pasó a «' . $plan['to_name'] . '».' : '' ), 'nota' => 'No se puede deshacer.' );
+		return array( 'ok' => true, 'hecho' => 'Borré la cuenta de ' . self::person( $plan ) . ' de toda la red.' . ( 'reassign' === $plan['mode'] ? ' Su contenido pasó a ' . $plan['to_name'] . '.' : '' ), 'nota' => 'No se puede deshacer.' );
 	}
 
 	private static function apply_spam( array $plan ) {
 		$id    = (int) $plan['id'];
 		$spam  = (bool) $plan['spam'];
-		$entry = self::begin( array( 'kind' => 'spam', 'target' => $id, 'name' => (string) $plan['name'], 'spam' => $spam ) );
+		$entry = self::begin( array( 'kind' => 'spam', 'target' => $id, 'spam' => $spam ) );
 		$done  = wp_update_user( array( 'ID' => $id, 'spam' => $spam ? '1' : '0' ) );
 		if ( function_exists( 'clean_user_cache' ) ) {
 			clean_user_cache( $id );
@@ -946,10 +1082,10 @@ final class Digitalisimo_AI_Admin_Network extends Digitalisimo_AI_Admin_Tool {
 			if ( $same ) {
 				self::drop( $entry );
 			}
-			return self::failed( 'No pude cambiar la marca de spam de «' . $plan['name'] . '»', (bool) $same, 'revisa su cuenta' );
+			return self::failed( 'No pude cambiar la marca de spam de ' . self::person( $plan ), (bool) $same, 'revisa su cuenta' );
 		}
 		self::done( $entry );
-		return array( 'ok' => true, 'change_id' => $entry, 'hecho' => $spam ? 'Marqué la cuenta de «' . $plan['name'] . '» como spam: ya no puede entrar.' : 'Le quité la marca de spam a «' . $plan['name'] . '»: ya puede entrar otra vez.', 'nota' => 'Se puede deshacer con action undo y este change_id.' );
+		return array( 'ok' => true, 'change_id' => $entry, 'hecho' => $spam ? 'Marqué la cuenta de ' . self::person( $plan ) . ' como spam: ya no puede entrar.' : 'Le quité la marca de spam a ' . self::person( $plan ) . ': ya puede entrar otra vez.', 'nota' => 'Se puede deshacer con action undo y este change_id.' );
 	}
 
 	private static function apply_plugins( array $plan ) {
@@ -961,13 +1097,13 @@ final class Digitalisimo_AI_Admin_Network extends Digitalisimo_AI_Admin_Tool {
 			$bad = self::toggle_plugin( (string) $item['file'], $on );
 			if ( '' !== $bad ) {
 				$back = true;
-				foreach ( $did as $file ) {
+				foreach ( array_reverse( $did ) as $file ) {
 					$back = '' === self::toggle_plugin( $file, ! $on ) && $back;
 				}
 				if ( $back ) {
 					self::drop( $entry );
 				}
-				return self::failed( ( $on ? 'No pude activar «' : 'No pude desactivar «' ) . $item['name'] . '» para toda la red' . ( 'x' !== $bad ? ': ' . $bad : '' ), $back, 'revisa los complementos de la red' );
+				return self::failed( ( $on ? 'No pude activar «' : 'No pude desactivar «' ) . self::foreign( $item['name'] ) . '» para toda la red' . ( 'x' !== $bad ? ': ' . $bad : '' ), $back, 'revisa los complementos de la red' );
 			}
 			$did[] = (string) $item['file'];
 		}
@@ -1022,13 +1158,17 @@ final class Digitalisimo_AI_Admin_Network extends Digitalisimo_AI_Admin_Tool {
 		$before = array();
 		$after  = array();
 		foreach ( $plan['changes'] as $key => $pair ) {
-			$before[ $fields[ $key ]['o'] ] = self::net( $fields[ $key ]['o'] );
-			$after[ $key ]                  = $pair[1];
+			$after[ $key ] = $pair[1];
+			if ( 'mail' !== $fields[ $key ]['t'] ) {
+				$before[ $fields[ $key ]['o'] ] = self::net( $fields[ $key ]['o'] );
+			}
 		}
-		if ( isset( $plan['changes']['admin_email'] ) ) {
+		// Del correo sólo se anota si había otro esperando: el pedido lleva el código de su enlace, y ése no se guarda.
+		$entry = self::begin( array( 'kind' => 'settings', 'before' => $before, 'after' => $after ) + ( isset( $after['admin_email'] ) ? array( 'waiting' => '' !== self::pending_email() ? 1 : 0 ) : array() ) );
+		if ( isset( $after['admin_email'] ) ) {
+			$before['new_admin_email']    = self::net( 'new_admin_email' );
 			$before['network_admin_hash'] = self::net( 'network_admin_hash' );
 		}
-		$entry = self::begin( array( 'kind' => 'settings', 'before' => $before, 'after' => $after ) );
 		$bad   = '';
 		foreach ( $plan['changes'] as $key => $pair ) {
 			$field = $fields[ $key ];
@@ -1055,7 +1195,7 @@ final class Digitalisimo_AI_Admin_Network extends Digitalisimo_AI_Admin_Tool {
 		}
 		do_action( 'update_wpmu_options' );
 		self::done( $entry );
-		return array( 'ok' => true, 'change_id' => $entry, 'hecho' => 'Cambié en los ajustes de la red: ' . self::join( self::setting_words( $plan['changes'] ) ) . '.', 'nota' => 'Se puede deshacer con action undo y este change_id.' );
+		return array( 'ok' => true, 'change_id' => $entry, 'hecho' => 'Cambié en los ajustes de la red: ' . self::join( self::setting_words( $plan, false, true ) ) . '.', 'nota' => 'Se puede deshacer con action undo y este change_id.' );
 	}
 
 	/** El correo de administración de la red, con la confirmación del núcleo: queda pendiente hasta abrir el enlace. */
@@ -1081,6 +1221,10 @@ final class Digitalisimo_AI_Admin_Network extends Digitalisimo_AI_Admin_Tool {
 		if ( ! self::allowed( self::UNDO_OF[ $kind ] ) ) {
 			return self::forbidden( 'Tu usuario no tiene el permiso que pide deshacer eso.' );
 		}
+		// Cada deshacer arma el mismo plan que el cambio directo al revés: con sus mismos «no».
+		$of   = function ( $plan ) use ( $kind ) {
+			return is_wp_error( $plan ) ? $plan : array_merge( $plan, array( 'kind' => $kind ) );
+		};
 		$late = self::error( 'changed_since', 'Después de ese cambio alguien volvió a cambiar lo mismo: no lo deshago para no borrar ese cambio.', 409 );
 		switch ( $kind ) {
 			case 'site_status':
@@ -1093,11 +1237,11 @@ final class Digitalisimo_AI_Admin_Network extends Digitalisimo_AI_Admin_Tool {
 						return $late;
 					}
 				}
-				$changes = array();
+				$set = array();
 				foreach ( (array) ( $entry['before'] ?? array() ) as $col => $value ) {
-					$changes[ $col ] = array( (int) $entry['after'][ $col ], (int) $value );
+					$set[ (string) array_search( $col, self::STATUS, true ) ] = 1 === (int) $value;
 				}
-				return array( 'action' => 'site_status', 'kind' => $kind, 'id' => (int) $site->blog_id, 'name' => self::site_title( (int) $site->blog_id ), 'address' => self::address( $site ), 'registered' => substr( (string) ( $site->registered ?? '' ), 0, 10 ), 'changes' => $changes );
+				return $of( self::status_of( $site, $set ) );
 			case 'super':
 				$user = get_user_by( 'id', (int) ( $entry['target'] ?? 0 ) );
 				if ( ! $user ) {
@@ -1106,8 +1250,7 @@ final class Digitalisimo_AI_Admin_Network extends Digitalisimo_AI_Admin_Tool {
 				if ( (bool) is_super_admin( (int) $user->ID ) !== ! empty( $entry['grant'] ) ) {
 					return $late;
 				}
-				$plan = self::plan_super( array( 'user' => (string) $user->user_login, 'grant' => empty( $entry['grant'] ) ) );
-				return is_wp_error( $plan ) ? $plan : array_merge( $plan, array( 'kind' => $kind ) );
+				return $of( self::super_of( $user, empty( $entry['grant'] ) ) );
 			case 'spam':
 				$user = get_user_by( 'id', (int) ( $entry['target'] ?? 0 ) );
 				if ( ! $user ) {
@@ -1116,22 +1259,18 @@ final class Digitalisimo_AI_Admin_Network extends Digitalisimo_AI_Admin_Tool {
 				if ( self::spammy( $user ) !== ! empty( $entry['spam'] ) ) {
 					return $late;
 				}
-				return array( 'action' => 'user_spam', 'kind' => $kind, 'id' => (int) $user->ID, 'name' => (string) $user->display_name, 'login' => (string) $user->user_login, 'email' => (string) $user->user_email, 'registered' => substr( (string) ( $user->user_registered ?? '' ), 0, 10 ), 'spam' => empty( $entry['spam'] ) );
+				return $of( self::spam_of( $user, empty( $entry['spam'] ) ) );
 			case 'plugins':
 				$on    = ! empty( $entry['activate'] );
 				$net   = self::network_plugins();
-				$guard = class_exists( 'Digitalisimo_AI_Plugins' ) ? Digitalisimo_AI_Plugins::protected_files( self::plugins() ) : array();
 				$items = array();
 				foreach ( array_values( (array) ( $entry['files'] ?? array() ) ) as $i => $file ) {
 					if ( in_array( (string) $file, $net, true ) !== $on ) {
 						return $late;
 					}
-					if ( $on && in_array( (string) $file, $guard, true ) ) {
-						return self::error( 'protected', '«' . ( $entry['names'][ $i ] ?? $file ) . '» sostiene a este Asistente en toda la red: no se desactiva desde aquí.', 403 );
-					}
-					$items[] = array( 'file' => (string) $file, 'name' => (string) ( $entry['names'][ $i ] ?? $file ) );
+					$items[ (string) $file ] = array( 'file' => (string) $file, 'name' => (string) ( $entry['names'][ $i ] ?? $file ) );
 				}
-				return array( 'action' => 'plugin_network', 'kind' => $kind, 'activate' => ! $on, 'items' => $items );
+				return $of( self::plugins_of( $items, ! $on ) );
 			case 'themes':
 				$on    = ! empty( $entry['enable'] );
 				$now   = self::allowed_themes();
@@ -1140,9 +1279,12 @@ final class Digitalisimo_AI_Admin_Network extends Digitalisimo_AI_Admin_Tool {
 					if ( isset( $now[ $slug ] ) !== $on ) {
 						return $late;
 					}
-					$items[] = array( 'slug' => (string) $slug, 'name' => (string) ( $entry['names'][ $i ] ?? $slug ), 'used' => 0, 'main' => false );
+					$items[ (string) $slug ] = (string) ( $entry['names'][ $i ] ?? $slug );
 				}
-				return array( 'action' => 'theme_network', 'kind' => $kind, 'enable' => ! $on, 'items' => $items );
+				if ( ! $on && array_diff_key( $items, self::themes() ) ) {
+					return self::error( 'gone', 'Un tema de ese cambio ya no está instalado: no lo puedo volver a habilitar.', 409 );
+				}
+				return $of( self::themes_of( $items, ! $on ) );
 		}
 		$fields  = self::fields();
 		$changes = array();
@@ -1165,9 +1307,13 @@ final class Digitalisimo_AI_Admin_Network extends Digitalisimo_AI_Admin_Tool {
 			if ( ! self::equal( $field, self::current( $key ), $value ) ) {
 				return $late;
 			}
-			$changes[ $key ] = array( $value, self::read_as( $field, ! empty( $copy['exists'] ) ? $copy['value'] : self::MISSING ) );
+			$back = self::read_as( $field, ! empty( $copy['exists'] ) ? $copy['value'] : self::MISSING );
+			if ( 'lang' === $field['t'] && is_wp_error( self::language( $back ) ) ) {
+				return self::error( 'gone', 'El idioma de antes («' . self::clip( $back ) . '») ya no está instalado en la red: no lo puedo regresar.', 409 );
+			}
+			$changes[ $key ] = array( $value, $back );
 		}
-		return array( 'action' => 'settings_update', 'kind' => $kind, 'changes' => $changes );
+		return array( 'action' => 'settings_update', 'kind' => $kind, 'changes' => $changes, 'opens' => isset( $changes['registration'] ) && self::opens( $changes['registration'][0], $changes['registration'][1] ), 'waiting' => isset( $changes['admin_email'] ) && ! empty( $entry['waiting'] ) );
 	}
 
 	protected static function apply_undo( array $plan ) {
@@ -1175,21 +1321,21 @@ final class Digitalisimo_AI_Admin_Network extends Digitalisimo_AI_Admin_Tool {
 		switch ( $plan['kind'] ) {
 			case 'site_status':
 				$bad = self::write_status( (int) $plan['id'], (array) ( $entry['before'] ?? array() ) );
-				return null === $bad ? array( 'ok' => true, 'hecho' => 'El sitio «' . $plan['name'] . '» quedó como estaba antes de mi cambio.' ) : self::error( 'undo_failed', 'No pude regresar el sitio «' . $plan['name'] . '» a como estaba. Revísalo en el escritorio de la red → Sitios.', 500 );
+				return null === $bad ? array( 'ok' => true, 'hecho' => 'El sitio ' . self::place( $plan['address'], $plan['name'] ) . ' quedó como estaba antes de mi cambio.' ) : self::error( 'undo_failed', 'No pude regresar el sitio ' . self::place( $plan['address'], $plan['name'] ) . ' a como estaba. Revísalo en el escritorio de la red → Sitios.', 500 );
 			case 'super':
 				$done = $plan['grant'] ? grant_super_admin( (int) $plan['id'] ) : revoke_super_admin( (int) $plan['id'] );
-				return $done && (bool) is_super_admin( (int) $plan['id'] ) === (bool) $plan['grant'] ? array( 'ok' => true, 'hecho' => $plan['grant'] ? '«' . $plan['name'] . '» vuelve a administrar la red.' : '«' . $plan['name'] . '» ya no administra la red, como antes de mi cambio.' ) : self::error( 'undo_failed', 'No pude dejar la administración de la red como estaba. Revísalo en el escritorio de la red → Usuarios.', 500 );
+				return $done && (bool) is_super_admin( (int) $plan['id'] ) === (bool) $plan['grant'] ? array( 'ok' => true, 'hecho' => $plan['grant'] ? self::person( $plan ) . ' vuelve a administrar la red.' : self::person( $plan ) . ' ya no administra la red, como antes de mi cambio.' ) : self::error( 'undo_failed', 'No pude dejar la administración de la red como estaba. Revísalo en el escritorio de la red → Usuarios.', 500 );
 			case 'spam':
 				wp_update_user( array( 'ID' => (int) $plan['id'], 'spam' => $plan['spam'] ? '1' : '0' ) );
 				if ( function_exists( 'clean_user_cache' ) ) {
 					clean_user_cache( (int) $plan['id'] );
 				}
 				$user = get_user_by( 'id', (int) $plan['id'] );
-				return $user && self::spammy( $user ) === (bool) $plan['spam'] ? array( 'ok' => true, 'hecho' => 'La cuenta de «' . $plan['name'] . '» quedó como estaba antes de mi cambio.' ) : self::error( 'undo_failed', 'No pude regresar la cuenta de «' . $plan['name'] . '» a como estaba.', 500 );
+				return $user && self::spammy( $user ) === (bool) $plan['spam'] ? array( 'ok' => true, 'hecho' => 'La cuenta de ' . self::person( $plan ) . ' quedó como estaba antes de mi cambio.' ) : self::error( 'undo_failed', 'No pude regresar la cuenta de ' . self::person( $plan ) . ' a como estaba.', 500 );
 			case 'plugins':
 				foreach ( $plan['items'] as $item ) {
 					if ( '' !== self::toggle_plugin( (string) $item['file'], (bool) $plan['activate'] ) ) {
-						return self::error( 'undo_failed', 'No pude regresar «' . $item['name'] . '» a como estaba. Revísalo en el escritorio de la red → Plugins.', 500 );
+						return self::error( 'undo_failed', 'No pude regresar «' . self::foreign( $item['name'] ) . '» a como estaba. Revísalo en el escritorio de la red → Plugins.', 500 );
 					}
 				}
 				return array( 'ok' => true, 'hecho' => self::plugin_words( $plan, true ) );
@@ -1207,6 +1353,12 @@ final class Digitalisimo_AI_Admin_Network extends Digitalisimo_AI_Admin_Tool {
 		$good = true;
 		foreach ( (array) ( $entry['before'] ?? array() ) as $option => $copy ) {
 			$good = self::net_back( (string) $option, (array) $copy ) && $good;
+		}
+		if ( isset( $plan['changes']['admin_email'] ) ) {
+			// Como «Cancelar» en Ajustes de la red. Si antes esperaba otro correo, ese pedido no vuelve: la tarjeta lo dice.
+			foreach ( array( 'network_admin_hash', 'new_admin_email' ) as $option ) {
+				$good = self::net_back( $option, array( 'exists' => false ) ) && $good;
+			}
 		}
 		if ( ! $good ) {
 			return self::error( 'undo_failed', 'No pude regresar todos los ajustes de la red a como estaban. Revísalos en el escritorio de la red → Ajustes.', 500 );
@@ -1233,29 +1385,30 @@ final class Digitalisimo_AI_Admin_Network extends Digitalisimo_AI_Admin_Tool {
 		$back = $undo ? ' (así estaba antes de mi cambio)' : '';
 		switch ( $plan['action'] ) {
 			case 'site_create':
-				$who  = $plan['user'] ? 'Lo va a administrar «' . $plan['who'] . '», que ya tiene cuenta: le llega el correo de bienvenida del sitio.' : 'Lo va a administrar una cuenta nueva, con el correo ' . $plan['email'] . ' y el usuario «' . $plan['login'] . '»: WordPress le manda un correo para que elija su contraseña y otro de bienvenida.';
+				$who  = $plan['user'] ? 'Lo va a administrar ' . $plan['who'] . ', que ya tiene cuenta: le llega el correo de bienvenida del sitio.' : 'Lo va a administrar una cuenta nueva, con el correo ' . $plan['email'] . ' y el usuario «' . $plan['login'] . '»: WordPress le manda un correo para que elija su contraseña y otro de bienvenida.';
 				$lang = null === $plan['lang'] ? '' : ' Su idioma: ' . ( '' === $plan['lang'] ? 'inglés' : $plan['lang'] ) . '.';
-				return array( 'text' => 'Voy a crear un sitio nuevo en tu red: «' . $plan['title'] . '», en ' . $plan['address'] . '. ' . $who . $lang, 'undo' => false, 'final' => 'Crear un sitio no se deshace solo: para quitarlo hay que borrarlo.', 'ack' => true, 'ack_label' => 'Sí, crea el sitio y que ' . ( $plan['user'] ? '«' . $plan['who'] . '»' : $plan['email'] ) . ' lo administre.', 'details' => array() );
+				return array( 'text' => 'Voy a crear un sitio nuevo en tu red: ' . self::place( $plan['address'], $plan['title'] ) . '. ' . $who . $lang, 'undo' => false, 'final' => 'Crear un sitio no se deshace solo: para quitarlo hay que borrarlo.', 'ack' => true, 'ack_label' => 'Sí, crea el sitio y que ' . ( $plan['user'] ? $plan['who'] : $plan['email'] ) . ' lo administre.', 'details' => $plan['user'] ? array( array( 'Lo va a administrar', self::foreign( $plan['name'] ) ), array( 'Usuario', (string) $plan['handle'] ), array( 'Correo', self::email_for_person( $plan['user_email'] ) ) ) : array() );
 			case 'site_status':
-				return array_merge( $base, array( 'text' => 'Voy a cambiar el sitio «' . $plan['name'] . '» (' . $plan['address'] . ') de tu red: ' . self::join( self::status_words( $plan, false ) ) . $back . '.', 'details' => self::site_details( $plan ) ) );
+				return array_merge( $base, array( 'text' => 'Voy a cambiar el sitio ' . self::place( $plan['address'], $plan['name'] ) . ' de tu red: ' . self::join( self::status_words( $plan, false ) ) . $back . '.', 'details' => self::site_details( $plan ) ) );
 			case 'site_delete':
 				$has  = array();
 				$has[] = self::how_many( (int) $plan['posts'], 'entrada', 'entradas' );
 				$has[] = self::how_many( (int) $plan['pages'], 'página', 'páginas' );
-				$text = 'Voy a borrar de tu red el sitio «' . $plan['name'] . '» (' . $plan['address'] . '): se borra TODO lo suyo: su contenido (tiene ' . self::join( $has ) . '), sus archivos subidos y sus ajustes. Las cuentas de sus usuarios (' . self::how_many( (int) $plan['users'], 'persona', 'personas' ) . ') no se borran: siguen en la red. Antes conviene tener un respaldo reciente de ese sitio.';
-				return array( 'text' => $text, 'undo' => false, 'final' => 'Borrar un sitio no se puede deshacer.', 'ack' => true, 'ack_label' => 'Sí, entiendo que el sitio «' . $plan['name'] . '» se borra para siempre.', 'details' => self::site_details( $plan ) );
+				$text = 'Voy a borrar de tu red el sitio ' . self::place( $plan['address'], $plan['name'] ) . ': se borra TODO lo suyo: su contenido (tiene ' . self::join( $has ) . '), sus archivos subidos y sus ajustes. Las cuentas de sus usuarios (' . self::how_many( (int) $plan['users'], 'persona', 'personas' ) . ') no se borran: siguen en la red. Antes conviene tener un respaldo reciente de ese sitio.';
+				return array( 'text' => $text, 'undo' => false, 'final' => 'Borrar un sitio no se puede deshacer.', 'ack' => true, 'ack_label' => 'Sí, entiendo que el sitio ' . self::place( $plan['address'], $plan['name'] ) . ' se borra para siempre.', 'details' => self::site_details( $plan ) );
 			case 'user_super':
+				$mail = Digitalisimo_AI_Users::masked_email( $plan['email'] );
 				$text = $plan['grant']
-					? 'Voy a hacer a «' . $plan['name'] . '» administrador de toda la red: va a poder hacer todo en todos los sitios, también crear y borrar sitios, cuentas, complementos y temas.'
-					: 'Voy a quitarle a «' . $plan['name'] . '» la administración de la red: conserva su cuenta y el papel que tenga en cada sitio, pero ya no maneja la red.';
-				return array( 'text' => $text . $back, 'undo' => ! $undo, 'ack' => true, 'ack_label' => $plan['grant'] ? 'Sí, que «' . $plan['name'] . '» administre toda la red.' : 'Sí, quítale a «' . $plan['name'] . '» la administración de la red.', 'details' => self::user_details( $plan ) );
+					? 'Voy a hacer a ' . self::person( $plan, '' !== $mail ? ' y su correo, ' . $mail : '' ) . ' administrador de toda la red: va a poder hacer todo en todos los sitios, también crear y borrar sitios, cuentas, complementos y temas.'
+					: 'Voy a quitarle a ' . self::person( $plan ) . ' la administración de la red: conserva su cuenta y el papel que tenga en cada sitio, pero ya no maneja la red.';
+				return array( 'text' => $text . $back, 'undo' => ! $undo, 'ack' => true, 'ack_label' => $plan['grant'] ? 'Sí, que ' . self::person( $plan, '' !== $mail ? ' y su correo, ' . self::email_for_person( $plan['email'] ) : '' ) . ' administre toda la red.' : 'Sí, quítale a ' . self::person( $plan ) . ' la administración de la red.', 'details' => self::user_details( $plan ) );
 			case 'user_delete':
-				$sites = array_column( $plan['sites'], 'name' );
-				$where = $sites ? 'Está en ' . self::how_many( count( $sites ), 'sitio', 'sitios' ) . ' (' . self::some( $sites ) . ')' : 'No está en ningún sitio';
-				$what  = ! $plan['count'] ? ' y no tiene contenido propio.' : ' y tiene ' . self::how_many( (int) $plan['count'], 'contenido', 'contenidos' ) . ' a su nombre: ' . ( 'reassign' === $plan['mode'] ? 'pasan a «' . $plan['to_name'] . '» en cada sitio.' : 'se borran con la cuenta (las entradas y las páginas van a la papelera de su sitio).' );
-				return array( 'text' => 'Voy a borrar la cuenta de «' . $plan['name'] . '» de toda la red: ya no va a poder entrar a ningún sitio. ' . $where . $what, 'undo' => false, 'final' => 'Borrar una cuenta no se puede deshacer.', 'ack' => true, 'ack_label' => 'Sí, entiendo que la cuenta de «' . $plan['name'] . '» se borra para siempre.', 'details' => array_merge( self::user_details( $plan ), array_map( function ( $site ) { return array( 'Sitio', $site['name'] . ': ' . self::how_many( (int) $site['count'], 'contenido', 'contenidos' ) ); }, $plan['sites'] ) ) );
+				$sites = array_column( $plan['sites'], 'place' );
+				$where = $sites ? 'Está en ' . self::how_many( count( $sites ), 'sitio', 'sitios' ) . ': ' . self::some( $sites, 8, false ) : 'No está en ningún sitio';
+				$what  = ! $plan['count'] ? ', y no tiene contenido propio.' : ', y tiene ' . self::how_many( (int) $plan['count'], 'contenido', 'contenidos' ) . ' a su nombre: ' . ( 'reassign' === $plan['mode'] ? 'pasan a ' . $plan['to_name'] . ' en cada sitio.' : 'se borran con la cuenta (las entradas y las páginas van a la papelera de su sitio).' );
+				return array( 'text' => 'Voy a borrar la cuenta de ' . self::person( $plan ) . ' de toda la red: ya no va a poder entrar a ningún sitio. ' . $where . $what, 'undo' => false, 'final' => 'Borrar una cuenta no se puede deshacer.', 'ack' => true, 'ack_label' => 'Sí, entiendo que la cuenta de ' . self::person( $plan ) . ' se borra para siempre.', 'details' => array_merge( self::user_details( $plan ), array_map( function ( $site ) { return array( 'Sitio', $site['place'] . ': ' . self::how_many( (int) $site['count'], 'contenido', 'contenidos' ) ); }, $plan['sites'] ) ) );
 			case 'user_spam':
-				return array_merge( $base, array( 'text' => ( $plan['spam'] ? 'Voy a marcar la cuenta de «' . $plan['name'] . '» como spam en la red: ya no va a poder entrar a ningún sitio. Su contenido no se borra.' : 'Voy a quitarle la marca de spam a la cuenta de «' . $plan['name'] . '»: va a poder entrar otra vez.' ) . $back, 'details' => self::user_details( $plan ) ) );
+				return array_merge( $base, array( 'text' => ( $plan['spam'] ? 'Voy a marcar la cuenta de ' . self::person( $plan ) . ' como spam en la red: ya no va a poder entrar a ningún sitio. Su contenido no se borra.' : 'Voy a quitarle la marca de spam a la cuenta de ' . self::person( $plan ) . ': va a poder entrar otra vez.' ) . $back, 'details' => self::user_details( $plan ) ) );
 			case 'plugin_network':
 				return array_merge( $base, array( 'text' => self::plugin_words( $plan, false ) . $back ) );
 			case 'theme_network':
@@ -1266,15 +1419,19 @@ final class Digitalisimo_AI_Admin_Network extends Digitalisimo_AI_Admin_Tool {
 		foreach ( $plan['changes'] as $key => $pair ) {
 			if ( 'long' === $fields[ $key ]['t'] ) {
 				$details[] = array( self::ucfirst( $fields[ $key ]['say'] ), (string) $pair[1] );
+			} elseif ( in_array( $fields[ $key ]['t'], array( 'mail', 'email' ), true ) ) {
+				// Los de hoy, completos sólo donde los ve la persona; el nuevo es el que se pidió en esta llamada.
+				$details[] = array( self::ucfirst( $fields[ $key ]['say'] ) . ' (hoy)', self::email_for_person( 'mail' === $fields[ $key ]['t'] ? self::net_get( 'admin_email', '' ) : $pair[0] ) );
+				$details[] = array( self::ucfirst( $fields[ $key ]['say'] ) . ( 'mail' === $fields[ $key ]['t'] && $undo ? ' (el que se cancela)' : ( $undo ? ' (al que vuelve)' : ' (nuevo)' ) ), $undo ? self::email_for_person( 'mail' === $fields[ $key ]['t'] ? $pair[0] : $pair[1] ) : (string) $pair[1] );
 			}
 		}
-		$card = array_merge( $base, array( 'text' => ( $undo ? 'Voy a regresar los ajustes de la red a como estaban antes de mi cambio: ' : 'Voy a cambiar en los ajustes de la red: ' ) . self::join( self::setting_words( $plan['changes'], $undo ) ) . '.', 'details' => $details ) );
+		$card = array_merge( $base, array( 'text' => ( $undo ? 'Voy a regresar los ajustes de la red a como estaban antes de mi cambio: ' : 'Voy a cambiar en los ajustes de la red: ' ) . self::join( self::setting_words( $plan, $undo ) ) . '.', 'details' => $details ) );
 		foreach ( $plan['changes'] as $key => $pair ) {
 			if ( in_array( $fields[ $key ]['t'], array( 'words', 'domains', 'exts' ), true ) && count( (array) $pair[1] ) > 12 ) {
 				$card['details'][] = array( self::ucfirst( $fields[ $key ]['say'] ) . ' (la lista completa)', implode( ', ', (array) $pair[1] ) );
 			}
 		}
-		if ( ! $undo && ! empty( $plan['opens'] ) ) {
+		if ( ! empty( $plan['opens'] ) ) {
 			$card['ack']       = true;
 			$card['ack_label'] = 'Sí, entiendo que con esto gente que no conozco puede registrarse en mi red.';
 		} elseif ( ! $undo && isset( $plan['changes']['admin_email'] ) ) {
@@ -1287,7 +1444,7 @@ final class Digitalisimo_AI_Admin_Network extends Digitalisimo_AI_Admin_Tool {
 
 	/** Con qué reconocer sin duda el sitio del que habla la tarjeta. */
 	private static function site_details( array $plan ) {
-		$rows = array( array( 'Sitio', (string) $plan['name'] ), array( 'Dirección', (string) $plan['address'] ), array( 'Número de sitio', (string) (int) $plan['id'] ) );
+		$rows = array( array( 'Dirección', (string) $plan['address'] ), array( 'Sitio', self::foreign( $plan['name'], 200 ) ), array( 'Número de sitio', (string) (int) $plan['id'] ) );
 		if ( '' !== (string) ( $plan['registered'] ?? '' ) ) {
 			$rows[] = array( 'Creado', (string) $plan['registered'] );
 		}
@@ -1296,7 +1453,7 @@ final class Digitalisimo_AI_Admin_Network extends Digitalisimo_AI_Admin_Tool {
 
 	/** Con qué reconocer sin duda la cuenta de la que habla la tarjeta. */
 	private static function user_details( array $plan ) {
-		$rows = array( array( 'Nombre', (string) $plan['name'] ), array( 'Usuario', (string) ( $plan['login'] ?? '' ) ), array( 'Correo', (string) ( $plan['email'] ?? '' ) ) );
+		$rows = array( array( 'Nombre', self::foreign( $plan['name'], 200 ) ), array( 'Usuario', self::in_chat() ? (string) $plan['login'] : (string) $plan['handle'] ), array( 'Correo', self::email_for_person( $plan['email'] ) ) );
 		if ( '' !== (string) ( $plan['registered'] ?? '' ) ) {
 			$rows[] = array( 'Cuenta creada', (string) $plan['registered'] );
 		}
@@ -1342,19 +1499,27 @@ final class Digitalisimo_AI_Admin_Network extends Digitalisimo_AI_Admin_Tool {
 		$text = 'Voy a deshabilitar ' . ( $one ? 'el tema ' : 'los temas ' ) . $names . ' en la red: ya no se ' . ( $one ? 'puede' : 'pueden' ) . ' elegir en los sitios.';
 		foreach ( $plan['items'] as $item ) {
 			if ( $item['used'] > 0 ) {
-				$text .= ' «' . $item['name'] . '» lo ' . ( 1 === $item['used'] ? 'usa ' : 'usan ' ) . self::how_many( (int) $item['used'], 'sitio', 'sitios' ) . ': ' . ( 1 === $item['used'] ? 'sigue' : 'siguen' ) . ' con él, pero si ' . ( 1 === $item['used'] ? 'cambia' : 'cambian' ) . ' de tema ya no lo ' . ( 1 === $item['used'] ? 'puede' : 'pueden' ) . ' volver a elegir.';
+				$text .= ' «' . self::foreign( $item['name'] ) . '» lo ' . ( 1 === $item['used'] ? 'usa ' : 'usan ' ) . self::how_many( (int) $item['used'], 'sitio', 'sitios' ) . ': ' . ( 1 === $item['used'] ? 'sigue' : 'siguen' ) . ' con él, pero si ' . ( 1 === $item['used'] ? 'cambia' : 'cambian' ) . ' de tema ya no lo ' . ( 1 === $item['used'] ? 'puede' : 'pueden' ) . ' volver a elegir.';
 			} elseif ( $item['used'] < 0 ) {
-				$text .= ' Tu red tiene demasiados sitios para contar cuántos usan «' . $item['name'] . '»: los que lo usen siguen con él.';
+				$text .= ' Tu red tiene demasiados sitios para contar cuántos usan «' . self::foreign( $item['name'] ) . '»: los que lo usen siguen con él.';
 			}
 			if ( ! empty( $item['main'] ) ) {
-				$text .= ' ¡Ojo! «' . $item['name'] . '» es el tema del sitio principal de la red.';
+				$text .= ' ¡Ojo! «' . self::foreign( $item['name'] ) . '» es el tema del sitio principal de la red.';
 			}
 		}
 		return $text;
 	}
 
-	/** Cada ajuste de la red que cambia, en llano: de qué a qué. */
-	private static function setting_words( array $changes, $undo = false ) {
+	/**
+	 * Cada ajuste de la red que cambia, en llano: de qué a qué. Los correos guardados van siempre tapados; el que se pidió
+	 * en esta misma llamada va completo en la tarjeta y tapado en el resultado (`$done`).
+	 */
+	private static function setting_words( array $plan, $undo = false, $done = false ) {
+		$changes = $plan['changes'];
+		$veil    = array( 'Digitalisimo_AI_Users', 'masked_email' );
+		$given   = function ( $email ) use ( $veil, $undo, $done ) {
+			return $undo || $done ? $veil( $email ) : self::clip( (string) $email, 160 );
+		};
 		$fields = self::fields();
 		$out    = array();
 		foreach ( $changes as $key => $pair ) {
@@ -1389,13 +1554,16 @@ final class Digitalisimo_AI_Admin_Network extends Digitalisimo_AI_Admin_Tool {
 					$out[] = $say . ( '' === (string) $pair[1] ? ': queda vacío' : ' (el texto ' . ( $undo ? 'de antes' : 'nuevo' ) . ' va completo en los detalles)' );
 					break;
 				case 'mail':
-					$out[] = $undo ? 'cancelo el cambio del correo de administración de la red a ' . $pair[0] . ' que estaba pendiente de confirmar' : $say . ' pasa a ' . $pair[1] . ': WordPress manda un mensaje a ese correo y el cambio se hace hasta que alguien abra su enlace; mientras tanto sigue el de ahora';
+					$out[] = $undo ? 'cancelo el cambio del correo de administración de la red a ' . $veil( $pair[0] ) . ' que estaba pendiente de confirmar' . ( empty( $plan['waiting'] ) ? '' : ' (el otro correo que esperaba antes no vuelve a quedar pendiente: si lo quieres, hay que pedirlo otra vez)' ) : $say . ' pasa a ' . $given( $pair[1] ) . ': WordPress manda un mensaje a ese correo y el cambio se hace hasta que alguien abra su enlace; mientras tanto sigue el de ahora';
+					break;
+				case 'email':
+					$out[] = $say . ': de ' . ( '' === (string) $pair[0] ? 'ninguno' : $veil( $pair[0] ) ) . ' a ' . ( '' === (string) $pair[1] ? 'ninguno' : $given( $pair[1] ) );
 					break;
 				case 'lang':
 					$out[] = $say . ': de «' . ( '' === (string) $pair[0] ? 'inglés' : $pair[0] ) . '» a «' . ( '' === (string) $pair[1] ? 'inglés' : $pair[1] ) . '»';
 					break;
 				default:
-					$out[] = $say . ': de «' . self::clip( (string) $pair[0], 120 ) . '» a «' . self::clip( (string) $pair[1], 120 ) . '»';
+					$out[] = $say . ': de «' . self::foreign( $pair[0], 120 ) . '» a «' . ( $undo || $done ? self::foreign( $pair[1], 120 ) : self::clip( (string) $pair[1], 120 ) ) . '»';
 			}
 		}
 		return $out;
@@ -1727,84 +1895,146 @@ final class Digitalisimo_AI_Admin_Network extends Digitalisimo_AI_Admin_Tool {
 		return implode( ', ', $says );
 	}
 
-	/** Un sitio de la red por su número, su dirección o su nombre; o el error en llano. */
-	private static function find_site( $wanted ) {
-		$wanted = is_scalar( $wanted ) ? trim( (string) $wanted ) : '';
-		if ( '' === $wanted ) {
-			return self::error( 'missing_site', 'Falta site: el nombre del sitio, su dirección o su número.' );
-		}
-		$net = self::network_id();
-		if ( preg_match( '/^\d+$/', $wanted ) ) {
-			$site = get_site( (int) $wanted );
-			return $site && (int) ( $site->site_id ?? $net ) === $net ? $site : self::error( 'not_found', 'No hay un sitio con el número ' . $wanted . ' en tu red.' );
-		}
-		$clean = strtolower( rtrim( (string) preg_replace( '#^https?://#i', '', $wanted ), '/' ) );
-		$sites = (array) get_sites( array( 'network_id' => $net, 'number' => self::MAX_SITES + 1, 'orderby' => 'id' ) );
-		if ( count( $sites ) > self::MAX_SITES ) {
-			// Demasiados para leer el nombre de cada uno: sólo por dirección, con la búsqueda del núcleo.
-			$sites = (array) get_sites( array( 'network_id' => $net, 'number' => 50, 'search' => $clean ) );
-			$big   = true;
-		}
-		$by_id = array();
-		$addr  = array();
-		$shown = array();
-		foreach ( $sites as $site ) {
-			$id           = (int) $site->blog_id;
-			$by_id[ $id ] = $site;
-			$full         = self::address( $site );
-			$slug         = trim( (string) $site->path, '/' );
-			$addr[ $id ]  = array_values( array_filter( array( $full, self::subdomains() ? explode( '.', (string) $site->domain )[0] : ( false !== strpos( $slug, '/' ) ? substr( $slug, strrpos( $slug, '/' ) + 1 ) : $slug ) ), 'strlen' ) );
-			$shown[ $id ] = $full;
-		}
-		$hits = self::matches( $clean, $addr );
-		if ( 1 === count( $hits ) ) {
-			return $by_id[ $hits[0] ];
-		}
-		if ( ! $hits && empty( $big ) ) {
-			$names = array();
-			foreach ( $by_id as $id => $site ) {
-				$names[ $id ] = self::site_title( $id );
-				$shown[ $id ] = '«' . $names[ $id ] . '» (' . $shown[ $id ] . ')';
-			}
-			$id = self::pick( $wanted, $names, 'ningún sitio de la red', $shown );
-			return is_wp_error( $id ) ? $id : $by_id[ $id ];
-		}
-		$id = self::pick( $clean, $addr, 'ningún sitio de la red', $shown );
-		return is_wp_error( $id ) ? $id : $by_id[ $id ];
+	/** Un sitio para una frase: su dirección, que es sólo suya, y entre paréntesis el nombre que le puso alguien. */
+	private static function place( $address, $name, $state = '' ) {
+		return self::clip( (string) $address, 120 ) . ' («' . self::foreign( $name ) . '»' . ( '' !== $state ? ', ' . $state : '' ) . ')';
 	}
 
-	/** Una persona de la red por su correo, su usuario o su nombre; o el error en llano. */
-	private static function find_user( $wanted ) {
-		$wanted = is_scalar( $wanted ) ? trim( (string) $wanted ) : '';
+	/** Una persona para una frase, con su usuario: el nombre se lo pone ella y puede repetirse. @param array|object $who */
+	private static function person( $who, $more = '' ) {
+		$name   = is_object( $who ) ? ( $who->display_name ?? '' ) : ( $who['name'] ?? '' );
+		$handle = is_object( $who ) ? Digitalisimo_AI_Users::handle( $who ) : (string) ( $who['handle'] ?? '' );
+		return '«' . self::foreign( $name ) . '» (su usuario es ' . self::clip( $handle, 60 ) . $more . ')';
+	}
+
+	/** Lo que un plan guarda de una cuenta. */
+	private static function who( $user ) {
+		return array( 'id' => (int) $user->ID, 'name' => (string) $user->display_name, 'login' => (string) $user->user_login, 'handle' => Digitalisimo_AI_Users::handle( $user ), 'email' => (string) $user->user_email, 'registered' => substr( (string) ( $user->user_registered ?? '' ), 0, 10 ) );
+	}
+
+	/**
+	 * Un sitio de la red por su dirección, su nombre o su número; o el error en llano. La dirección completa manda: es sólo
+	 * suya. Después cuenta lo exacto (su carpeta o subdominio, su nombre y, si es un número, su número): si eso señala a
+	 * más de un sitio, se pregunta, porque un sitio puede llamarse «7» o como la carpeta de otro. Lo parecido, sólo sin
+	 * nada exacto.
+	 */
+	private static function find_site( $wanted ) {
+		$wanted = is_scalar( $wanted ) ? trim( (string) $wanted, " \t\n\r«»\"“”" ) : '';
 		if ( '' === $wanted ) {
-			return self::error( 'missing_user', 'Falta user: el nombre, el usuario o el correo de la persona.' );
+			return self::error( 'missing_site', 'Falta site: la dirección del sitio, su nombre o su número.' );
 		}
-		$user = is_email( $wanted ) ? get_user_by( 'email', $wanted ) : get_user_by( 'login', $wanted );
-		if ( $user ) {
-			return $user;
+		$net   = self::network_id();
+		$root  = get_network();
+		$clean = strtolower( rtrim( (string) preg_replace( '#^https?://#i', '', $wanted ), '/' ) );
+		$at    = function ( $domain, $path ) use ( $net ) {
+			return array_values( (array) get_sites( array( 'network_id' => $net, 'domain' => $domain, 'path' => $path, 'number' => 2 ) ) );
+		};
+		$parts = explode( '/', $clean, 2 );
+		$full  = $at( $parts[0], isset( $parts[1] ) && '' !== $parts[1] ? '/' . $parts[1] . '/' : '/' );
+		if ( 1 === count( $full ) ) {
+			return $full[0];
 		}
-		$by_id = array();
-		$names = array();
-		$shown = array();
-		foreach ( (array) get_users( array( 'blog_id' => 0, 'number' => 50, 'search' => '*' . self::clean( $wanted, 100 ) . '*', 'search_columns' => array( 'user_login', 'user_nicename', 'display_name' ) ) ) as $found ) {
-			$id           = (int) $found->ID;
-			$by_id[ $id ] = $found;
-			$names[ $id ] = array( (string) $found->display_name, (string) $found->user_login );
-			$shown[ $id ] = '«' . (string) $found->display_name . '» (' . (string) $found->user_login . ')';
+		$hits = array();
+		$own  = preg_match( '/^[a-z0-9-]+$/', $clean ) ? $at( self::subdomains() ? $clean . '.' . preg_replace( '/^www\./', '', (string) $root->domain ) : (string) $root->domain, self::subdomains() ? (string) $root->path : (string) $root->path . $clean . '/' ) : array();
+		foreach ( $own as $site ) {
+			$hits[ (int) $site->blog_id ] = $site;
 		}
-		$id = self::pick( $wanted, $names, 'a nadie en la red', $shown );
-		return is_wp_error( $id ) ? $id : $by_id[ $id ];
+		if ( preg_match( '/^\d{1,18}$/', $wanted ) ) {
+			$site = get_site( (int) $wanted );
+			if ( $site && (int) ( $site->site_id ?? $net ) === $net ) {
+				$hits[ (int) $site->blog_id ] = $site;
+			}
+		}
+		$sites = (array) get_sites( array( 'network_id' => $net, 'number' => self::MAX_SITES + 1, 'orderby' => 'id' ) );
+		$big   = count( $sites ) > self::MAX_SITES;
+		$like  = array();
+		$key   = self::norm( $wanted );
+		// En una red enorme no se lee el nombre de cada sitio: sólo por dirección o número.
+		foreach ( $big ? array() : $sites as $site ) {
+			$id   = (int) $site->blog_id;
+			$name = self::norm( self::site_title( $id ) );
+			if ( $name === $key ) {
+				$hits[ $id ] = $site;
+			} elseif ( '' !== $key && ( false !== strpos( $name, $key ) || false !== strpos( self::address( $site ), $clean ) ) ) {
+				$like[ $id ] = $site;
+			}
+		}
+		if ( ! $hits && ! preg_match( '/^\d+$/', $wanted ) ) {
+			$hits = $like;
+		}
+		if ( 1 === count( $hits ) ) {
+			return reset( $hits );
+		}
+		$list = function ( array $some, $max ) {
+			return self::join( array_map( function ( $site ) { return self::place( self::address( $site ), self::site_title( (int) $site->blog_id ), 'número ' . (int) $site->blog_id ); }, array_slice( array_values( $some ), 0, $max ) ) );
+		};
+		if ( ! $hits ) {
+			if ( preg_match( '/^\d+$/', $wanted ) ) {
+				return self::error( 'not_found', 'No hay un sitio con el número ' . self::clip( $wanted ) . ' en tu red.' );
+			}
+			return self::error( 'not_found', 'No encontré ningún sitio de la red que se llame «' . self::clip( $wanted ) . '».' . ( $big ? ' Tu red tiene demasiados sitios para buscarlos por nombre: hace falta su dirección completa o su número.' : ' Hay: ' . $list( $sites, 12 ) . '.' ) );
+		}
+		ksort( $hits );
+		return self::error( 'ambiguous', 'Hay ' . self::count_words( count( $hits ) ) . ' que coinciden con «' . self::clip( $wanted ) . '»: ' . $list( $hits, 8 ) . '. Hace falta saber cuál es: pregúntalo y usa su dirección completa.' );
+	}
+
+	/**
+	 * Una persona de la red por su correo completo, su usuario o su nombre; o el error en llano. Primero lo exacto: si el
+	 * usuario de alguien es el nombre visible de otra persona, se pregunta. «@usuario» busca sólo por usuario.
+	 */
+	private static function find_user( $wanted ) {
+		$wanted = is_scalar( $wanted ) ? trim( (string) $wanted, " \t\n\r«»\"“”" ) : '';
+		if ( '' === $wanted || '@' === $wanted ) {
+			return self::error( 'missing_user', 'Falta user: el usuario, el correo completo o el nombre de la persona.' );
+		}
+		$hits = array();
+		$add  = function ( $user ) use ( &$hits ) {
+			if ( is_object( $user ) && ! empty( $user->ID ) ) {
+				$hits[ (int) $user->ID ] = $user;
+			}
+		};
+		$only = '@' === $wanted[0];
+		$text = $only ? substr( $wanted, 1 ) : $wanted;
+		$add( get_user_by( 'login', $text ) );
+		$add( get_user_by( 'slug', $text ) );
+		if ( ! $only && is_email( $text ) ) {
+			$add( get_user_by( 'email', $text ) );
+		} elseif ( ! $only ) {
+			$columns = array( 'user_login', 'user_nicename', 'display_name' );
+			$clean   = self::clean( $text, 100 );
+			$key     = self::norm( $text );
+			foreach ( (array) get_users( array( 'blog_id' => 0, 'number' => 50, 'search' => $clean, 'search_columns' => $columns ) ) as $user ) {
+				$add( $user );
+			}
+			$like = (array) get_users( array( 'blog_id' => 0, 'number' => 50, 'search' => '*' . $clean . '*', 'search_columns' => $columns ) );
+			foreach ( $like as $user ) {
+				if ( self::norm( $user->display_name ) === $key ) {
+					$add( $user );
+				}
+			}
+			if ( ! $hits ) {
+				array_map( $add, $like );
+			}
+		}
+		if ( 1 === count( $hits ) ) {
+			return reset( $hits );
+		}
+		if ( ! $hits ) {
+			return self::error( 'not_found', 'No encontré a nadie en la red que se llame «' . self::clip( $wanted ) . '».' );
+		}
+		ksort( $hits );
+		return self::error( 'ambiguous', 'Hay ' . self::count_words( count( $hits ) ) . ( count( $hits ) >= 50 ? ' o más' : '' ) . ' que coinciden con «' . self::clip( $wanted ) . '»: ' . self::join( array_map( function ( $user ) { return self::person( $user ); }, array_slice( array_values( $hits ), 0, 8 ) ) ) . '. Hace falta saber cuál es: pregúntalo y usa su usuario con @ adelante.' );
 	}
 
 	private static function spammy( $user ) {
 		return function_exists( 'is_user_spammy' ) ? (bool) is_user_spammy( $user ) : 1 === (int) ( $user->spam ?? 0 );
 	}
 
-	/** Los sitios donde está esa persona, con cuánto contenido tiene en cada uno. */
+	/** Los sitios donde está esa persona, también los archivados, desactivados o spam, con cuánto contenido tiene en cada uno. */
 	private static function user_sites( $id ) {
 		$out   = array();
 		$types = function_exists( 'get_post_types' ) ? array_values( array_diff( array_map( 'strval', (array) get_post_types() ), array( 'revision', 'nav_menu_item', 'customize_changeset', 'oembed_cache' ) ) ) : array( 'post', 'page' );
-		foreach ( (array) get_blogs_of_user( (int) $id ) as $blog ) {
+		foreach ( (array) get_blogs_of_user( (int) $id, true ) as $blog ) {
 			$blog_id = (int) $blog->userblog_id;
 			$count   = 0;
 			if ( function_exists( 'switch_to_blog' ) && function_exists( 'count_user_posts' ) ) {
@@ -1812,7 +2042,8 @@ final class Digitalisimo_AI_Admin_Network extends Digitalisimo_AI_Admin_Tool {
 				$count = (int) count_user_posts( (int) $id, $types, false );
 				restore_current_blog();
 			}
-			$out[ $blog_id ] = array( 'id' => $blog_id, 'name' => '' !== trim( (string) ( $blog->blogname ?? '' ) ) ? (string) $blog->blogname : self::site_title( $blog_id ), 'count' => $count );
+			$hidden = 1 === (int) ( $blog->archived ?? 0 ) || 1 === (int) ( $blog->deleted ?? 0 ) || 1 === (int) ( $blog->spam ?? 0 );
+			$out[ $blog_id ] = array( 'id' => $blog_id, 'place' => self::place( self::address( $blog ), self::site_title( $blog_id ), $hidden ? self::state_words( $blog ) : '' ), 'count' => $count );
 		}
 		return $out;
 	}
@@ -1889,11 +2120,11 @@ final class Digitalisimo_AI_Admin_Network extends Digitalisimo_AI_Admin_Tool {
 	}
 
 	/** «A», «A y B» o los primeros y «N más». */
-	private static function some( array $names, $max = 8 ) {
+	private static function some( array $names, $max = 8, $quote = true ) {
 		$names = array_values( array_map( 'strval', $names ) );
 		$show  = array_map(
-			function ( $name ) {
-				return '«' . self::clip( $name ) . '»';
+			function ( $name ) use ( $quote ) {
+				return $quote ? '«' . self::foreign( $name, 80 ) . '»' : $name;
 			},
 			array_slice( $names, 0, $max )
 		);

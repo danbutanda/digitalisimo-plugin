@@ -19,7 +19,10 @@
  *   A11 la página de privacidad por título, con su permiso propio;
  *   A12 la tarjeta va sellada: si algo cambió entre mostrarla y confirmarla, no se escribe;
  *   A13 lo que falla después de escribir es 500 y regresa lo hecho; no deshace si alguien cambió después;
- *   A14 por el MCP externo, lo delicado va en dos pasos;
+ *   A14 por el MCP externo, lo delicado (también el correo de administración) va en dos pasos;
+ *   A17 el buzón para publicar por correo no se lleva su contraseña a otro servidor o cuenta;
+ *   A18 deshacer con las mismas reglas del cambio directo;
+ *   A19 los registros de cambios se limpian solos y se borran al desinstalar;
  *   A15 el idioma: instalado, sin permiso de descarga, y una descarga que falla no cambia nada.
  * Falla con el código de 91306381 (la herramienta no existe). Uso: php tests/ia-admin-ajustes.php
  */
@@ -52,16 +55,34 @@ function wp_remote_get( $url, $args = array() ) {
 	$GLOBALS['gets'][] = array( $url, $args );
 	$name = (string) parse_url( $url, PHP_URL_HOST );
 	$host = parse_url( $url, PHP_URL_SCHEME ) . '://' . $name;
+	$path = (string) parse_url( $url, PHP_URL_PATH );
 	parse_str( (string) parse_url( $url, PHP_URL_QUERY ), $q );
 	$time = $q[ Digitalisimo_AI_Admin_Settings::PROBE ] ?? '';
-	if ( empty( $GLOBALS['answers'][ $host ] ) ) return new WP_Error( 'http_request_failed', 'no responde' );
-	if ( 'otro' === $GLOBALS['answers'][ $host ] ) return array( 'code' => 200, 'body' => '<html>Otro sitio</html>' );
+	$how  = $GLOBALS['answers'][ $host ] ?? '';
+	if ( empty( $how ) ) return new WP_Error( 'http_request_failed', 'no responde' );
+	if ( 'otro' === $how ) return array( 'code' => 200, 'body' => '<html>Otro sitio</html>' );
+	// Como un servidor web: un archivo que existe en una carpeta con WordPress lo atiende él mismo; todo lo demás, el
+	// index.php de la raíz (también «/noexiste/wp-login.php»).
+	$real = false;
+	foreach ( $GLOBALS['folders'] ?? array( '' ) as $folder ) {
+		$file = 0 === strpos( $path, $folder . '/' ) ? substr( $path, strlen( $folder ) + 1 ) : 'no';
+		if ( 0 === strpos( $file, 'wp-includes/' ) && is_file( ABSPATH . $file ) && 'sinarchivos' !== $how ) return array( 'code' => 200, 'body' => file_get_contents( ABSPATH . $file ) );
+		if ( 'wp-login.php' === $file || '' === $file ) $real = array( $folder . '/' . ( $file ?: 'index.php' ), ABSPATH . ( $file ?: 'index.php' ) );
+	}
+	$real = $real ?: array( '/index.php', ABSPATH . 'index.php' );
+	list( $option, $at ) = Digitalisimo_AI_Admin_Settings::probe_script( array( 'SCRIPT_NAME' => $real[0], 'SCRIPT_FILENAME' => $real[1] ) );
 	// «reenvia»: otro dominio que sólo le pasa la pregunta al sitio real (que la contesta con SU nombre).
-	return array( 'code' => 200, 'body' => (string) Digitalisimo_AI_Admin_Settings::probe_body( $time, 'reenvia' === $GLOBALS['answers'][ $host ] ? 'sitio.test' : $name ) );
+	return array( 'code' => 200, 'body' => (string) Digitalisimo_AI_Admin_Settings::probe_body( $time, 'reenvia' === $how ? 'sitio.test' : $name, $option, $at ) );
 }
+defined( 'WP_USE_THEMES' ) || define( 'WP_USE_THEMES', true );
 // Como el núcleo: se guardan con «/» y get_option() las da sin ella (_wp_filter_taxonomy_base()).
 class Fake_Rewrite { public function set_category_base( $b ) { $GLOBALS['base_set'][] = $b; update_option( 'category_base', trim( $b, '/' ) ); } public function set_tag_base( $b ) { $GLOBALS['base_set'][] = $b; update_option( 'tag_base', trim( $b, '/' ) ); } public function init() {} }
 $GLOBALS['wp_rewrite'] = new Fake_Rewrite();
+$GLOBALS['cron'] = array();
+function wp_next_scheduled( $hook ) { return $GLOBALS['cron'][ $hook ] ?? false; }
+function wp_schedule_event( $time, $every, $hook ) { $GLOBALS['cron'][ $hook ] = $time; return true; }
+function wp_clear_scheduled_hook( $hook ) { unset( $GLOBALS['cron'][ $hook ] ); return 0; }
+
 $GLOBALS['languages']  = array( 'es_MX' );
 $GLOBALS['cats']       = array( 1 => (object) array( 'term_id' => 1, 'name' => 'Sin categoría', 'slug' => 'sin-categoria' ), 7 => (object) array( 'term_id' => 7, 'name' => 'Noticias', 'slug' => 'noticias' ), 8 => (object) array( 'term_id' => 8, 'name' => 'Noticias locales', 'slug' => 'noticias-locales' ) );
 $GLOBALS['options']    = array_merge( $GLOBALS['options'], array(
@@ -105,7 +126,7 @@ check( ! t_card( $ev ) && true === ( $data['comments_open'] ?? null ) && 2 === (
 check( array( 'casino' ) === ( $data['moderation']['palabras'] ?? null ) && 3 === ( $data['moderation']['total'] ?? null ) && false === strpos( t_json( t_sent() ), 'visitante@correo.test' ) && false === strpos( t_json( t_sent() ), '203.0.113.7' ), 'A2: de la lista de moderación no salen correos ni direcciones IP: ' . t_json( $data['moderation'] ?? null ) );
 $ev   = t_ask( $NAME, array( 'action' => 'get' ), '¿cómo está todo?' );
 $all  = t_sent()['datos']['ajustes'] ?? array();
-check( array( 'generales', 'escritura', 'lectura', 'comentarios', 'medios', 'enlaces', 'privacidad' ) === array_keys( $all ) && 'duena@ejemplo.test' === ( $all['generales']['admin_email']['actual'] ?? '' ) && 'Sin categoría' === ( $all['escritura']['default_category'] ?? '' ) && 150 === ( $all['medios']['thumb_width'] ?? 0 ), 'A2: get sin pantalla las trae todas' );
+check( array( 'generales', 'escritura', 'lectura', 'comentarios', 'medios', 'enlaces', 'privacidad' ) === array_keys( $all ) && 'd***@ejemplo.test' === ( $all['generales']['admin_email']['actual'] ?? '' ) && 'Sin categoría' === ( $all['escritura']['default_category'] ?? '' ) && 150 === ( $all['medios']['thumb_width'] ?? 0 ), 'A2: get sin pantalla las trae todas' );
 $ev   = t_ask( $NAME, array( 'action' => 'options', 'screen' => 'generales' ), '¿qué puedo cambiar?' );
 $help = t_sent()['datos']['ajustes']['generales'] ?? array();
 check( ! t_card( $ev ) && array( 'gerente', 'suscriptor' ) === ( $help['default_role']['valores'] ?? null ) && 'true o false' === ( $help['anyone_can_register']['valores'] ?? '' ) && false !== strpos( t_json( t_sent() ), 'options-writing.php' ), 'A2: options dice la clave y los valores válidos de cada ajuste: ' . t_json( $help ) );
@@ -159,7 +180,7 @@ foreach ( array(
 $GLOBALS['mails'] = array();
 $ev   = t_ask( $NAME, array( 'action' => 'update', 'set' => array( 'admin_email' => 'nueva@ejemplo.test' ) ), 'cambia el correo de administración' );
 $card = t_card( $ev );
-check( $card && false === $card['ack'] && false !== strpos( $card['text'], 'sea «nueva@ejemplo.test» (hoy: «duena@ejemplo.test»)' ) && false !== strpos( $card['text'], 'hasta que alguien abra el enlace' ), 'A6: la tarjeta dice que el cambio espera el enlace del mensaje: ' . ( $card['text'] ?? '' ) );
+check( $card && false === $card['ack'] && false !== strpos( $card['text'], 'sea «nueva@ejemplo.test» (hoy: «d***@ejemplo.test»)' ) && in_array( array( 'Correo de hoy', 'duena@ejemplo.test' ), $card['details'], true ) && false !== strpos( $card['text'], 'hasta que alguien abra el enlace' ), 'A6: la tarjeta dice que el cambio espera el enlace del mensaje: ' . ( $card['text'] ?? '' ) );
 check( array() === $GLOBALS['mails'] && null === $opt( 'adminhash' ), 'A6: antes de «Sí», ni pedido ni mensaje' );
 t_yes( $ev );
 $change = t_sent()['datos']['change_id'] ?? '';
@@ -168,7 +189,7 @@ $ev = t_ask( $NAME, array( 'action' => 'update', 'set' => array( 'admin_email' =
 check( ! t_card( $ev ) && false !== strpos( t_json( t_sent() ), 'ya está así' ) && 1 === count( $GLOBALS['mails'] ), 'A6: pedir el que ya está pendiente no manda otro mensaje' );
 $ev   = t_ask( $NAME, array( 'action' => 'undo', 'change_id' => $change ) );
 $card = t_card( $ev );
-check( $card && false !== strpos( $card['text'], 'cancelar el cambio del correo de administración a «nueva@ejemplo.test»' ), 'A6: deshacer es cancelar el pedido: ' . ( $card['text'] ?? '' ) );
+check( $card && false !== strpos( $card['text'], 'cancelar el cambio del correo de administración a «n***@ejemplo.test»' ), 'A6: deshacer es cancelar el pedido: ' . ( $card['text'] ?? '' ) );
 t_yes( $ev );
 check( null === $opt( 'adminhash' ) && null === $opt( 'new_admin_email' ) && 'duena@ejemplo.test' === $opt( 'admin_email' ), 'A6: el pedido se cancela como en la pantalla de Ajustes' );
 $ev = t_ask( $NAME, array( 'action' => 'update', 'set' => array( 'admin_email' => 'no-es-correo' ) ) );
@@ -237,6 +258,25 @@ $GLOBALS['answers']['http://sitio.test'] = true;
 $ev = t_ask( $NAME, array( 'action' => 'undo', 'change_id' => $change ) );
 t_yes( $ev );
 check( 'http://sitio.test' === $opt( 'home' ) && 'http://sitio.test' === $opt( 'siteurl' ), 'A8: si la de antes responde, vuelven las dos' );
+// La dirección de WordPress en una carpeta que no existe: contesta el index.php de la raíz, y no vale.
+foreach ( array(
+	'una carpeta que no existe'               => array( 'https://nuevo.test/noexiste', true, array( '' ) ),
+	'una dirección sin los archivos de WordPress' => array( 'https://nuevo.test', 'sinarchivos', array( '' ) ),
+	'la raíz, si WordPress está en una carpeta' => array( 'https://nuevo.test', true, array( '/wp' ) ),
+) as $what => $case ) {
+	$GLOBALS['answers']['https://nuevo.test'] = $case[1];
+	$GLOBALS['folders'] = $case[2];
+	$step = t_yes( t_ask( $NAME, array( 'action' => 'update', 'set' => array( 'wordpress_address' => $case[0] ) ) ) );
+	check( 'error' === ( $step['status'] ?? '' ) && false !== strpos( (string) ( $step['detail'] ?? '' ), 'no me contestó este sitio' ) && 'http://sitio.test' === $opt( 'siteurl' ), 'A8: ' . $what . ' no pasa como dirección de WordPress: ' . t_json( $step ) );
+}
+$GLOBALS['answers']['https://nuevo.test'] = true;
+$step = t_yes( t_ask( $NAME, array( 'action' => 'update', 'set' => array( 'wordpress_address' => 'https://nuevo.test/wp' ) ) ) );
+check( 'ok' === ( $step['status'] ?? '' ) && 'https://nuevo.test/wp' === $opt( 'siteurl' ), 'A8: y si de verdad está en esa carpeta, sí: ' . t_json( $step ) );
+$GLOBALS['options']['siteurl'] = 'http://sitio.test';
+unset( $GLOBALS['folders'] );
+$now = (string) time();
+check( null === $S::probe_body( $now, 'sitio.test', 'siteurl', '' ) && null === $S::probe_body( $now, 'sitio.test', 'otra', '/' ) && $S::probe_body( $now, 'sitio.test', 'siteurl', '/a/wp-login.php' ) !== $S::probe_body( $now, 'sitio.test', 'siteurl', '/wp-login.php' ) && $S::probe_body( $now, 'sitio.test', 'home', '/' ) !== $S::probe_body( $now, 'sitio.test', 'siteurl', '/' ), 'A8: la huella lleva la dirección que se comprueba y su ruta' );
+check( array( '', '' ) === $S::probe_script( array( 'SCRIPT_NAME' => '/noexiste/wp-login.php', 'SCRIPT_FILENAME' => ABSPATH . 'index.php' ) ) && array( '', '' ) === $S::probe_script( array() ), 'A8: el archivo que corre manda, no la ruta pedida' );
 foreach ( array( 'sin protocolo' => 'nuevo.test', 'con parámetros' => 'https://nuevo.test/?a=1', 'otro protocolo' => 'ftp://nuevo.test' ) as $what => $bad ) {
 	$ev = t_ask( $NAME, array( 'action' => 'update', 'set' => array( 'site_address' => $bad ) ) );
 	check( ! t_card( $ev ) && false !== strpos( t_error( $ev ), 'va completa' ), 'A8: una dirección ' . $what . ' no pasa' );
@@ -362,6 +402,14 @@ check( is_array( $plain ) && ! empty( $plain['ok'] ) && '0' === (string) $opt( '
 $bad = t_mcp( $AB, array( 'action' => 'update', 'set' => array( 'notify_new' => true ), 'seal' => str_repeat( 'a', 64 ) ) );
 check( is_wp_error( $bad ) && 'digitalisimo_ia_admin_settings_changed' === $bad->get_error_code() && '0' === (string) $opt( 'comments_notify' ), 'A14: una huella que no corresponde no escribe' );
 
+// El correo con el que se recupera la entrada: también en dos pasos, aunque en el chat baste su tarjeta.
+$first = t_mcp( $AB, array( 'action' => 'update', 'set' => array( 'admin_email' => 'mcp@ejemplo.test' ) ) );
+check( Digitalisimo_AI_Confirm::is_pending( $first ) && null === $opt( 'adminhash' ) && false === strpos( t_json( $first ), 'duena@ejemplo.test' ), 'A14: por el MCP, el correo de administración pide el segundo paso y el de hoy va tapado: ' . t_json( $first ) );
+$second = t_mcp( $AB, array( 'action' => 'update', 'set' => array( 'admin_email' => 'mcp@ejemplo.test' ), 'confirm_code' => is_array( $first ) ? ( $first['confirm_code'] ?? '' ) : '' ) );
+check( is_array( $second ) && ! empty( $second['ok'] ) && 'mcp@ejemplo.test' === ( $opt( 'adminhash' )['newemail'] ?? '' ) && false === strpos( t_json( $second ), 'mcp@ejemplo.test' ), 'A14: con el código se pide, y el resultado va tapado: ' . t_json( $second ) );
+check( Digitalisimo_AI_Confirm::is_pending( t_mcp( $AB, array( 'action' => 'undo' ) ) ) && 'mcp@ejemplo.test' === ( $opt( 'adminhash' )['newemail'] ?? '' ), 'A14: cancelarlo por el MCP, también en dos pasos' );
+unset( $GLOBALS['options']['adminhash'], $GLOBALS['options']['new_admin_email'] );
+
 /* ---------------- A15: idioma ---------------- */
 $ev = t_ask( $NAME, array( 'action' => 'update', 'set' => array( 'site_language' => 'inglés' ) ) );
 check( t_card( $ev ) && 'El idioma de tu sitio va a ser inglés (antes: español de México).' === t_card( $ev )['text'], 'A15: un idioma instalado, por su nombre: ' . ( t_card( $ev )['text'] ?? t_error( $ev ) ) );
@@ -379,19 +427,83 @@ t_yes( $ev );
 check( 'fr_FR' === $opt( 'WPLANG' ), 'A15: con la descarga hecha, queda el idioma' );
 
 /* ---------------- A16: remates de la revisión ---------------- */
-// Deshacer el correo de administración deja la solicitud que ya estaba pendiente, no la borra.
+// El pedido de correo que ya esperaba lleva el código de su enlace: no se guarda en el registro, y deshacer no lo revive.
 $GLOBALS['options']['new_admin_email'] = 'previa@ejemplo.test';
 $GLOBALS['options']['adminhash']       = array( 'hash' => 'h-previa', 'newemail' => 'previa@ejemplo.test' );
 $ev = t_ask( $NAME, array( 'action' => 'update', 'set' => array( 'admin_email' => 'otra@ejemplo.test' ) ) );
 t_yes( $ev );
 check( 'otra@ejemplo.test' === ( $opt( 'adminhash' )['newemail'] ?? '' ), 'A16: el correo pedido queda pendiente' );
+$log = t_json( $opt( 'digitalisimo_ai_admin_settings_changes' ) );
+check( false === strpos( $log, 'h-previa' ) && false === strpos( $log, 'adminhash' ) && false === strpos( $log, md5( 'otra@ejemplo.test' ) ), 'A16: el registro no guarda el código de ningún correo pendiente: ' . $log );
 $ev = t_ask( $NAME, array( 'action' => 'undo' ) );
+check( t_card( $ev ) && false !== strpos( t_card( $ev )['text'], 'El otro correo que esperaba antes no vuelve a quedar pendiente' ), 'A16: la tarjeta avisa que el pedido anterior no vuelve: ' . t_json( t_card( $ev ) ) );
 t_yes( $ev );
-check( array( 'hash' => 'h-previa', 'newemail' => 'previa@ejemplo.test' ) === $opt( 'adminhash' ) && 'previa@ejemplo.test' === $opt( 'new_admin_email' ), 'A16: deshacer deja la solicitud pendiente de antes, idéntica: ' . t_json( $opt( 'adminhash' ) ) );
+check( null === $opt( 'adminhash' ) && null === $opt( 'new_admin_email' ) && 'duena@ejemplo.test' === $opt( 'admin_email' ), 'A16: deshacer cancela el pedido: ' . t_json( $opt( 'adminhash' ) ) );
 unset( $GLOBALS['options']['new_admin_email'], $GLOBALS['options']['adminhash'] );
 // Un rango de direcciones IP también es dato de una persona: no sale al modelo.
 $GLOBALS['options']['disallowed_keys'] = "apuestas\n203.0.113.0/24\n2001:db8::/32";
 t_ask( $NAME, array( 'action' => 'get', 'screen' => 'comentarios' ) );
 check( false === strpos( t_json( t_sent() ), '203.0.113' ) && false === strpos( t_json( t_sent() ), '2001:db8' ) && false !== strpos( t_json( t_sent() ), 'apuestas' ), 'A16: los rangos de direcciones IP de las listas tampoco salen: ' . t_json( t_sent()['datos']['blocklist'] ?? null ) );
+
+/* ---------------- A17: el buzón para publicar por correo ---------------- */
+$GLOBALS['options'] = array_merge( $GLOBALS['options'], array( 'mailserver_url' => 'mail.ejemplo.test', 'mailserver_login' => 'entradas', 'mailserver_port' => '110', 'mailserver_pass' => 'clave-del-buzon' ) );
+foreach ( array( 'mail_server' => 'mail.otro.test', 'mail_login' => 'otra-cuenta' ) as $key => $value ) {
+	$GLOBALS['options']['mailserver_pass'] = 'clave-del-buzon';
+	$ev   = t_ask( $NAME, array( 'action' => 'update', 'set' => array( $key => $value ) ) );
+	$card = t_card( $ev );
+	check( $card && true === $card['ack'] && 'Sí, entiendo que hay que escribir otra vez la contraseña del buzón.' === $card['ack_label'] && false !== strpos( $card['text'], 'La contraseña guardada de ese buzón se borra' ) && false === strpos( t_json( $card ), 'clave-del-buzon' ), 'A17: cambiar ' . $key . ' avisa que la contraseña se borra y pide casilla: ' . t_json( $card ?: t_error( $ev ) ) );
+	check( is_wp_error( t_unchecked( $ev ) ) && 'clave-del-buzon' === $opt( 'mailserver_pass' ), 'A17: SIN marcar la casilla no se toca nada' );
+	$step = t_yes( $ev );
+	check( 'ok' === ( $step['status'] ?? '' ) && '' === $opt( 'mailserver_pass' ) && false === strpos( t_json( $GLOBALS['options'] ), 'clave-del-buzon' ), 'A17: con la casilla la contraseña queda vacía y no pasa al registro: ' . t_json( $step ) );
+}
+$GLOBALS['options']['mailserver_pass'] = 'clave-nueva';
+$ev = t_ask( $NAME, array( 'action' => 'undo' ) );
+check( t_card( $ev ) && true === t_card( $ev )['ack'], 'A17: deshacer también manda el buzón a otro lado: casilla' );
+t_yes( $ev );
+check( 'entradas' === $opt( 'mailserver_login' ) && '' === $opt( 'mailserver_pass' ), 'A17: y la contraseña no viaja con él' );
+$GLOBALS['options']['mailserver_pass'] = 'clave-del-buzon';
+$ev = t_ask( $NAME, array( 'action' => 'update', 'set' => array( 'mail_port' => 995 ) ) );
+check( t_card( $ev ) && false === t_card( $ev )['ack'], 'A17: el puerto no cambia a quién se le manda: sin casilla' );
+t_yes( $ev );
+check( 'clave-del-buzon' === $opt( 'mailserver_pass' ), 'A17: y la contraseña sigue' );
+$first = t_mcp( $AB, array( 'action' => 'update', 'set' => array( 'mail_server' => 'mail.tercero.test' ) ) );
+check( Digitalisimo_AI_Confirm::is_pending( $first ) && 'clave-del-buzon' === $opt( 'mailserver_pass' ), 'A17: por el MCP, en dos pasos' );
+
+/* ---------------- A18: deshacer con las reglas del cambio directo ---------------- */
+$GLOBALS['options']['default_role'] = 'administrator';
+t_yes( t_ask( $NAME, array( 'action' => 'update', 'set' => array( 'default_role' => 'suscriptor' ) ) ) );
+$ev = t_ask( $NAME, array( 'action' => 'undo' ) );
+check( 'subscriber' === $opt( 'default_role' ) && ! t_card( $ev ) && false !== strpos( t_error( $ev ), 'WordPress no lo ofrece' ), 'A18: deshacer no vuelve a dar el permiso de administrador a las cuentas nuevas: ' . t_error( $ev ) );
+$GLOBALS['options']['default_category'] = '7';
+t_yes( t_ask( $NAME, array( 'action' => 'update', 'set' => array( 'default_category' => 'Sin categoría' ) ) ) );
+$cat = $GLOBALS['cats'][7];
+unset( $GLOBALS['cats'][7] );
+$ev = t_ask( $NAME, array( 'action' => 'undo' ) );
+check( ! t_card( $ev ) && false !== strpos( t_error( $ev ), 'La categoría de antes ya no existe' ), 'A18: ni regresa a una categoría que ya no existe: ' . t_error( $ev ) );
+$GLOBALS['cats'][7] = $cat;
+
+/* ---------------- A19: los registros se limpian ---------------- */
+$K    = 'digitalisimo_ai_admin_settings_changes';
+$rows = $opt( $K );
+$GLOBALS['cron'] = array( Digitalisimo_AI_Admin_Tool::PURGE => 1 );
+Digitalisimo_AI_Admin_Tool::purge();
+check( count( $rows ) === count( $opt( $K ) ) && isset( $GLOBALS['cron'][ Digitalisimo_AI_Admin_Tool::PURGE ] ), 'A19: la limpieza no quita lo reciente' );
+$GLOBALS['options'][ $K ][0]['time'] = time() - 400 * 86400;
+Digitalisimo_AI_Admin_Tool::purge();
+check( count( $rows ) - 1 === count( $opt( $K ) ), 'A19: lo vencido se borra solo, sin que nadie use la herramienta' );
+foreach ( array_keys( $GLOBALS['options'][ $K ] ) as $i ) $GLOBALS['options'][ $K ][ $i ]['time'] = time() - 400 * 86400;
+Digitalisimo_AI_Admin_Tool::purge();
+check( ! isset( $GLOBALS['options'][ $K ] ) && array() === $GLOBALS['cron'], 'A19: sin nada guardado se quitan el registro y su tarea' );
+t_yes( t_ask( $NAME, array( 'action' => 'update', 'set' => array( 'max_links' => 9 ) ) ) );
+check( isset( $GLOBALS['cron'][ Digitalisimo_AI_Admin_Tool::PURGE ] ) && ! empty( $GLOBALS['hooks'][ Digitalisimo_AI_Admin_Tool::PURGE ] ) && 1 === count( $opt( $K ) ), 'A19: guardar un cambio programa la limpieza' );
+foreach ( Digitalisimo_AI_Assistant_Ability::ADMIN_TOOLS as $class ) {
+	$name = strtolower( str_replace( 'Digitalisimo_AI_Admin_', '', $class ) );
+	$GLOBALS['options'][ 'digitalisimo_ai_admin_' . $name . '_changes' ] = array( 1 );
+	check( ! class_exists( $class ) || 'digitalisimo_ai_admin_' . $name . '_changes' === $class::CHANGES, 'A19: el registro de ' . $name . ' se llama como lo borra la desinstalación' );
+}
+$GLOBALS['options']['otra_opcion'] = 'sigue';
+define( 'WP_UNINSTALL_PLUGIN', 'digitalisimo.chatbot/digitalisimo-chatbot.php' );
+require $root . '../uninstall.php';
+check( array() === preg_grep( '/^digitalisimo_ai_admin_/', array_keys( $GLOBALS['options'] ) ) && array() === $GLOBALS['cron'] && 'sigue' === $opt( 'otra_opcion' ), 'A19: al desinstalar se borran los registros y la tarea' );
 
 echo "Asistente IA, más ajustes de WordPress: $checks comprobaciones correctas.\n";

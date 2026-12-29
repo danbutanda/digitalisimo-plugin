@@ -168,7 +168,10 @@ check( null === $card && 'ok' === ( $sent()['estado'] ?? '' ) && 2 === count( $s
 
 /* ---------------- U2: correos sólo con list_users ---------------- */
 $found = $ability()->execute( array( 'action' => 'search', 'user' => 'juan@correo.test' ) );
-check( 'Juan Pérez' === ( $found['usuarios'][0]['nombre'] ?? '' ) && 'juan@correo.test' === ( $found['usuarios'][0]['correo'] ?? '' ), 'U2: quien tiene list_users encuentra por correo y lo ve: ' . json_encode( $found, JSON_UNESCAPED_UNICODE ) );
+check( 'Juan Pérez' === ( $found['usuarios'][0]['nombre'] ?? '' ) && 'j***@correo.test' === ( $found['usuarios'][0]['correo'] ?? '' ) && false === strpos( json_encode( $found ), 'juan@correo.test' ), 'U2: quien tiene list_users encuentra por correo y lo ve tapado: ' . json_encode( $found, JSON_UNESCAPED_UNICODE ) );
+$no = Digitalisimo_AI_Users::plan( array( 'action' => 'create', 'name' => 'Nueva', 'email' => 'j***@correo.test', 'role' => 'editor' ) );
+check( is_wp_error( $no ) && false !== strpos( $no->get_error_message(), 'está tapado' ), 'U2: con un correo tapado no se crea ninguna cuenta: ' . ( is_wp_error( $no ) ? $no->get_error_message() : json_encode( $no ) ) );
+check( 'j***@correo.test' === Digitalisimo_AI_Users::masked_email( 'juan@correo.test' ) && 'Soy j***@correo.test.' === Digitalisimo_AI_Users::hide_emails( 'Soy juan@correo.test.' ) && 'á***@correo.test' === Digitalisimo_AI_Users::masked_email( 'ángel@correo.test' ) && '' === Digitalisimo_AI_Users::masked_email( '' ), 'U2: cómo queda un correo tapado' );
 $GLOBALS['user'] = 2; // Eli: cambia roles, no lista usuarios.
 $found = $ability()->execute( array( 'action' => 'search', 'user' => 'Juan' ) );
 check( 2 === count( $found['usuarios'] ?? array() ) && false === strpos( json_encode( $found ), '@' ), 'U2: sin list_users encuentra por nombre pero no ve correos: ' . json_encode( $found, JSON_UNESCAPED_UNICODE ) );

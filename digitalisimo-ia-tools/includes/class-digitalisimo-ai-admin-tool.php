@@ -28,6 +28,47 @@ abstract class Digitalisimo_AI_Admin_Tool extends Digitalisimo_AI_Change_Tool {
 	const INPUT = array( 'action', 'change_id' );
 	const CHANGED = 'Desde que te mostré este cambio, algo de lo que decía la tarjeta cambió en tu sitio. No hice nada: pídelo otra vez para ver la tarjeta de nuevo.';
 
+	/** La limpieza diaria de los registros de cambios de estas herramientas (guardan el valor de antes, a veces un correo). */
+	const PURGE = 'digitalisimo_ai_admin_purge';
+
+	/** @var bool La limpieza ya está enganchada en esta petición. */
+	private static $purge_on = false;
+
+	public static function hooks() {
+		parent::hooks();
+		if ( ! self::$purge_on && function_exists( 'add_action' ) ) {
+			self::$purge_on = true;
+			add_action( self::PURGE, array( __CLASS__, 'purge' ) );
+		}
+	}
+
+	/**
+	 * Borra lo vencido (DAYS) de cada registro aunque nadie vuelva a usar la herramienta; sin nada guardado, se quita la
+	 * tarea. Se programa al guardar un cambio (begin()).
+	 */
+	public static function purge() {
+		$left = 0;
+		foreach ( Digitalisimo_AI_Assistant_Ability::ADMIN_TOOLS as $class ) {
+			if ( ! class_exists( $class ) ) {
+				continue;
+			}
+			$had = get_option( $class::CHANGES, null );
+			if ( null === $had ) {
+				continue;
+			}
+			$rows = $class::entries();
+			if ( ! $rows ) {
+				delete_option( $class::CHANGES );
+			} elseif ( ! is_array( $had ) || count( $rows ) !== count( $had ) ) {
+				update_option( $class::CHANGES, $rows, false );
+			}
+			$left += count( $rows );
+		}
+		if ( ! $left && function_exists( 'wp_clear_scheduled_hook' ) ) {
+			wp_clear_scheduled_hook( self::PURGE );
+		}
+	}
+
 	/** ¿Aplica en este sitio? (la de la red, sólo en una red de sitios). Si no, ni se registra. */
 	public static function available() {
 		return true;
@@ -55,6 +96,59 @@ abstract class Digitalisimo_AI_Admin_Tool extends Digitalisimo_AI_Change_Tool {
 	/** ¿Esta llamada, de una acción que normalmente es un cambio sencillo, toca algo delicado? */
 	protected static function delicate( array $input ) {
 		return false;
+	}
+
+	/**
+	 * ¿Pide el segundo paso fuera del chat? Todo lo que es «cambio importante» (kind_filter()), lleve o no casilla en el
+	 * chat, donde la persona siempre ve la tarjeta. Una herramienta puede sumar lo suyo (un correo de acceso, p. ej.).
+	 */
+	protected static function second_step( array $input ) {
+		return 'destructive' === static::kind_filter( 'write', static::NAME, $input );
+	}
+
+	/**
+	 * ¿Esta petición es del chat del escritorio, donde la tarjeta la ve la persona en su navegador? El contexto del
+	 * Asistente sólo se abre en una petición suya (su nonce, sin contraseña de aplicación) y para el mismo usuario; fuera
+	 * de ahí (el MCP externo) lo que se contesta lo lee otro modelo.
+	 */
+	protected static function in_chat() {
+		if ( ! class_exists( 'Digitalisimo_AI_Assistant_Context', false ) || ! class_exists( 'Digitalisimo_AI_Assistant', false ) ) {
+			return false;
+		}
+		return true === Digitalisimo_AI_Assistant_Context::with(
+			static::NAME,
+			'read',
+			function () {
+				return Digitalisimo_AI_Assistant_Context::allows( static::NAME );
+			}
+		);
+	}
+
+	/**
+	 * El correo de una persona para «Ver detalles» y la casilla: completo en el chat (sólo van a su navegador) y tapado
+	 * fuera. En la frase de la tarjeta y en los resultados, que sí vuelven al modelo, va siempre masked_email().
+	 */
+	protected static function email_for_person( $email ) {
+		return self::in_chat() ? self::clip( (string) $email, 160 ) : Digitalisimo_AI_Users::masked_email( $email );
+	}
+
+	/** Un nombre que puso otra persona, para una frase nuestra: corto, sin comillas que la cierren y sin correos. */
+	protected static function foreign( $text, $max = 60 ) {
+		$text = trim( (string) preg_replace( '/\s+/u', ' ', str_replace( array( '«', '»', '“', '”', '"' ), "'", (string) $text ) ) );
+		return self::clip( Digitalisimo_AI_Users::hide_emails( $text ), $max );
+	}
+
+	/** ¿Algún texto de la entrada trae un correo tapado en lugar del de verdad? */
+	private static function has_masked( $value ) {
+		if ( is_array( $value ) ) {
+			foreach ( $value as $item ) {
+				if ( self::has_masked( $item ) ) {
+					return true;
+				}
+			}
+			return false;
+		}
+		return Digitalisimo_AI_Users::is_masked( $value );
 	}
 
 	public static function permission( $input = null ) {
@@ -125,6 +219,17 @@ abstract class Digitalisimo_AI_Admin_Tool extends Digitalisimo_AI_Change_Tool {
 		}
 		$mine['details']      = isset( $mine['details'] ) && is_array( $mine['details'] ) ? $mine['details'] : array();
 		$mine['server_input'] = array();
+		if ( empty( $mine['ack'] ) && ! self::in_chat() ) {
+			try {
+				$twice = static::second_step( $input );
+			} catch ( \Throwable $e ) {
+				$twice = true;
+			}
+			if ( $twice ) {
+				$mine['ack']       = true;
+				$mine['ack_label'] = 'Sí, entiendo y quiero hacerlo.';
+			}
+		}
 		if ( empty( $mine['ack'] ) ) {
 			try {
 				$plan = 'undo' === (string) ( $input['action'] ?? '' ) ? static::undo_plan( $input ) : static::plan( $input );
@@ -184,7 +289,7 @@ abstract class Digitalisimo_AI_Admin_Tool extends Digitalisimo_AI_Change_Tool {
 				return self::error( 'unknown_key', 'Esta herramienta no conoce «' . self::clip( (string) $key ) . '». Sólo admite: ' . self::join( static::INPUT ) . '.' );
 			}
 		}
-		return null;
+		return self::has_masked( $input ) ? self::error( 'masked_email', Digitalisimo_AI_Users::MASKED_NOTE ) : null;
 	}
 
 	/** Una clave de una lista cerrada, o el error que dice las válidas. */
@@ -222,6 +327,9 @@ abstract class Digitalisimo_AI_Admin_Tool extends Digitalisimo_AI_Change_Tool {
 
 	/** Guarda la copia para deshacer ANTES de escribir; devuelve su identificador. */
 	protected static function begin( array $entry ) {
+		if ( function_exists( 'wp_next_scheduled' ) && ! wp_next_scheduled( self::PURGE ) ) {
+			wp_schedule_event( time() + DAY_IN_SECONDS, 'daily', self::PURGE );
+		}
 		return self::add( array_merge( $entry, array( 'done' => 0 ) ) );
 	}
 

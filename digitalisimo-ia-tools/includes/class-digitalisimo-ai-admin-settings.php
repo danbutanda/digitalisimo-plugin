@@ -155,8 +155,18 @@ final class Digitalisimo_AI_Admin_Settings extends Digitalisimo_AI_Admin_Tool {
 
 	/** La dirección del sitio, el registro abierto, un rol con poder o las bases de las direcciones: «cambio importante». */
 	protected static function delicate( array $input ) {
-		$plan = self::plan( $input );
-		return is_array( $plan ) && '' !== self::sentences( $plan['changes'], $plan['extra'] )['ack'];
+		$undo = 'undo' === (string) ( $input['action'] ?? '' );
+		$plan = $undo ? self::undo_plan( $input ) : self::plan( $input );
+		return is_array( $plan ) && '' !== self::sentences( $plan['changes'], (array) ( $plan['extra'] ?? array() ), $undo )['ack'];
+	}
+
+	/** Fuera del chat, también el correo de administración: con él se recupera la entrada al sitio. */
+	protected static function second_step( array $input ) {
+		if ( parent::second_step( $input ) ) {
+			return true;
+		}
+		$plan = 'undo' === (string) ( $input['action'] ?? '' ) ? self::undo_plan( $input ) : self::plan( $input );
+		return ! is_array( $plan ) || isset( $plan['changes']['new_admin_email'] );
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -209,12 +219,12 @@ final class Digitalisimo_AI_Admin_Settings extends Digitalisimo_AI_Admin_Tool {
 				$found = array_search( (string) $value, array_map( 'strval', $f['values'] ), true );
 				return false === $found ? (string) $value : (string) $found;
 			case 'text':
-				return (string) $value;
+				return Digitalisimo_AI_Users::hide_emails( $value );
 		}
 		switch ( $f['o'] ) {
 			case 'new_admin_email':
 				$pending = self::pending_email();
-				return array( 'actual' => (string) get_option( 'admin_email' ) ) + ( '' !== $pending ? array( 'pendiente_de_confirmar' => $pending ) : array() );
+				return array( 'actual' => Digitalisimo_AI_Users::masked_email( get_option( 'admin_email' ) ) ) + ( '' !== $pending ? array( 'pendiente_de_confirmar' => Digitalisimo_AI_Users::masked_email( $pending ) ) : array() ) + array( 'nota' => 'Los correos van tapados: completos sólo los ve la persona en su tarjeta.' );
 			case 'WPLANG':
 				return '' === (string) $value ? 'en_US' : (string) $value;
 			case 'default_role':
@@ -368,6 +378,9 @@ final class Digitalisimo_AI_Admin_Settings extends Digitalisimo_AI_Admin_Tool {
 			$page         = get_post( (int) $changes['wp_page_for_privacy_policy'][1] );
 			$seen['page'] = $page ? (string) $page->post_title . '|' . (string) $page->post_status : '';
 		}
+		if ( self::moves_mailbox( $changes ) && self::mailbox_pass() ) {
+			$seen['pass'] = true;
+		}
 		if ( $seen ) {
 			$extra['seen'] = $seen;
 		}
@@ -380,6 +393,16 @@ final class Digitalisimo_AI_Admin_Settings extends Digitalisimo_AI_Admin_Tool {
 			return self::error( 'unnamed', 'No pude decir en claro todo lo que cambiaría, así que no cambié nada.', 422 );
 		}
 		return array( 'changes' => $changes, 'extra' => $extra );
+	}
+
+	/** ¿El cambio apunta el buzón para publicar por correo a otro servidor o a otra cuenta? */
+	private static function moves_mailbox( array $changes ) {
+		return isset( $changes['mailserver_url'] ) || isset( $changes['mailserver_login'] );
+	}
+
+	/** ¿Hay una contraseña de buzón guardada? (Su valor no se lee para nada más: ni se dice ni se copia.) */
+	private static function mailbox_pass() {
+		return '' !== (string) get_option( 'mailserver_pass', '' );
 	}
 
 	/** El valor a guardar de una clave, validado; o el error que dice lo válido. */
@@ -747,15 +770,50 @@ final class Digitalisimo_AI_Admin_Settings extends Digitalisimo_AI_Admin_Tool {
 	 * Lo que sólo este WordPress sabe contestar para una marca de tiempo reciente (cinco minutos); null para cualquier
 	 * otra cosa: no sirve para firmar nada más.
 	 */
-	public static function probe_body( $time, $host = '' ) {
+	public static function probe_body( $time, $host = '', $option = 'home', $path = '/' ) {
+		$path = self::plain_path( $path );
+		if ( ! in_array( $option, array( 'home', 'siteurl' ), true ) || '' === $path ) {
+			return null;
+		}
 		$time = is_string( $time ) ? $time : '';
 		$host = is_string( $host ) ? strtolower( trim( $host ) ) : '';
 		if ( ! preg_match( '/^\d{9,11}$/', $time ) || abs( time() - (int) $time ) > 300 || ! preg_match( '/^[a-z0-9.\-\[\]:]{1,255}$/', $host ) ) {
 			return null;
 		}
 		// Con el nombre (y puerto) con que LLEGÓ la petición: otro dominio que sólo reenvía la pregunta al sitio real
-		// recibe la marca del nombre real, no la del suyo, y no pasa por «este sitio».
-		return hash_hmac( 'sha256', 'digitalisimo-address-check|' . $time . '|' . $host, function_exists( 'wp_salt' ) ? (string) wp_salt( 'auth' ) : self::NAME );
+		// recibe la marca del nombre real, no la del suyo, y no pasa por «este sitio». Y con el archivo que de verdad
+		// corrió (qué dirección es y en qué carpeta): index.php atiende cualquier carpeta, exista o no.
+		return hash_hmac( 'sha256', 'digitalisimo-address-check|' . $time . '|' . $host . '|' . $option . '|' . $path, function_exists( 'wp_salt' ) ? (string) wp_salt( 'auth' ) : self::NAME );
+	}
+
+	/** Una ruta para comparar: sin codificar y con las diagonales sencillas; '' si no empieza con una. */
+	private static function plain_path( $path ) {
+		$path = is_string( $path ) ? (string) preg_replace( '#/+#', '/', str_replace( '\\', '/', rawurldecode( $path ) ) ) : '';
+		return '' !== $path && '/' === $path[0] ? $path : '';
+	}
+
+	/**
+	 * Qué dirección comprueba esta petición, por el ARCHIVO que está corriendo y no por la ruta que se pidió: el
+	 * wp-login.php de este WordPress, la de WordPress; el index.php que carga el sitio, la del sitio. Con la carpeta de
+	 * ese archivo en el servidor web: «/noexiste/wp-login.php» lo atiende el index.php de la raíz y no pasa.
+	 *
+	 * @param array $server Lo de $_SERVER.
+	 * @return array{0:string,1:string} La opción (home, siteurl o '') y la ruta.
+	 */
+	public static function probe_script( array $server ) {
+		$name = self::plain_path( $server['SCRIPT_NAME'] ?? '' );
+		$file = is_string( $server['SCRIPT_FILENAME'] ?? null ) ? realpath( $server['SCRIPT_FILENAME'] ) : false;
+		if ( '' === $name || false === $file ) {
+			return array( '', '' );
+		}
+		if ( '/wp-login.php' === substr( $name, -13 ) && realpath( ABSPATH . 'wp-login.php' ) === $file ) {
+			return array( 'siteurl', $name );
+		}
+		$admin = function_exists( 'is_admin' ) && is_admin();
+		if ( ! $admin && '/index.php' === substr( $name, -10 ) && 'index.php' === basename( $file ) && defined( 'WP_USE_THEMES' ) ) {
+			return array( 'home', substr( $name, 0, -9 ) );
+		}
+		return array( '', '' );
 	}
 
 	/** El nombre (con su puerto si no es el de siempre) que el navegador mandaría para esa dirección. */
@@ -769,8 +827,12 @@ final class Digitalisimo_AI_Admin_Settings extends Digitalisimo_AI_Admin_Tool {
 
 	/** En `init`: contesta la comprobación de una dirección nueva y termina. */
 	public static function address_probe() {
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- no cambia nada: sólo contesta una marca.
-		$body = isset( $_GET[ self::PROBE ] ) ? self::probe_body( $_GET[ self::PROBE ], isset( $_SERVER['HTTP_HOST'] ) && is_string( $_SERVER['HTTP_HOST'] ) ? $_SERVER['HTTP_HOST'] : '' ) : null; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- probe_body() valida los dos.
+		if ( ! isset( $_GET[ self::PROBE ] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- no cambia nada: sólo contesta una marca.
+			return;
+		}
+		list( $option, $path ) = self::probe_script( $_SERVER );
+		// phpcs:ignore WordPress.Security -- probe_body() valida todo lo que recibe.
+		$body = self::probe_body( $_GET[ self::PROBE ], isset( $_SERVER['HTTP_HOST'] ) && is_string( $_SERVER['HTTP_HOST'] ) ? $_SERVER['HTTP_HOST'] : '', $option, $path );
 		if ( null === $body ) {
 			return;
 		}
@@ -784,7 +846,9 @@ final class Digitalisimo_AI_Admin_Settings extends Digitalisimo_AI_Admin_Tool {
 
 	/**
 	 * ¿La dirección nueva responde como ESTE sitio? Se le pide, sin seguir redirecciones, lo que sólo este WordPress sabe
-	 * contestar: la portada para la dirección del sitio y wp-login.php para la de WordPress. Si no, el error dice cómo.
+	 * contestar: la portada para la dirección del sitio y wp-login.php para la de WordPress (que lo atienda ese archivo,
+	 * en esa carpeta: probe_script()). Para la de WordPress, además un archivo de wp-includes idéntico al de aquí: de ahí
+	 * salen los estilos y programas del escritorio. Si no, el error dice cómo.
 	 *
 	 * @return true|WP_Error
 	 */
@@ -795,14 +859,33 @@ final class Digitalisimo_AI_Admin_Settings extends Digitalisimo_AI_Admin_Tool {
 			$target = add_query_arg( array( self::PROBE => $time ), $url . ( 'siteurl' === $option ? '/wp-login.php' : '/' ) );
 			// `reject_unsafe_urls`: como wp_safe_remote_get(), no sale hacia direcciones internas ni puertos raros (salvo el
 			// nombre y puerto que el sitio ya usa). Un sitio de red interna que cambia de nombre no se puede comprobar: se niega.
-			$res    = function_exists( 'wp_remote_get' ) ? wp_remote_get( $target, array( 'timeout' => 8, 'redirection' => 0, 'sslverify' => true, 'reject_unsafe_urls' => true, 'headers' => array( 'Cache-Control' => 'no-cache' ) ) ) : new WP_Error( 'http', 'sin red' );
-			$expect = self::probe_body( $time, self::host_of( $url ) );
-			self::$checked[ $key ] = null !== $expect && ! is_wp_error( $res ) && 200 === (int) wp_remote_retrieve_response_code( $res ) && hash_equals( $expect, trim( (string) wp_remote_retrieve_body( $res ) ) );
+			$expect = self::probe_body( $time, self::host_of( $url ), $option, (string) wp_parse_url( $url, PHP_URL_PATH ) . ( 'siteurl' === $option ? '/wp-login.php' : '/' ) );
+			$got    = self::fetch( $target );
+			self::$checked[ $key ] = null !== $expect && null !== $got && hash_equals( $expect, trim( $got ) ) && ( 'siteurl' !== $option || self::serves_files( $url ) );
 		}
 		if ( self::$checked[ $key ] ) {
 			return true;
 		}
 		return self::error( 'unreachable', 'No cambié la dirección: pedí «' . self::clip( $url ) . '» y no me contestó este sitio. Si la cambiara así, tu sitio y este escritorio dejarían de abrir. Primero hay que lograr que esa dirección abra este mismo sitio (el dominio apuntando a este servidor y con su certificado de seguridad); después lo vuelvo a intentar. No cambié nada.', 422 );
+	}
+
+	/** Lo que contesta esa dirección con un 200, sin seguir redirecciones; null si no contesta así. */
+	private static function fetch( $url ) {
+		$res = function_exists( 'wp_remote_get' ) ? wp_remote_get( $url, array( 'timeout' => 8, 'redirection' => 0, 'sslverify' => true, 'reject_unsafe_urls' => true, 'headers' => array( 'Cache-Control' => 'no-cache' ) ) ) : null;
+		return null !== $res && ! is_wp_error( $res ) && 200 === (int) wp_remote_retrieve_response_code( $res ) ? (string) wp_remote_retrieve_body( $res ) : null;
+	}
+
+	/** ¿Desde esa dirección se bajan los archivos de este WordPress? Uno chico de wp-includes, idéntico al del disco. */
+	private static function serves_files( $url ) {
+		foreach ( array( 'js/wp-embed.min.js', 'js/wp-emoji-release.min.js', 'images/blank.gif' ) as $file ) {
+			$path = ABSPATH . 'wp-includes/' . $file;
+			if ( ! is_file( $path ) || ! is_readable( $path ) ) {
+				continue;
+			}
+			$got = self::fetch( $url . '/wp-includes/' . $file );
+			return null !== $got && hash_equals( (string) hash_file( 'sha256', $path ), hash( 'sha256', $got ) );
+		}
+		return false;
 	}
 
 	/** Olvida las direcciones ya comprobadas (cada petición empieza sin ninguna; las pruebas corren varias en un proceso). */
@@ -831,7 +914,8 @@ final class Digitalisimo_AI_Admin_Settings extends Digitalisimo_AI_Admin_Tool {
 				$before['adminhash'] = self::raw( 'adminhash' );
 			}
 		}
-		$id = self::begin( array( 'before' => $before, 'after' => array() ) );
+		// En el registro no se guarda el pedido de correo que ya esperaba confirmación: lleva el código de su enlace.
+		$id = self::begin( array( 'before' => array_diff_key( $before, array( 'new_admin_email' => 1, 'adminhash' => 1 ) ), 'after' => array(), 'waiting' => isset( $before['adminhash'] ) && '' !== self::pending_email() ? 1 : 0 ) );
 		if ( ! empty( $plan['extra']['download'] ) ) {
 			self::load_admin( array( 'wp_download_language_pack' => 'translation-install.php', 'request_filesystem_credentials' => 'file.php' ) );
 			$got = function_exists( 'wp_download_language_pack' ) ? wp_download_language_pack( (string) $plan['extra']['download'] ) : false;
@@ -843,6 +927,12 @@ final class Digitalisimo_AI_Admin_Settings extends Digitalisimo_AI_Admin_Tool {
 		}
 		$done  = array();
 		$after = array();
+		// La contraseña del buzón se borra ANTES de apuntarlo a otro lado: nunca queda la de una cuenta con otro servidor.
+		$pass = self::moves_mailbox( $plan['changes'] ) ? self::drop_mailbox_pass() : null;
+		if ( false === $pass ) {
+			self::drop( $id );
+			return self::failed( 'No pude borrar la contraseña guardada del buzón', true );
+		}
 		foreach ( $plan['changes'] as $option => $pair ) {
 			if ( ! self::write( $option, $pair[1] ) ) {
 				$left = array();
@@ -850,6 +940,9 @@ final class Digitalisimo_AI_Admin_Settings extends Digitalisimo_AI_Admin_Tool {
 					if ( ! self::restore( $back, $before ) ) {
 						$left[] = self::lower( self::field_of( $back, self::fields() )['say'] );
 					}
+				}
+				if ( is_array( $pass ) && ! $left && ! self::put_back( 'mailserver_pass', $pass ) ) {
+					$left[] = 'la contraseña del buzón (hay que escribirla otra vez)';
 				}
 				if ( ! $left ) {
 					self::drop( $id );
@@ -863,8 +956,18 @@ final class Digitalisimo_AI_Admin_Settings extends Digitalisimo_AI_Admin_Tool {
 			self::schedule_flush();
 		}
 		self::done( $id, array( 'after' => $after ) );
-		$says = self::sentences( $plan['changes'], $plan['extra'] );
+		$says = self::sentences( $plan['changes'], $plan['extra'], false, true );
 		return array( 'ok' => true, 'change_id' => $id, 'hecho' => $says['lines'], 'nota' => 'Se puede deshacer con action undo y este change_id.' );
+	}
+
+	/** Borra la contraseña guardada del buzón. Devuelve su copia (sólo en memoria), null si no había o false si no se pudo. */
+	private static function drop_mailbox_pass() {
+		if ( ! self::mailbox_pass() ) {
+			return null;
+		}
+		$had = self::raw( 'mailserver_pass' );
+		update_option( 'mailserver_pass', '' );
+		return self::mailbox_pass() ? false : $had;
 	}
 
 	/** Escribe un ajuste por el camino de WordPress; true si quedó guardado así. */
@@ -964,6 +1067,10 @@ final class Digitalisimo_AI_Admin_Settings extends Digitalisimo_AI_Admin_Tool {
 		if ( ! $changes ) {
 			return self::error( 'no_change', 'Ese cambio no dejó nada que deshacer.' );
 		}
+		$bad = self::undo_target( $changes );
+		if ( $bad ) {
+			return $bad;
+		}
 		// Volver a una dirección que ya no abre este sitio lo dejaría inaccesible: se comprueba igual que al cambiarla,
 		// en apply_undo() (ya confirmado) y antes de escribir.
 		foreach ( array( 'home', 'siteurl' ) as $option ) {
@@ -973,7 +1080,35 @@ final class Digitalisimo_AI_Admin_Settings extends Digitalisimo_AI_Admin_Tool {
 				}
 			}
 		}
-		return array( 'changes' => $changes );
+		$extra = array();
+		if ( self::moves_mailbox( $changes ) && self::mailbox_pass() ) {
+			$extra['seen']['pass'] = true;
+		}
+		if ( isset( $changes['new_admin_email'] ) && ! empty( $entry['waiting'] ) ) {
+			$extra['seen']['waiting'] = true;
+		}
+		return array( 'changes' => $changes, 'extra' => $extra );
+	}
+
+	/** Lo que el cambio directo no aceptaría (un permiso que no se ofrece, algo que ya no existe), deshacer tampoco. */
+	private static function undo_target( array $changes ) {
+		if ( isset( $changes['default_role'] ) && ! isset( self::offered_roles()[ $changes['default_role'][1] ] ) ) {
+			return self::error( 'value', 'Las cuentas nuevas entraban antes con el permiso de ' . self::role_word( $changes['default_role'][1] ) . ', y WordPress no lo ofrece para eso: no lo regreso. Dime con cuál de estos: ' . self::join( array_map( array( __CLASS__, 'role_word' ), array_keys( self::offered_roles() ) ) ) . '.', 422 );
+		}
+		foreach ( array( 'default_category', 'default_email_category' ) as $option ) {
+			if ( isset( $changes[ $option ] ) && (int) $changes[ $option ][1] > 0 && '' === self::term_name( (int) $changes[ $option ][1] ) ) {
+				return self::error( 'gone', 'La categoría de antes ya no existe: no la puedo regresar. Dime cuál quieres.', 409 );
+			}
+		}
+		$page = (int) ( $changes['wp_page_for_privacy_policy'][1] ?? 0 );
+		$post = $page > 0 ? get_post( $page ) : null;
+		if ( $page > 0 && ( ! $post || ! in_array( (string) $post->post_status, array( 'publish', 'draft' ), true ) ) ) {
+			return self::error( 'gone', 'La página de privacidad de antes ya no está (o está en la papelera): no la puedo regresar. Dime cuál quieres.', 409 );
+		}
+		if ( isset( $changes['WPLANG'] ) && 'en_US' !== self::locale( $changes['WPLANG'][1] ) && ! in_array( (string) $changes['WPLANG'][1], self::languages(), true ) ) {
+			return self::error( 'gone', 'El idioma de antes ya no está instalado en tu sitio: no lo puedo regresar. Pídeme el idioma que quieres.', 409 );
+		}
+		return null;
 	}
 
 	protected static function apply_undo( array $plan ) {
@@ -988,12 +1123,16 @@ final class Digitalisimo_AI_Admin_Settings extends Digitalisimo_AI_Admin_Tool {
 		}
 		$left  = array();
 		$done  = 0;
+		if ( self::moves_mailbox( $plan['changes'] ) && false === self::drop_mailbox_pass() ) {
+			return self::error( 'undo_failed', 'No pude borrar la contraseña guardada del buzón, así que no regresé nada.', 500 );
+		}
 		foreach ( array_reverse( array_keys( (array) $entry['after'] ) ) as $option ) {
 			if ( 'new_admin_email' === $option ) {
-				// Como «Cancelar» en la pantalla de Ajustes generales; y si antes había otra solicitud pendiente, vuelve ésa.
+				// Como «Cancelar» en la pantalla de Ajustes generales. Si antes esperaba otro correo, ese pedido no vuelve (el
+				// código de su enlace no se guarda): la tarjeta lo dice.
 				delete_option( 'adminhash' );
 				delete_option( 'new_admin_email' );
-				$ok = self::restore( 'new_admin_email', (array) $entry['before'] );
+				$ok = '' === self::pending_email();
 			} else {
 				$ok = self::restore( $option, (array) $entry['before'] );
 			}
@@ -1009,7 +1148,7 @@ final class Digitalisimo_AI_Admin_Settings extends Digitalisimo_AI_Admin_Tool {
 		if ( $left ) {
 			return self::error( 'undo_partial', 'No pude regresar ' . self::join( $left ) . ' a como estaba' . ( $done ? '; lo demás sí quedó como antes' : '' ) . '. Revísalo antes de volver a intentarlo.', 500 );
 		}
-		return array( 'ok' => true, 'hecho' => self::sentences( $plan['changes'], array(), true )['lines'] );
+		return array( 'ok' => true, 'hecho' => self::sentences( $plan['changes'], $plan['extra'], true, true )['lines'] );
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -1022,30 +1161,37 @@ final class Digitalisimo_AI_Admin_Settings extends Digitalisimo_AI_Admin_Tool {
 			return null;
 		}
 		$says = self::sentences( $plan['changes'], $plan['extra'] );
-		$card = array( 'text' => implode( ' ', $says['lines'] ), 'undo' => true, 'details' => array() );
+		$card = array( 'text' => implode( ' ', $says['lines'] ), 'undo' => true, 'details' => self::email_rows( $plan['changes'] ) );
 		return '' !== $says['ack'] ? $card + array( 'ack' => true, 'ack_label' => $says['ack'] ) : $card + array( 'ack' => false );
 	}
 
 	protected static function undo_card( array $plan ) {
-		$says = self::sentences( $plan['changes'], array(), true );
-		$card = array( 'text' => 'Voy a dejar como estaba antes de mi cambio: ' . implode( ' ', $says['lines'] ), 'undo' => false, 'details' => array() );
+		$says = self::sentences( $plan['changes'], $plan['extra'], true );
+		$card = array( 'text' => 'Voy a dejar como estaba antes de mi cambio: ' . implode( ' ', $says['lines'] ), 'undo' => false, 'details' => self::email_rows( $plan['changes'], true ) );
 		return '' !== $says['ack'] ? $card + array( 'ack' => true, 'ack_label' => $says['ack'] ) : $card + array( 'ack' => false );
 	}
 
 	/**
 	 * Una frase por ajuste que cambia, de la diferencia entre lo guardado y lo que quedaría, y la casilla si algo es
-	 * delicado. `$undo`: es un deshacer (el correo pendiente se cancela; las listas se dicen enteras).
+	 * delicado. `$undo`: es un deshacer (el correo pendiente se cancela; las listas se dicen enteras). `$done`: es el
+	 * resultado. Los correos van tapados (la frase vuelve al modelo), menos el que se pidió en esta misma llamada: ahí la
+	 * persona tiene que ver a cuál va. Completos, en «Ver detalles» (email_rows()).
 	 *
 	 * @param array<string,array{0:string,1:string}> $changes Opción => [antes, después].
 	 * @return array{lines:string[],ack:string}
 	 */
-	private static function sentences( array $changes, array $extra = array(), $undo = false ) {
+	private static function sentences( array $changes, array $extra = array(), $undo = false, $done = false ) {
 		$fields = self::fields();
 		$lines  = array();
 		$acks   = array();
 		$quote  = function ( $text, $none = 'nada' ) {
 			return '' !== (string) $text ? '«' . self::clip( (string) $text ) . '»' : $none;
 		};
+		$veil   = function ( $text ) use ( $quote ) {
+			return $quote( Digitalisimo_AI_Users::hide_emails( $text ) );
+		};
+		$given  = $undo || $done ? $veil : $quote;
+		$moves  = self::moves_mailbox( $changes );
 		foreach ( $fields as $key => $f ) {
 			$option = $f['o'];
 			if ( ! isset( $changes[ $option ] ) ) {
@@ -1062,7 +1208,7 @@ final class Digitalisimo_AI_Admin_Settings extends Digitalisimo_AI_Admin_Tool {
 				continue;
 			}
 			if ( 'int' === $f['t'] || 'text' === $f['t'] ) {
-				$lines[] = $f['say'] . ': ' . ( '' !== (string) $to ? ( 'int' === $f['t'] ? (int) $to : $quote( $to ) ) : 'nada' ) . ' (antes: ' . ( '' !== (string) $from ? ( 'int' === $f['t'] ? (int) $from : $quote( $from ) ) : 'nada' ) . ').';
+				$lines[] = $f['say'] . ': ' . ( '' !== (string) $to ? ( 'int' === $f['t'] ? (int) $to : $given( $to ) ) : 'nada' ) . ' (antes: ' . ( '' !== (string) $from ? ( 'int' === $f['t'] ? (int) $from : $veil( $from ) ) : 'nada' ) . ').';
 				continue;
 			}
 			if ( 'enum' === $f['t'] ) {
@@ -1076,8 +1222,8 @@ final class Digitalisimo_AI_Admin_Settings extends Digitalisimo_AI_Admin_Tool {
 			switch ( $option ) {
 				case 'new_admin_email':
 					$lines[] = $undo
-						? 'Voy a cancelar el cambio del correo de administración a ' . $quote( $from ) . ' que estaba esperando confirmación: sigue el de hoy.'
-						: 'Voy a pedir que el correo de administración de ' . self::site() . ' sea ' . $quote( $to ) . ' (hoy: ' . $quote( $from ) . '). WordPress le manda un mensaje a ese correo y el cambio se hace hasta que alguien abra el enlace de ese mensaje; mientras, sigue el de hoy.';
+						? 'Voy a cancelar el cambio del correo de administración a ' . $veil( $from ) . ' que estaba esperando confirmación: sigue el de hoy.' . ( empty( $extra['seen']['waiting'] ) ? '' : ' El otro correo que esperaba antes no vuelve a quedar pendiente: si lo quieres, hay que pedirlo otra vez.' )
+						: 'Voy a pedir que el correo de administración de ' . self::site() . ' sea ' . $given( $to ) . ' (hoy: ' . $veil( $from ) . '). WordPress le manda un mensaje a ese correo y el cambio se hace hasta que alguien abra el enlace de ese mensaje; mientras, sigue el de hoy.';
 					break;
 				case 'WPLANG':
 					$lines[] = 'El idioma de tu sitio va a ser ' . self::language_word( $to ) . ' (antes: ' . self::language_word( $from ) . ').' . ( ! empty( $extra['download'] ) ? ' Antes lo voy a descargar de WordPress.org.' : '' );
@@ -1119,8 +1265,10 @@ final class Digitalisimo_AI_Admin_Settings extends Digitalisimo_AI_Admin_Tool {
 				case 'disallowed_keys':
 					$added   = array_values( array_diff( self::lines( $to ), self::lines( $from ) ) );
 					$removed = array_values( array_diff( self::lines( $from ), self::lines( $to ) ) );
-					$list    = function ( array $items ) {
-						return self::join( array_map( function ( $i ) { return '«' . self::clip( $i ) . '»'; }, array_slice( $items, 0, 12 ) ) ) . ( count( $items ) > 12 ? ' y ' . ( count( $items ) - 12 ) . ' más' : '' );
+					$veiled  = $undo || $done;
+					$list    = function ( array $items ) use ( $veiled ) {
+						// Lo que se pidió en esta llamada se dice tal cual; lo guardado, sin correos ni direcciones IP.
+						return self::join( array_map( function ( $i ) use ( $veiled ) { return $veiled && self::personal( $i ) ? ( false !== strpos( $i, '@' ) ? '«' . Digitalisimo_AI_Users::masked_email( $i ) . '»' : 'una dirección IP' ) : '«' . self::clip( $i ) . '»'; }, array_slice( $items, 0, 12 ) ) ) . ( count( $items ) > 12 ? ' y ' . ( count( $items ) - 12 ) . ' más' : '' );
 					};
 					$name    = 'moderation_keys' === $option ? 'la lista de palabras que mandan un comentario a revisión' : 'la lista de palabras que mandan un comentario directo a la papelera';
 					$parts   = array();
@@ -1149,8 +1297,22 @@ final class Digitalisimo_AI_Admin_Settings extends Digitalisimo_AI_Admin_Tool {
 					break;
 			}
 		}
+		if ( $moves && ! empty( $extra['seen']['pass'] ) ) {
+			// En la misma frase del buzón: cada cambio sigue contando por una (plan() compara cuántos se nombraron).
+			$lines[ count( $lines ) - 1 ] .= ' ¡Ojo! La contraseña guardada de ese buzón se borra, para que no se le mande a otro servidor o a otra cuenta' . ( $undo ? '; la de antes no la tengo' : ', y deshacer no la regresa' ) . ': hay que escribirla otra vez en ' . admin_url( 'options-writing.php' ) . '.';
+			$acks[]  = 'Sí, entiendo que hay que escribir otra vez la contraseña del buzón.';
+		}
 		$acks = array_values( array_unique( $acks ) );
 		return array( 'lines' => $lines, 'ack' => 1 === count( $acks ) ? $acks[0] : ( $acks ? 'Sí, leí los avisos de esta tarjeta y quiero hacerlo.' : '' ) );
+	}
+
+	/** «Ver detalles»: los correos del cambio, completos donde sólo los ve la persona (email_for_person()). */
+	private static function email_rows( array $changes, $undo = false ) {
+		if ( ! isset( $changes['new_admin_email'] ) ) {
+			return array();
+		}
+		list( $from, $to ) = $changes['new_admin_email'];
+		return $undo ? array( array( 'Correo que se cancela', self::email_for_person( $from ) ), array( 'Correo de hoy', self::email_for_person( get_option( 'admin_email' ) ) ) ) : array( array( 'Correo nuevo', self::clip( (string) $to, 160 ) ), array( 'Correo de hoy', self::email_for_person( $from ) ) );
 	}
 
 	private static function lower( $text ) {

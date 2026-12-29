@@ -364,6 +364,21 @@ list( $cid, $card ) = $propose( array( 'action' => 'remove', 'user' => 'Nora Not
 $res = $approve( $cid, $card, true );
 check( ! isset( $GLOBALS['users'][9] ) && 'ok' === ( $res['status'] ?? '' ), 'N6: con la tarjeta nueva, sí: ' . tj( $res ) );
 
+// Un código que en el chat no vale por CUALQUIER motivo (vencido, gastado, perdido): la tarjeta llevaba casilla y lo de
+// ahora ya no la pide, así que no es lo que la persona aceptó. Por el MCP, el mismo código de más no estorba (N5).
+$desk = new ReflectionProperty( 'Digitalisimo_AI_Assistant_Context', 'desk' );
+if ( PHP_VERSION_ID < 80100 ) $desk->setAccessible( true );
+$was  = $desk->getValue();
+$in   = array( 'action' => 'set_role', 'user' => 'Tere Temporal', 'role' => 'editor' );
+$gate = function ( $code ) use ( $in ) { return Digitalisimo_AI_Assistant_Context::with( 'digitalisimo-ia/users', 'write', function () use ( $in, $code ) { return Digitalisimo_AI_Confirm::gate( 'digitalisimo-ia/users', $in, $code ); } ); };
+$desk->setValue( null, (int) $GLOBALS['user'] );
+$bad = array( $gate( '0123456789abcdef' ), $gate( 'nada' ) );
+$ok  = $gate( null );
+$desk->setValue( null, 0 );
+$out = Digitalisimo_AI_Confirm::gate( 'digitalisimo-ia/users', $in, '0123456789abcdef' );
+$desk->setValue( null, $was );
+check( is_wp_error( $bad[0] ) && is_wp_error( $bad[1] ) && null === $ok && null === $out, 'N6: en el chat, un código que no vale por cualquier motivo detiene el cambio: ' . tj( array( is_wp_error( $bad[0] ), is_wp_error( $bad[1] ), $ok, $out ) ) );
+
 /* ---------------- N7: la bitácora del MCP ---------------- */
 function add_option( $k, $v, $d = '', $autoload = null ) { if ( array_key_exists( $k, $GLOBALS['options'] ) ) return false; $GLOBALS['options'][ $k ] = $v; return true; }
 require dirname( __DIR__ ) . '/digitalisimo-elements/modules/digitalisimo-mcp/class-write-log.php';

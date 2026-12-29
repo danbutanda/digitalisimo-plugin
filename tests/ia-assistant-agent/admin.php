@@ -17,6 +17,9 @@ function update_site_option( $k, $v ) { $GLOBALS['site_options'][ $k ] = $v; ret
 function delete_site_option( $k ) { unset( $GLOBALS['site_options'][ $k ] ); return true; }
 function wp_salt( $scheme = 'auth' ) { return 'sal-de-prueba-' . $scheme; }
 function sanitize_email( $e ) { return trim( (string) $e ); }
+if ( ! function_exists( 'remove_filter' ) ) {
+	function remove_filter( $hook, $cb, $prio = 10 ) { $GLOBALS['hooks'][ $hook ] = array_values( array_filter( $GLOBALS['hooks'][ $hook ] ?? array(), function ( $have ) use ( $cb ) { return $have !== $cb; } ) ); return true; }
+}
 function has_action( $hook, $cb = false ) { return ! empty( $GLOBALS['hooks'][ $hook ] ); }
 function wp_remote_retrieve_header( $r, $h ) { return $r['headers'][ $h ] ?? ''; }
 /** Confirma una tarjeta SIN marcar su casilla: lo que contesta la ruta (un error) sin ejecutar nada. */
@@ -28,8 +31,16 @@ function t_unchecked( array $events ) {
 	// nunca hubo tarjeta, o cualquier otro error, no prueba nada (devuelve false y la comprobación falla).
 	return is_wp_error( $out ) && 'digitalisimo_assistant_explicit' === $out->get_error_code() && ! empty( $card['ack'] ) ? $out : false;
 }
-/** La Ability llamada como un cliente MCP (fuera del chat): devuelve lo que contesta. */
-function t_mcp( $name, array $input ) { return wp_get_ability( $name )->execute( $input ); }
+/** La Ability llamada como un cliente MCP: otra petición, que no es la del escritorio del Asistente. Devuelve lo que contesta. */
+function t_mcp( $name, array $input ) {
+	$desk = new ReflectionProperty( 'Digitalisimo_AI_Assistant_Context', 'desk' );
+	if ( PHP_VERSION_ID < 80100 ) $desk->setAccessible( true );
+	$was = $desk->getValue();
+	$desk->setValue( null, 0 );
+	$out = wp_get_ability( $name )->execute( $input );
+	$desk->setValue( null, $was );
+	return $out;
+}
 /** El error (texto) del último paso de unos eventos, o ''. */
 function t_error( array $events ) { $t = t_of( $events, 'tool' ); return $t ? (string) ( end( $t )['message']['detail'] ?? '' ) : ''; }
 /** El estado (ok, error, denied, blocked) del último paso de unos eventos. */
