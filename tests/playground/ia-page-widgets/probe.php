@@ -444,6 +444,17 @@ function digi_pw_fixtures() {
 	wp_set_object_terms( $tpl, 'container', 'elementor_library_type' );
 	update_post_meta( $tpl, '_elementor_data', wp_slash( wp_json_encode( array( array( 'id' => 'tpl0001', 'elType' => 'container', 'settings' => array(), 'elements' => array( array( 'id' => 'tpl0002', 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => array( 'title' => 'Bloque de la Ferretería' ), 'elements' => array() ) ) ) ) ) ) );
 	update_option( 'digi_pw_template', $tpl, false );
+	// La de los listados tiene que ser de su tipo (loop-item): con otra, la página revienta y la herramienta se niega.
+	$loop = wp_insert_post( array( 'post_type' => 'elementor_library', 'post_status' => 'publish', 'post_title' => 'Tarjeta de entrada', 'post_author' => 1 ) );
+	update_post_meta( $loop, '_elementor_edit_mode', 'builder' );
+	update_post_meta( $loop, '_elementor_template_type', 'loop-item' );
+	wp_set_object_terms( $loop, 'loop-item', 'elementor_library_type' );
+	update_post_meta( $loop, '_elementor_data', wp_slash( wp_json_encode( array( array( 'id' => 'tpl0003', 'elType' => 'container', 'settings' => array(), 'elements' => array( array( 'id' => 'tpl0004', 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => array( 'title' => 'Tarjeta de la Ferretería' ), 'elements' => array() ) ) ) ) ) ) );
+	update_option( 'digi_pw_loop', $loop, false );
+	foreach ( array( 'mp4' => 'video/mp4', 'mp3' => 'audio/mpeg' ) as $ext => $mime ) {
+		$up = wp_upload_bits( 'prueba.' . $ext, null, 'archivo de prueba' );
+		update_option( 'digi_pw_' . $ext, empty( $up['error'] ) ? (int) wp_insert_attachment( array( 'post_mime_type' => $mime, 'post_title' => 'Prueba ' . $ext, 'post_status' => 'inherit' ), $up['file'] ) : 0, false );
+	}
 	wp_insert_comment( array( 'comment_post_ID' => $post, 'comment_author' => 'Ana', 'comment_content' => 'Muy útil.', 'comment_approved' => 1 ) );
 	update_option( 'users_can_register', 1 );
 	if ( class_exists( 'WC_Product_Simple' ) ) {
@@ -715,7 +726,8 @@ function digi_pw_content( $name, array $controls, $image ) {
 		}
 		$file = preg_match( '/video|hosted/', $key ) ? 'https://example.com/prueba.mp4' : ( preg_match( '/audio|mp3|source_link/', $key ) ? 'https://example.com/prueba.mp3' : $media );
 		if ( 'media' === $type ) {
-			return array( 'id' => $image );
+			$own = (int) get_option( preg_match( '/video|hosted/', $key ) ? 'digi_pw_mp4' : ( preg_match( '/audio|mp3|track/', $key ) ? 'digi_pw_mp3' : 'digi_pw_none' ), 0 );
+			return array( 'id' => $own ? $own : $image );
 		}
 		if ( 'gallery' === $type ) {
 			return array( array( 'id' => $image ), array( 'id' => $image ) );
@@ -738,7 +750,7 @@ function digi_pw_content( $name, array $controls, $image ) {
 			continue;
 		}
 		if ( preg_match( '/template(_id)?$/', (string) $key ) ) {
-			$out[ $key ] = (string) get_option( 'digi_pw_template' );
+			$out[ $key ] = (string) get_option( preg_match( '/loop/', $name ) ? 'digi_pw_loop' : 'digi_pw_template' );
 			continue;
 		}
 		if ( 'repeater' === $c['type'] ) {

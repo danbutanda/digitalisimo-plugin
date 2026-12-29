@@ -321,6 +321,8 @@ if ( modes.includes( 'barrido' ) ) {
 					look( probe, from >= 0 ? got.html.slice( from, got.html.indexOf( '<!--digi-pw:', from + 10 ) ) : '' );
 					if ( ! probe.fail && ! probe.empty ) {
 						row.lugar = places[ ctx ];
+					} else if ( ! probe.fail ) {
+						row.caja = row.caja || places[ ctx ];
 					} else if ( ! /^no pinta nada/.test( probe.fail || 'no pinta nada' ) ) {
 						row.lugar_error = probe.fail;
 					}
@@ -358,6 +360,11 @@ if ( modes.includes( 'barrido' ) ) {
 			row.primera = row.fail || 'sólo su caja, sin nada visible';
 			row.fail = '';
 			row.empty = false;
+		} else if ( row.caja && row.fail ) {
+			// Con su contenido sí sale, pero sólo su caja: lo de dentro lo pone JavaScript (un vídeo) o falta un servicio.
+			row.primera = row.fail;
+			row.fail = '';
+			row.empty = true;
 		}
 		delete row.p2;
 	}

@@ -1229,9 +1229,24 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 	}
 
 	/**
-	 * Pinta el widget en seco con esos ajustes: '' si saca algo, o el aviso (sale vacío, o falló). Nunca tumba el cambio:
-	 * un widget que necesita la página real (el producto, la entrada) sale vacío aquí y bien en su lugar.
+	 * El pintado en seco, para el plan: '' si saca algo, el aviso si sale vacío (uno que necesita la página real sale vacío
+	 * aquí y bien en su lugar) o un error si REVIENTA: guardado, dejaría la página pública con un error (p. ej. un listado
+	 * con una plantilla de otro tipo). Sólo se avisa, sin negarse, en una plantilla de producto, entrada o archivo (aquí le
+	 * falta su contexto) y si la pieza ya reventaba antes de este cambio (puede ser justo el que la arregla).
 	 */
+	private static function dry_checked( array $node, $post, $before = null ) {
+		$dry = self::dry_render( $node, $post->ID );
+		if ( ! is_wp_error( $dry ) ) {
+			return $dry;
+		}
+		$kind = 'elementor_library' === (string) ( $post->post_type ?? '' ) ? (string) get_post_meta( $post->ID, '_elementor_template_type', true ) : '';
+		if ( preg_match( '/^(product|single|archive|search|loop)/', $kind ) || ( is_array( $before ) && is_wp_error( self::dry_render( $before, $post->ID ) ) ) ) {
+			return 'Al pintarlo de prueba falló: revísalo en la vista previa antes de publicarlo.';
+		}
+		return $dry;
+	}
+
+	/** Pinta el widget con esos ajustes: '', el aviso de que sale vacío, o WP_Error si revienta. */
 	private static function dry_render( array $node, $post_id ) {
 		static $seen = array();
 		// Lo mismo, una sola vez por petición: el plan se arma varias veces (permiso, tarjeta, huella y al aplicar).
@@ -1283,7 +1298,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			while ( ob_get_level() > $level ) {
 				ob_end_clean();
 			}
-			return 'Al pintarlo de prueba falló (' . self::clip( $e->getMessage(), 120 ) . '): revísalo en la vista previa.';
+			return self::error( 'breaks', 'Con esos ajustes la página se rompería al abrirla (' . self::clip( $e->getMessage(), 120 ) . '), así que no lo hice. Si lleva una plantilla, tiene que ser del tipo que ese widget pide.', 422 );
 		} finally {
 			if ( $switched && method_exists( $plugin->documents, 'restore_document' ) ) {
 				$plugin->documents->restore_document();
@@ -1586,7 +1601,10 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		}
 		$piece = self::wrapped( $node, $place['wrap'], $plan['tree'], $made );
 		$warns = $needs['notes'];
-		$dry   = self::dry_render( $node, $plan['post']->ID );
+		$dry   = self::dry_checked( $node, $plan['post'] );
+		if ( is_wp_error( $dry ) ) {
+			return $dry;
+		}
 		if ( '' !== $dry ) {
 			$warns[] = $dry;
 		}
@@ -1651,7 +1669,10 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			$plan['loose'] = array_values( array_intersect( array_map( function ( $kid ) { return (string) ( $kid['id'] ?? '' ); }, $kids ), $had ) );
 		}
 		$warns = array();
-		$dry   = self::dry_render( $node, $plan['post']->ID );
+		$dry   = self::dry_checked( $node, $plan['post'], $plan['node'] );
+		if ( is_wp_error( $dry ) ) {
+			return $dry;
+		}
 		if ( '' !== $dry ) {
 			$warns[] = $dry;
 		}

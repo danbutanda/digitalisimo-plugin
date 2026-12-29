@@ -502,6 +502,14 @@ $ev = t_ask( $NAME, array( 'action' => 'add', 'post_id' => $u, 'widget_type' => 
 check( false === strpos( (string) ( t_card( $ev )['text'] ?? '' ), 'sale vacío' ) && '' !== (string) ( t_card( $ev )['text'] ?? '' ), 'W10: con contenido, sin aviso: ' . ( t_card( $ev )['text'] ?? t_json( t_sent() ) ) );
 check( $orig === w_raw( $u ), 'W10: nada de esto escribió' );
 
+$GLOBALS['pw_render']['template'] = function ( $settings ) { if ( '77' === (string) ( $settings['template_id'] ?? '' ) ) throw new Error( 'Call to undefined method Container::print()' ); return '<p>plantilla</p>'; };
+$r = $raw( array( 'action' => 'add', 'post_id' => $u, 'widget_type' => 'template', 'settings' => array( 'template_id' => '77' ) ) );
+check( 'digitalisimo_ia_page_widgets_breaks' === w_code( $r ) && false !== strpos( w_msg( $r ), 'se rompería al abrirla' ) && $orig === w_raw( $u ), 'W10: lo que revienta al pintarse no se pone: dejaría la página rota: ' . w_msg( $r ) );
+$loop = w_page( 'Ficha', array( $C( 'lop0001', array( $W( 'lop0002', 'template', array( 'template_id' => '77' ) ) ) ) ) );
+$r    = $T::plan( array( 'action' => 'configure', 'post_id' => $loop, 'element_id' => 'lop0002', 'settings' => array( 'template_id' => '78' ) ) );
+check( is_array( $r ), 'W10: y a una pieza que ya reventaba se le puede cambiar el ajuste que la arregla: ' . w_msg( $r ) );
+unset( $GLOBALS['pw_render']['template'] );
+
 /* ---------------- W11: lo delicado ---------------- */
 $ev   = t_ask( $NAME, array( 'action' => 'add', 'post_id' => $u, 'widget_type' => 'html', 'settings' => array( 'html' => '<script>alert(1)</script>' ) ), 'pon este código' );
 $card = t_card( $ev );
