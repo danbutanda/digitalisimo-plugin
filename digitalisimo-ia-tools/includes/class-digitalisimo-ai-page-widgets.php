@@ -906,6 +906,36 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 	}
 
 	/** Cómo se llama un widget para la persona. */
+	/**
+	 * Las opciones que el editor pone en JavaScript según lo que hay en la página: el control sólo registra «elige uno», y
+	 * con eso se rechazaba cualquier valor (ningún filtro se podía ligar a su listado).
+	 */
+	private static function page_options( array $controls, array $tree ) {
+		$blank = function ( $key ) use ( $controls ) {
+			return isset( $controls[ $key ] ) && in_array( (string) ( $controls[ $key ]['type'] ?? '' ), array( 'select', 'select2' ), true ) && ! array_filter( array_keys( Digitalisimo_AI_Widget_Schema::options( $controls[ $key ] ) ), 'strlen' );
+		};
+		if ( ! $blank( 'selected_element' ) ) {
+			return $controls;
+		}
+		$found = array( '' => 'Sin elegir' );
+		self::walk(
+			$tree,
+			function ( array $el ) use ( &$found ) {
+				if ( preg_match( '/(^|-)loop-(grid|carousel)$/', (string) ( $el['widgetType'] ?? '' ) ) ) {
+					$found[ (string) $el['id'] ] = trim( self::name_of( $el ), '«»' );
+				}
+			}
+		);
+		$controls['selected_element']['options'] = $found;
+		if ( $blank( 'taxonomy' ) && function_exists( 'get_taxonomies' ) ) {
+			$controls['taxonomy']['options'] = array( '' => 'Sin elegir' );
+			foreach ( (array) get_taxonomies( array( 'public' => true ), 'objects' ) as $name => $taxonomy ) {
+				$controls['taxonomy']['options'][ (string) $name ] = (string) ( $taxonomy->label ?? $name );
+			}
+		}
+		return $controls;
+	}
+
 	private static function title( $widget ) {
 		try {
 			$title = trim( wp_strip_all_tags( (string) $widget->get_title() ) );
@@ -995,6 +1025,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		if ( is_wp_error( $controls ) ) {
 			return $controls;
 		}
+		$controls = self::page_options( $controls, isset( $tree ) ? $tree : array() );
 		$page = Digitalisimo_AI_Widget_Schema::page( $controls, array_intersect_key( $input, array( 'tab' => 1, 'section' => 1, 'control' => 1, 'desde' => 1 ) ), $values );
 		if ( is_wp_error( $page ) ) {
 			return self::error( $page->get_error_code(), $page->get_error_message() );
@@ -1701,7 +1732,8 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		if ( is_wp_error( $controls ) ) {
 			return $controls;
 		}
-		$wanted = isset( $input['settings'] ) ? $input['settings'] : array();
+		$controls = self::page_options( $controls, $plan['tree'] );
+		$wanted   = isset( $input['settings'] ) ? $input['settings'] : array();
 		if ( is_object( $wanted ) ) {
 			$wanted = (array) $wanted;
 		}
@@ -1776,7 +1808,8 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		if ( is_wp_error( $controls ) ) {
 			return $controls;
 		}
-		$wanted = isset( $input['settings'] ) ? $input['settings'] : null;
+		$controls = self::page_options( $controls, $plan['tree'] );
+		$wanted   = isset( $input['settings'] ) ? $input['settings'] : null;
 		if ( is_object( $wanted ) ) {
 			$wanted = (array) $wanted;
 		}

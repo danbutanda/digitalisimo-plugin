@@ -32,7 +32,8 @@
  *   W17 lo que el constructor acomoda al guardar (el orden de las claves) no cuenta como un cambio al deshacer;
  *   W18 las piezas de versiones anteriores: se leen y se cambian como las carga el constructor, y lo que él no
  *       conservaría se dice antes de escribir;
- *   W19 las opciones que un widget sólo arma en la administración, y lo que dice cuando no saca nada.
+ *   W19 las opciones que un widget sólo arma en la administración, y lo que dice cuando no saca nada;
+ *   W20 las opciones que el editor arma según la página: a qué listado se liga un filtro.
  * Falla con el código de main 3ea26843 (IA Tools 1.0.113): la herramienta no existe. Uso: php tests/ia-assistant-widgets-pagina.php
  */
 $tool = 'page-widgets';
@@ -807,5 +808,21 @@ $GLOBALS['pw_render']['panel'] = function ( $s ) { return get_current_user_id() 
 $add = $raw( array( 'action' => 'add', 'post_id' => $v, 'widget_type' => 'panel' ) );
 check( ! is_wp_error( $add ) && false !== strpos( w_msg( $add ), 'sale vacío' ) && false !== strpos( w_msg( $add ), 'Elige un Place ID válido.' ) && get_current_user_id() > 0, 'W19: si sale vacío, dice lo que el propio widget le explica a quien lo edita: ' . w_msg( $add ) );
 unset( $GLOBALS['pw_render']['panel'] );
+
+/* ---------------- W20: opciones que dependen de la página ---------------- */
+// Un filtro se liga al listado de su misma página: el control sólo registra «elige uno» (el editor pone el resto en
+// JavaScript), y la herramienta rechazaba cualquier listado.
+if ( ! function_exists( 'get_taxonomies' ) ) { function get_taxonomies( $args = array(), $out = 'names' ) { return array( 'category' => (object) array( 'label' => 'Categorías' ) ); } }
+$pick = array( 'section_f' => $c( 'section_f', 'section' ), 'selected_element' => $c( 'selected_element', 'select', 'content', array( 'label' => 'Listado', 'options' => array( '' => 'Elige uno' ), 'section' => 'section_f' ) ), 'taxonomy' => $c( 'taxonomy', 'select', 'content', array( 'label' => 'Por', 'options' => array( '' => 'Elige' ), 'section' => 'section_f' ) ) );
+digi_pw_widget( 'filtro-de-listado', 'Filtro', $adv + $pick );
+digi_pw_widget( 'loop-grid', 'Listado', $adv + array( 'section_g' => $c( 'section_g', 'section' ) ) );
+$f    = w_page( 'Con listado', array( $C( 'fc00001', array( $W( 'fl00001', 'loop-grid' ), $W( 'ft00001', 'heading', array( 'title' => 'Uno' ) ), $W( 'ff00001', 'filtro-de-listado' ) ) ) ) );
+$add  = $raw( array( 'action' => 'configure', 'post_id' => $f, 'element_id' => 'ff00001', 'settings' => array( 'selected_element' => 'fl00001', 'taxonomy' => 'category' ) ) );
+check( ! is_wp_error( $add ) && 'fl00001' === ( w_find( w_tree( $f ), 'ff00001' )['settings']['selected_element'] ?? '' ), 'W20: un filtro se liga al listado de su página: ' . w_msg( $add ) );
+$old  = w_raw( $f );
+$no   = array( $raw( array( 'action' => 'configure', 'post_id' => $f, 'element_id' => 'ff00001', 'settings' => array( 'selected_element' => 'ft00001' ) ) ), $raw( array( 'action' => 'configure', 'post_id' => $f, 'element_id' => 'ff00001', 'settings' => array( 'taxonomy' => 'inventada' ) ) ) );
+check( 'digitalisimo_ia_page_widgets_invalid_settings' === w_code( $no[0] ) && 'digitalisimo_ia_page_widgets_invalid_settings' === w_code( $no[1] ) && false !== strpos( w_msg( $no[0] ), 'fl00001' ) && $old === w_raw( $f ), 'W20: a algo que no es un listado, o por algo que no existe, no: ' . w_msg( $no[0] ) );
+$got  = $raw( array( 'action' => 'get', 'post_id' => $f, 'element_id' => 'ff00001', 'control' => 'selected_element' ) );
+check( false !== strpos( w_msg( $got ), 'fl00001' ), 'W20: y get dice cuáles hay: ' . w_msg( $got ) );
 
 echo "OK: $checks comprobaciones\n";

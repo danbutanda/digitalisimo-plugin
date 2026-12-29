@@ -1618,6 +1618,13 @@ poner ni configurar. Diseño (esta sección se escribió antes de programar; lo 
 - **Las opciones, como las ve el editor** (2026-12-29): el Asistente y el MCP llegan por REST, donde `is_admin()` es falso,
   y hay widgets que sólo ahí arman su lista (las plantillas de un panel lateral): decía «este sitio no tiene ninguna» y no
   se podían poner. Los controles se piden ahora en contexto de administración (`Widget_Schema::admin_controls()`).
+- **Las opciones que el editor arma según la página** (2026-12-29): los ocho filtros de listados sólo registran «elige uno» y
+  la lista la pone el editor en JavaScript; la herramienta rechazaba cualquier listado y no se podían ligar a ninguno.
+  Ahora se ofrecen los listados de esa página y las taxonomías del sitio (`page_options()`).
+- **Un solo candado por documento**: `page-widgets`, `classic-content` y `dynamic-list` escriben el mismo árbol; la tercera
+  usaba otro candado y dos a la vez podían pisarse. Las tres usan `cc_<post>`.
+- **Qué es código** lo decide `Content_Parts::runs()`, como en las demás herramientas: un párrafo en un widget de HTML ya no
+  pide casilla; un enlace que ejecuta, aunque venga disfrazado, sí.
 - **Por qué sale vacío**: si el pintado en seco no saca nada, se dice lo que el propio widget le explica a quien lo edita
   («Elige el Loop Grid que filtra este widget»), no sólo que está vacío (`own_words()`).
 - **Se compara la página entera**: si al guardar el constructor acomodó otra pieza además de la pedida, el resultado lo dice.
@@ -1627,7 +1634,7 @@ poner ni configurar. Diseño (esta sección se escribió antes de programar; lo 
   secciones como piezas (se crean sólo como envoltorio de un widget); insertar un widget global existente en otra
   página; el grupo `seo` a pedido (liberaría otros 21 000 caracteres en todos los sitios).
 
-Pruebas: `tests/ia-assistant-widgets-pagina.php` (W1–W19, con un constructor simulado en
+Pruebas: `tests/ia-assistant-widgets-pagina.php` (W1–W20, con un constructor simulado en
 `tests/ia-assistant-agent/elementor-widgets.php`; el nombre `ia-assistant-widgets.php` ya era de las barras laterales
 del tema) y, con WordPress, el constructor y WooCommerce de verdad, `tests/playground/ia-page-widgets.sh`.
 

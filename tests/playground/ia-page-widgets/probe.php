@@ -832,6 +832,9 @@ function digi_pw_content( $name, array $controls, $image ) {
 	$known = array(
 		'video' => array( 'youtube_url' => 'https://www.youtube.com/watch?v=XHOmBV4js_E' ),
 		'audio' => array( 'link' => array( 'url' => 'https://soundcloud.com/ejemplo/prueba' ) ),
+		'bdt-qrcode'        => array( 'text' => 'https://example.com' ),
+		'bdt-video-player'  => array( 'source' => 'media', 'video' => array( 'id' => (int) get_option( 'digi_pw_mp4' ) ) ),
+		'bdt-video-gallery' => array( 'source' => 'media', 'video' => array( 'id' => (int) get_option( 'digi_pw_mp4' ) ) ),
 		'digitalisimo-loop-meta-filter' => array( 'selected_element' => 'pwl0001', 'meta_key' => '__custom', 'meta_key_custom' => 'dificultad', 'options' => array( array( 'value' => 'facil', 'label' => 'Fácil' ) ) ),
 		'digitalisimo-store-onepage'    => array( 'products' => array( (string) get_option( 'digi_pw_product' ) ) ),
 		'wp-widget-media_image'         => array( 'wp' => array( 'attachment_id' => $image, 'url' => $media, 'size' => 'full' ) ),
@@ -892,7 +895,7 @@ function digi_pw_content( $name, array $controls, $image ) {
 			$out[ $key ] = 'pwl0001';
 			continue;
 		}
-		if ( 'taxonomy' === $key && ! $options ) {
+		if ( 'taxonomy' === $key && ! array_filter( $options, 'strlen' ) ) {
 			$out[ $key ] = 'category';
 			continue;
 		}
