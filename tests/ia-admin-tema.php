@@ -706,4 +706,8 @@ foreach ( array( array( 'action' => 'get', 'part' => 'css' ), array( 'action' =>
 $GLOBALS['user'] = 1;
 $GLOBALS['users'][2]['caps'] = $caps;
 
+/* ---------------- T19: un CSS que menciona un correo tapado no es un correo ---------------- */
+$ev = t_ask( $NAME, array( 'action' => 'set_css', 'mode' => 'append', 'css' => '/* aviso: a***@b.com */ body{color:red}' ) );
+check( (bool) t_card( $ev ), 'T19: el CSS con «a***@b.com» en un comentario pasa: ' . t_error( $ev ) );
+
 echo "Asistente IA, opciones y CSS del tema: $checks comprobaciones correctas.\n";

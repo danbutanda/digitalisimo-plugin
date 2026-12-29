@@ -1535,6 +1535,10 @@ final class Digitalisimo_AI_Assistant_Tools {
 	public static function precheck( array $entry, $input ) {
 		$name  = (string) ( $entry['name'] ?? '' );
 		$input = is_array( $input ) ? $input : array();
+		// Las herramientas de IA Tools ya lo rechazan solas (Digitalisimo_AI_Confirm::wrap()); aquí, las de otros plugins.
+		if ( class_exists( 'Digitalisimo_AI_Users' ) && Digitalisimo_AI_Users::has_masked( $input ) ) {
+			return array( 'status' => 'error', 'not_applied' => true, 'error' => 'No se propuso: ' . Digitalisimo_AI_Users::MASKED_NOTE );
+		}
 		if ( self::COMPONENT_TOOL === $name && 'create' === ( $input['action'] ?? '' ) && is_numeric( $input['source_post_id'] ?? null ) && is_scalar( $input['element_id'] ?? null ) && '' !== (string) $input['element_id'] && empty( $input['xml_structure'] ) ) {
 			$tree = self::document_tree( (int) $input['source_post_id'] );
 			if ( null === $tree ) {

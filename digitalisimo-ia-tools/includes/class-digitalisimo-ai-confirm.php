@@ -80,17 +80,41 @@ final class Digitalisimo_AI_Confirm {
 		);
 		$definition['execute_callback'] = static function ( $input = null ) use ( $execute, $name ) {
 			$clean = self::strip( $input );
-			$stop  = self::gate( $name, is_array( $clean ) ? $clean : array(), is_array( $input ) && array_key_exists( self::FIELD, $input ) ? $input[ self::FIELD ] : null );
+			$bad   = self::covered( $clean );
+			if ( $bad ) {
+				return $bad;
+			}
+			$stop = self::gate( $name, is_array( $clean ) ? $clean : array(), is_array( $input ) && array_key_exists( self::FIELD, $input ) ? $input[ self::FIELD ] : null );
 			return null !== $stop ? $stop : call_user_func( $execute, $clean );
 		};
 		$permission = $definition['permission_callback'] ?? null;
 		if ( is_callable( $permission ) ) {
 			// El permiso de cada herramienta arma su plan con la entrada: el código no es parte de ella.
 			$definition['permission_callback'] = static function ( $input = null ) use ( $permission ) {
-				return call_user_func( $permission, self::strip( $input ) );
+				$clean = self::strip( $input );
+				$bad   = self::covered( $clean );
+				return $bad ? $bad : call_user_func( $permission, $clean );
 			};
 		}
 		return $definition;
+	}
+
+	/**
+	 * Lo que el Asistente ve tapado no se puede volver a guardar: escribiría la tapa encima del dato de verdad. Es el
+	 * punto común de todas las herramientas que cambian algo (corre antes del plan, o sea antes de la tarjeta, y otra vez
+	 * al ejecutar). Aquí va también el rechazo de cualquier otro dato tapado (los correos).
+	 *
+	 * @return WP_Error|null
+	 */
+	private static function covered( $input ) {
+		if ( class_exists( 'Digitalisimo_AI_Content_Secrets' ) && Digitalisimo_AI_Content_Secrets::masked( $input, false ) ) {
+			return new WP_Error( self::ERR . 'masked', Digitalisimo_AI_Content_Secrets::MASKED, array( 'status' => 400 ) );
+		}
+		// Un correo tapado, aunque is_email() lo acepte. Sólo un dato que es una dirección: un texto que la menciona, no.
+		if ( is_array( $input ) && class_exists( 'Digitalisimo_AI_Users' ) && Digitalisimo_AI_Users::has_masked( $input ) ) {
+			return self::error( 'masked_email', Digitalisimo_AI_Users::MASKED_NOTE );
+		}
+		return null;
 	}
 
 	/** ¿Esta herramienta tiene el segundo paso puesto? */
@@ -169,7 +193,7 @@ final class Digitalisimo_AI_Confirm {
 		);
 		$input = self::strip( $input );
 		$kind  = Digitalisimo_AI_Assistant_Tools::kind( $entry, $input );
-		return 'read' === $kind ? $card : Digitalisimo_AI_Assistant_Card::build( $entry, $input, $kind );
+		return 'read' === $kind ? $card : self::build( $entry, $input, $kind );
 	}
 
 	/**
@@ -300,8 +324,16 @@ final class Digitalisimo_AI_Confirm {
 		if ( 'read' === $kind ) {
 			return null;
 		}
-		$card = Digitalisimo_AI_Assistant_Card::build( $entry, $input, $kind );
+		$card = self::build( $entry, $input, $kind );
 		return ! empty( $card['ack'] ) ? $card : null;
+	}
+
+	/** Esa tarjeta se le contesta a un modelo: los correos, siempre tapados (Digitalisimo_AI_Users::for_model()). */
+	private static function build( array $entry, $input, $kind ) {
+		$make = function () use ( $entry, $input, $kind ) {
+			return Digitalisimo_AI_Assistant_Card::build( $entry, $input, $kind );
+		};
+		return class_exists( 'Digitalisimo_AI_Users' ) ? Digitalisimo_AI_Users::for_model( $make ) : $make();
 	}
 
 	/** La primera respuesta: nada hecho, lo que dice la tarjeta y el código para la segunda llamada. */

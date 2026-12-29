@@ -124,31 +124,27 @@ abstract class Digitalisimo_AI_Admin_Tool extends Digitalisimo_AI_Change_Tool {
 		);
 	}
 
+	/** ¿Lo que se está armando sólo lo ve la persona, en su navegador? */
+	protected static function to_person() {
+		return self::in_chat() && ! Digitalisimo_AI_Users::is_for_model();
+	}
+
 	/**
 	 * El correo de una persona para «Ver detalles» y la casilla: completo en el chat (sólo van a su navegador) y tapado
-	 * fuera. En la frase de la tarjeta y en los resultados, que sí vuelven al modelo, va siempre masked_email().
+	 * fuera. En la frase de la tarjeta, Digitalisimo_AI_Users::shown_email(): completo para la persona y tapado en lo que
+	 * vuelve al modelo; en los resultados y los errores, siempre tapado.
 	 */
 	protected static function email_for_person( $email ) {
-		return self::in_chat() ? self::clip( (string) $email, 160 ) : Digitalisimo_AI_Users::masked_email( $email );
+		return self::to_person() ? self::clip( (string) $email, 160 ) : Digitalisimo_AI_Users::masked_email( $email );
 	}
 
-	/** Un nombre que puso otra persona, para una frase nuestra: corto, sin comillas que la cierren y sin correos. */
-	protected static function foreign( $text, $max = 60 ) {
+	/**
+	 * Un nombre que puso otra persona, para una frase nuestra: corto, sin comillas que la cierren y sin correos (salvo en
+	 * la tarjeta que ve la persona).
+	 */
+	protected static function foreign( $text, $max = 60, $who = null ) {
 		$text = trim( (string) preg_replace( '/\s+/u', ' ', str_replace( array( '«', '»', '“', '”', '"' ), "'", (string) $text ) ) );
-		return self::clip( Digitalisimo_AI_Users::hide_emails( $text ), $max );
-	}
-
-	/** ¿Algún texto de la entrada trae un correo tapado en lugar del de verdad? */
-	private static function has_masked( $value ) {
-		if ( is_array( $value ) ) {
-			foreach ( $value as $item ) {
-				if ( self::has_masked( $item ) ) {
-					return true;
-				}
-			}
-			return false;
-		}
-		return Digitalisimo_AI_Users::is_masked( $value );
+		return self::clip( Digitalisimo_AI_Users::shown_text( $text, $who ), $max );
 	}
 
 	public static function permission( $input = null ) {
@@ -289,7 +285,8 @@ abstract class Digitalisimo_AI_Admin_Tool extends Digitalisimo_AI_Change_Tool {
 				return self::error( 'unknown_key', 'Esta herramienta no conoce «' . self::clip( (string) $key ) . '». Sólo admite: ' . self::join( static::INPUT ) . '.' );
 			}
 		}
-		return self::has_masked( $input ) ? self::error( 'masked_email', Digitalisimo_AI_Users::MASKED_NOTE ) : null;
+		// Un correo tapado lo rechaza, para todas las herramientas que escriben, Digitalisimo_AI_Confirm::wrap().
+		return null;
 	}
 
 	/** Una clave de una lista cerrada, o el error que dice las válidas. */

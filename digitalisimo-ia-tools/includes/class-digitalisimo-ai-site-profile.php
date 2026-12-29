@@ -335,7 +335,7 @@ final class Digitalisimo_AI_Site_Profile {
 		$p['whatsapp'] = self::digits( $in['whatsapp'] ?? '' );
 		$email        = $in['email'] ?? '';
 		$email        = sanitize_text_field( is_scalar( $email ) ? (string) $email : '' );
-		$p['email']   = '' !== $email && is_email( $email ) ? $email : '';
+		$p['email']   = '' !== $email && is_email( $email ) && ! ( class_exists( 'Digitalisimo_AI_Users' ) && Digitalisimo_AI_Users::is_masked( $email ) ) ? $email : '';
 		$p['hours']   = self::sanitize_hours( $in['hours'] ?? array() );
 		foreach ( self::SOCIAL as $key => $row ) {
 			$url = self::social_url( $in['social'][ $key ] ?? '', $row[1] );

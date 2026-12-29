@@ -494,7 +494,7 @@ final class Digitalisimo_AI_Assistant_Review {
 				'kind'    => (string) ( $action['kind'] ?? '' ),
 				'state'   => (string) ( $action['state'] ?? 'waiting' ),
 				'created' => gmdate( 'c', (int) ( $action['created'] ?? 0 ) ),
-				'text'    => self::clip( self::mask_text( (string) ( $action['card']['text'] ?? '' ) ) ),
+				'text'    => self::clip( self::mask_text( Digitalisimo_AI_Assistant_Card::said( (array) ( $action['card'] ?? array() ) ) ) ),
 				'input'   => self::mask_deep( is_array( $action['call']['input'] ?? null ) ? $action['call']['input'] : array() ),
 			);
 		}

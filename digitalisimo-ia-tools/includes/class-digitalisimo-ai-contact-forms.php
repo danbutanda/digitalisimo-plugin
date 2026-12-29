@@ -13,7 +13,8 @@ defined( 'ABSPATH' ) || exit;
  *
  * La Ability `digitalisimo-ia/contact-forms` (Digitalisimo_AI_Change_Tool):
  * - `list` (sólo lee): dónde hay formularios, si mandan avisos por correo y si guardan los mensajes; a qué correo llegan
- *   sólo lo ve quien administra el sitio.
+ *   sólo lo ve quien administra el sitio. Ese correo de destino va completo a propósito, también para el modelo: es un
+ *   dato de contacto del negocio y es lo que se pregunta (el de una persona del sitio, en cambio, va tapado).
  * - `messages` (sólo lee): los mensajes recibidos, los más nuevos primero, con el nombre de cada campo. Ni IP ni
  *   navegador. Sólo `manage_options`, como la pantalla de envíos del constructor (revisión crítica del 2026-12-04: son
  *   datos personales de clientes). Si un filtro de capacidades dejara pasar a alguien más, sus correos salen ocultos.
@@ -549,7 +550,7 @@ final class Digitalisimo_AI_Contact_Forms extends Digitalisimo_AI_Change_Tool {
 				continue;
 			}
 			$clean = function_exists( 'sanitize_email' ) ? sanitize_email( $mail ) : $mail;
-			if ( ! is_email( $clean ) || $clean !== $mail ) {
+			if ( ! is_email( $clean ) || $clean !== $mail || ( class_exists( 'Digitalisimo_AI_Users' ) && Digitalisimo_AI_Users::is_masked( $mail ) ) ) {
 				return self::error( 'bad_email', 'Ese correo no es válido: «' . self::clip( $mail ) . '».' );
 			}
 			$out[ strtolower( $clean ) ] = $clean;

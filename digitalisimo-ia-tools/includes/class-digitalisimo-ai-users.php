@@ -175,8 +175,8 @@ final class Digitalisimo_AI_Users {
 		$out    = array( 'usuarios' => array(), 'total' => count( $users ) );
 		foreach ( array_slice( $users, 0, 20 ) as $user ) {
 			$row = array(
-				'nombre'    => self::hide_emails( $user->display_name ),
-				'usuario'   => (string) $user->user_nicename,
+				'nombre'    => self::called( $user ),
+				'usuario'   => self::handle( $user ),
 				'rol'       => self::roles_phrase( (array) $user->roles ),
 				'contenido' => self::content_count( (int) $user->ID ),
 			);
@@ -184,7 +184,7 @@ final class Digitalisimo_AI_Users {
 				$row['es_tu_usuario'] = true;
 			}
 			if ( $emails ) {
-				$row['correo'] = self::masked_email( $user->user_email );
+				$row['correo'] = self::masked_email( $user->user_email, $user );
 			}
 			$out['usuarios'][] = $row;
 		}
@@ -244,7 +244,7 @@ final class Digitalisimo_AI_Users {
 				if ( ! current_user_can( 'create_users' ) && ! current_user_can( 'list_users' ) ) {
 					return self::error( 'create_forbidden', 'Tu usuario no puede crear usuarios en este sitio.', 403 );
 				}
-				return self::error( 'exists', 'Ya hay alguien con ese correo en tu sitio: ' . self::clip( self::hide_emails( $existing->display_name ) ) . '. Si quieres cambiarle el rol, eso sí se puede.' );
+				return self::error( 'exists', 'Ya hay alguien con ese correo en tu sitio: ' . self::called( $existing ) . '. Si quieres cambiarle el rol, eso sí se puede.' );
 			}
 			// En una red: ya tiene cuenta en otro sitio. Sin su aceptación sólo la agrega quien administra la red (el
 			// núcleo le manda una invitación a confirmar a cualquier otro administrador): no se revela de quién es.
@@ -288,7 +288,7 @@ final class Digitalisimo_AI_Users {
 			return $user;
 		}
 		if ( ! self::can_promote( (int) $user->ID ) ) {
-			return self::error( 'role_forbidden', 'Tu usuario no puede cambiar el rol de ' . self::clip( self::hide_emails( $user->display_name ) ) . '.', 403 );
+			return self::error( 'role_forbidden', 'Tu usuario no puede cambiar el rol de ' . self::called( $user ) . '.', 403 );
 		}
 		if ( (int) $user->ID === (int) get_current_user_id() ) {
 			return self::error( 'self', 'No cambio tu propio rol desde aquí: podrías quedarte sin acceso. Eso lo hace otra persona que administre el sitio.' );
@@ -299,10 +299,10 @@ final class Digitalisimo_AI_Users {
 		}
 		$before = array_values( array_map( 'strval', (array) $user->roles ) );
 		if ( array( $role ) === $before ) {
-			return self::error( 'nothing', self::clip( self::hide_emails( $user->display_name ) ) . ' ya es ' . self::role_word( $role ) . ': no hay nada que cambiar.' );
+			return self::error( 'nothing', self::called( $user ) . ' ya es ' . self::role_word( $role ) . ': no hay nada que cambiar.' );
 		}
 		if ( in_array( 'administrator', $before, true ) && 'administrator' !== $role && self::last_admin( (int) $user->ID ) ) {
-			return self::error( 'last_admin', self::clip( self::hide_emails( $user->display_name ) ) . ' es el único administrador del sitio: si le quito ese rol, nadie podría administrarlo. Primero da el rol de administrador a otra persona.' );
+			return self::error( 'last_admin', self::called( $user ) . ' es el único administrador del sitio: si le quito ese rol, nadie podría administrarlo. Primero da el rol de administrador a otra persona.' );
 		}
 		return array( 'action' => 'set_role', 'user' => $user, 'before' => $before, 'role' => $role );
 	}
@@ -322,10 +322,10 @@ final class Digitalisimo_AI_Users {
 				return self::error( 'network_forbidden', 'Sólo quien administra toda la red puede borrar una cuenta de la red. Desde aquí puedo quitarla sólo de este sitio.', 403 );
 			}
 			if ( is_super_admin( $id ) ) {
-				return self::error( 'network_admin', self::clip( self::hide_emails( $user->display_name ) ) . ' administra toda la red: su cuenta no se borra desde aquí.' );
+				return self::error( 'network_admin', self::called( $user ) . ' administra toda la red: su cuenta no se borra desde aquí.' );
 			}
 			if ( count( (array) get_blogs_of_user( $id ) ) > 1 ) {
-				return self::error( 'other_sites', self::clip( self::hide_emails( $user->display_name ) ) . ' también entra a otros sitios de la red: no borro su cuenta. Puedo quitarla sólo de este sitio.' );
+				return self::error( 'other_sites', self::called( $user ) . ' también entra a otros sitios de la red: no borro su cuenta. Puedo quitarla sólo de este sitio.' );
 			}
 		} elseif ( is_multisite() ) {
 			if ( ! current_user_can( 'remove_users' ) || ! current_user_can( 'remove_user', $id ) ) {
@@ -338,13 +338,13 @@ final class Digitalisimo_AI_Users {
 			return self::error( 'self', 'No te quito a ti mismo del sitio desde aquí: te quedarías sin acceso.' );
 		}
 		if ( in_array( 'administrator', (array) $user->roles, true ) && self::last_admin( $id ) ) {
-			return self::error( 'last_admin', self::clip( self::hide_emails( $user->display_name ) ) . ' es el único administrador del sitio: si lo quito, nadie podría administrarlo.' );
+			return self::error( 'last_admin', self::called( $user ) . ' es el único administrador del sitio: si lo quito, nadie podría administrarlo.' );
 		}
 		$plan = array( 'action' => 'remove', 'user' => $user, 'network' => $network, 'to' => null, 'count' => self::content_count( $id ), 'any' => self::content_count( $id, true ) );
 		$to   = self::clean( $input['reassign_to'] ?? '' );
 		if ( $plan['any'] > 0 ) {
 			if ( '' === $to ) {
-				return self::error( 'reassign', self::clip( self::hide_emails( $user->display_name ) ) . ' tiene contenido en tu sitio (' . self::count_words( $plan['count'] ) . '): hace falta saber a quién se lo paso antes de quitarlo. Pregúntalo y vuelve a llamar con reassign_to.' );
+				return self::error( 'reassign', self::called( $user ) . ' tiene contenido en tu sitio (' . self::count_words( $plan['count'] ) . '): hace falta saber a quién se lo paso antes de quitarlo. Pregúntalo y vuelve a llamar con reassign_to.' );
 			}
 			$other = self::find( $to );
 			if ( is_wp_error( $other ) ) {
@@ -364,7 +364,7 @@ final class Digitalisimo_AI_Users {
 			return $user;
 		}
 		if ( ! current_user_can( 'edit_user', (int) $user->ID ) ) {
-			return self::error( 'reset_forbidden', 'Tu usuario no puede mandarle a ' . self::clip( self::hide_emails( $user->display_name ) ) . ' el correo para cambiar su contraseña.', 403 );
+			return self::error( 'reset_forbidden', 'Tu usuario no puede mandarle a ' . self::called( $user ) . ' el correo para cambiar su contraseña.', 403 );
 		}
 		if ( ! function_exists( 'retrieve_password' ) ) {
 			return self::error( 'reset_missing', 'Tu WordPress es muy antiguo para mandar ese correo desde aquí.' );
@@ -395,10 +395,10 @@ final class Digitalisimo_AI_Users {
 		$now = array_values( array_map( 'strval', (array) $user->roles ) );
 		if ( 'set_role' === $entry['kind'] ) {
 			if ( ! self::can_promote( (int) $user->ID ) ) {
-				return self::error( 'role_forbidden', 'Tu usuario no puede cambiar el rol de ' . self::clip( self::hide_emails( $user->display_name ) ) . '.', 403 );
+				return self::error( 'role_forbidden', 'Tu usuario no puede cambiar el rol de ' . self::called( $user ) . '.', 403 );
 			}
 			if ( self::differs( $now, (array) $entry['after'] ) ) {
-				return self::error( 'changed_since', 'Después de ese cambio alguien cambió otra vez el rol de ' . self::clip( self::hide_emails( $user->display_name ) ) . ': no lo deshago para no borrar ese cambio.', 409 );
+				return self::error( 'changed_since', 'Después de ese cambio alguien cambió otra vez el rol de ' . self::called( $user ) . ': no lo deshago para no borrar ese cambio.', 409 );
 			}
 			$editable = self::editable_roles();
 			foreach ( (array) $entry['before'] as $role ) {
@@ -407,7 +407,7 @@ final class Digitalisimo_AI_Users {
 				}
 			}
 			if ( in_array( 'administrator', $now, true ) && ! in_array( 'administrator', (array) $entry['before'], true ) && self::last_admin( (int) $user->ID ) ) {
-				return self::error( 'last_admin', self::clip( self::hide_emails( $user->display_name ) ) . ' es ahora el único administrador del sitio: no le quito ese rol.' );
+				return self::error( 'last_admin', self::called( $user ) . ' es ahora el único administrador del sitio: no le quito ese rol.' );
 			}
 			return array( 'action' => 'undo', 'entry' => $entry, 'user' => $user );
 		}
@@ -416,13 +416,13 @@ final class Digitalisimo_AI_Users {
 			return self::error( 'gone', 'Esa cuenta ya no es la que agregué: no hay nada que deshacer.' );
 		}
 		if ( isset( $entry['role'] ) && array( (string) $entry['role'] ) !== $now ) {
-			return self::error( 'changed_since', 'Después de agregarla alguien le cambió el rol a ' . self::clip( self::hide_emails( $user->display_name ) ) . ': no la quito para no borrar ese cambio.', 409 );
+			return self::error( 'changed_since', 'Después de agregarla alguien le cambió el rol a ' . self::called( $user ) . ': no la quito para no borrar ese cambio.', 409 );
 		}
 		if ( self::content_count( (int) $user->ID, true ) > 0 ) {
-			return self::error( 'has_content', self::clip( self::hide_emails( $user->display_name ) ) . ' ya tiene contenido en tu sitio: no la quito al deshacer. Si de verdad quieres quitarla, hay que decir a quién pasa su contenido.' );
+			return self::error( 'has_content', self::called( $user ) . ' ya tiene contenido en tu sitio: no la quito al deshacer. Si de verdad quieres quitarla, hay que decir a quién pasa su contenido.' );
 		}
 		if ( in_array( 'administrator', $now, true ) && self::last_admin( (int) $user->ID ) ) {
-			return self::error( 'last_admin', self::clip( self::hide_emails( $user->display_name ) ) . ' es ahora el único administrador del sitio: no la quito.' );
+			return self::error( 'last_admin', self::called( $user ) . ' es ahora el único administrador del sitio: no la quito.' );
 		}
 		$cap = is_multisite() ? array( 'remove_users', 'remove_user' ) : array( 'delete_users', 'delete_user' );
 		if ( ! current_user_can( $cap[0] ) || ! current_user_can( $cap[1], (int) $user->ID ) ) {
@@ -444,7 +444,7 @@ final class Digitalisimo_AI_Users {
 				return self::error( 'create_failed', 'No pude darle acceso a este sitio. No cambié nada.', 500 );
 			}
 			$entry = self::add( array( 'kind' => 'create', 'target' => $id, 'role' => $role, 'registered' => (string) $plan['existing']->user_registered ) );
-			return array( 'ok' => true, 'change_id' => $entry['id'], 'nombre' => self::hide_emails( $plan['name'] ), 'rol' => self::role_word( $role ), 'nota' => 'Ya tenía cuenta en la red: entra con su contraseña de siempre. Se puede deshacer con action undo.' );
+			return array( 'ok' => true, 'change_id' => $entry['id'], 'nombre' => self::called( $plan['existing'] ), 'rol' => self::role_word( $role ), 'nota' => 'Ya tenía cuenta en la red: entra con su contraseña de siempre. Se puede deshacer con action undo.' );
 		}
 		// Una contraseña al azar que nadie ve: la persona elige la suya con el enlace del correo de bienvenida.
 		$pass = wp_generate_password( 24, true, true );
@@ -480,7 +480,7 @@ final class Digitalisimo_AI_Users {
 		$user = $plan['user'];
 		$user->set_role( (string) $plan['role'] );
 		$entry = self::add( array( 'kind' => 'set_role', 'target' => (int) $user->ID, 'before' => $plan['before'], 'after' => array( (string) $plan['role'] ) ) );
-		return array( 'ok' => true, 'change_id' => $entry['id'], 'nombre' => self::hide_emails( $user->display_name ), 'rol' => self::role_word( $plan['role'] ), 'nota' => 'Se puede deshacer con action undo y este change_id.' );
+		return array( 'ok' => true, 'change_id' => $entry['id'], 'nombre' => self::called( $user ), 'rol' => self::role_word( $plan['role'] ), 'nota' => 'Se puede deshacer con action undo y este change_id.' );
 	}
 
 	private static function apply_remove( array $plan ) {
@@ -493,17 +493,17 @@ final class Digitalisimo_AI_Users {
 		}
 		// En una red, wp_delete_user() sólo lo quita de este sitio (con su contenido pasado a otra persona).
 		if ( ! wp_delete_user( $id, $to ) ) {
-			return self::error( 'remove_failed', 'No pude quitar a ' . self::clip( self::hide_emails( $user->display_name ) ) . '.', 500 );
+			return self::error( 'remove_failed', 'No pude quitar a ' . self::called( $user ) . '.', 500 );
 		}
 		if ( $plan['network'] ) {
 			if ( ! function_exists( 'wpmu_delete_user' ) ) {
 				require_once ABSPATH . 'wp-admin/includes/ms.php';
 			}
 			if ( ! wpmu_delete_user( $id ) ) {
-				return array( 'ok' => true, 'nombre' => self::hide_emails( $user->display_name ), 'nota' => 'La quité de este sitio, pero no pude borrar su cuenta de la red.' );
+				return array( 'ok' => true, 'nombre' => self::called( $user ), 'nota' => 'La quité de este sitio, pero no pude borrar su cuenta de la red.' );
 			}
 		}
-		return array( 'ok' => true, 'nombre' => self::hide_emails( $user->display_name ), 'contenido_pasado_a' => $plan['to'] ? self::hide_emails( $plan['to']->display_name ) : '', 'nota' => 'No se puede deshacer.' );
+		return array( 'ok' => true, 'nombre' => self::called( $user ), 'contenido_pasado_a' => $plan['to'] ? self::called( $plan['to'] ) : '', 'nota' => 'No se puede deshacer.' );
 	}
 
 	private static function apply_reset( array $plan ) {
@@ -511,7 +511,7 @@ final class Digitalisimo_AI_Users {
 		if ( is_wp_error( $done ) || ! $done ) {
 			return self::error( 'reset_failed', 'No pude mandar el correo (puede que tu sitio no esté mandando correos).', 500 );
 		}
-		return array( 'ok' => true, 'nombre' => self::hide_emails( $plan['user']->display_name ), 'nota' => 'Le llegó el correo para elegir una contraseña nueva; la de ahora sigue sirviendo hasta que la cambie.' );
+		return array( 'ok' => true, 'nombre' => self::called( $plan['user'] ), 'nota' => 'Le llegó el correo para elegir una contraseña nueva; la de ahora sigue sirviendo hasta que la cambie.' );
 	}
 
 	private static function apply_undo( array $plan ) {
@@ -524,17 +524,17 @@ final class Digitalisimo_AI_Users {
 				$user->add_role( (string) $role );
 			}
 			self::mark_undone( (string) $entry['id'] );
-			return array( 'ok' => true, 'nombre' => self::hide_emails( $user->display_name ), 'rol' => self::roles_phrase( $roles ) );
+			return array( 'ok' => true, 'nombre' => self::called( $user ), 'rol' => self::roles_phrase( $roles ) );
 		}
 		if ( ! function_exists( 'wp_delete_user' ) ) {
 			require_once ABSPATH . 'wp-admin/includes/user.php';
 		}
 		// En una red sólo la quita de este sitio (nunca borra la cuenta de la red al deshacer).
 		if ( ! wp_delete_user( (int) $user->ID, (int) get_current_user_id() ) ) {
-			return self::error( 'remove_failed', 'No pude quitar a ' . self::clip( self::hide_emails( $user->display_name ) ) . '.', 500 );
+			return self::error( 'remove_failed', 'No pude quitar a ' . self::called( $user ) . '.', 500 );
 		}
 		self::mark_undone( (string) $entry['id'] );
-		return array( 'ok' => true, 'nombre' => self::hide_emails( $user->display_name ), 'nota' => 'Ya no está en tu sitio.' );
+		return array( 'ok' => true, 'nombre' => self::called( $user ), 'nota' => 'Ya no está en tu sitio.' );
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -557,35 +557,35 @@ final class Digitalisimo_AI_Users {
 		}
 		switch ( $plan['action'] ) {
 			case 'create':
-				$who  = self::clip( $plan['name'] ) . ' (' . self::clip( $plan['email'] ) . ')';
+				$who  = $plan['existing'] ? self::person( $plan['existing'] ) : self::clip( $plan['name'] ) . ' (' . self::cut( $plan['email'], 160 ) . ')';
 				$text = $plan['existing']
 					? 'Voy a darle acceso a tu sitio a ' . $who . ' como ' . self::role_word( $plan['role'] ) . '. Ya tiene cuenta en otro sitio de tu red: entra con la contraseña que ya usa.'
 					: 'Voy a agregar a ' . $who . ' a tu sitio como ' . self::role_word( $plan['role'] ) . '. Le llegará un correo para que elija su propia contraseña: yo nunca la veo.';
 				return array( 'text' => $text, 'undo' => true ) + self::power_warning( $plan['role'] );
 			case 'set_role':
 				$user = $plan['user'];
-				return array( 'text' => 'Voy a cambiar el rol de ' . self::clip( self::hide_emails( $user->display_name ) ) . ': ahora es ' . self::roles_phrase( $plan['before'] ) . ' y pasará a ser ' . self::role_word( $plan['role'] ) . '.', 'undo' => true ) + self::power_warning( $plan['role'] );
+				return array( 'text' => 'Voy a cambiar el rol de ' . self::person( $user ) . ': ahora es ' . self::roles_phrase( $plan['before'] ) . ' y pasará a ser ' . self::role_word( $plan['role'] ) . '.', 'undo' => true ) + self::power_warning( $plan['role'] );
 			case 'remove':
 				$user = $plan['user'];
-				$text = 'Voy a quitar a ' . self::clip( self::hide_emails( $user->display_name ) ) . ' de tu sitio' . ( $plan['network'] ? ' y borrar su cuenta de toda la red' : '' ) . '.';
+				$text = 'Voy a quitar a ' . self::person( $user ) . ' de tu sitio' . ( $plan['network'] ? ' y borrar su cuenta de toda la red' : '' ) . '.';
 				if ( $plan['to'] ) {
-					$text .= $plan['count'] > 0 ? ' ' . self::ucfirst( self::count_words( $plan['count'], true ) ) . ( 1 === (int) $plan['count'] ? ' pasa a ' : ' pasan a ' ) . self::clip( self::hide_emails( $plan['to']->display_name ) ) . '.' : ' Lo poco que tenía guardado pasa a ' . self::clip( self::hide_emails( $plan['to']->display_name ) ) . '.';
+					$text .= $plan['count'] > 0 ? ' ' . self::ucfirst( self::count_words( $plan['count'], true ) ) . ( 1 === (int) $plan['count'] ? ' pasa a ' : ' pasan a ' ) . self::person( $plan['to'] ) . '.' : ' Lo poco que tenía guardado pasa a ' . self::person( $plan['to'] ) . '.';
 				} else {
 					$text .= ' No tiene entradas, páginas ni productos a su nombre.';
 				}
 				return array( 'text' => $text, 'final' => 'Esto no se puede deshacer: ya no podrá entrar' . ( $plan['network'] ? ' a ningún sitio de la red' : ' a tu sitio' ) . '.', 'ack' => true, 'ack_label' => 'Sí, entiendo que no se puede deshacer.' );
 			case 'reset_password':
-				return array( 'text' => 'Voy a mandarle a ' . self::clip( self::hide_emails( $plan['user']->display_name ) ) . ' un correo para que elija una contraseña nueva. Su contraseña de ahora sigue sirviendo hasta que la cambie.', 'final' => 'El correo sale enseguida: eso no se puede deshacer.' );
+				return array( 'text' => 'Voy a mandarle a ' . self::person( $plan['user'] ) . ' un correo para que elija una contraseña nueva. Su contraseña de ahora sigue sirviendo hasta que la cambie.', 'final' => 'El correo sale enseguida: eso no se puede deshacer.' );
 			default:
 				$entry = $plan['entry'];
 				if ( 'set_role' === $entry['kind'] ) {
-					$card = array( 'text' => 'Voy a regresar a ' . self::clip( self::hide_emails( $plan['user']->display_name ) ) . ' a su rol de antes: ' . self::roles_phrase( (array) $entry['before'] ) . '.' );
+					$card = array( 'text' => 'Voy a regresar a ' . self::person( $plan['user'] ) . ' a su rol de antes: ' . self::roles_phrase( (array) $entry['before'] ) . '.' );
 					foreach ( (array) $entry['before'] as $role ) {
 						$card += self::power_warning( (string) $role );
 					}
 					return $card;
 				}
-				return array( 'text' => 'Voy a quitar de tu sitio a ' . self::clip( self::hide_emails( $plan['user']->display_name ) ) . ', a quien agregué antes. Todavía no tiene entradas, páginas ni productos.', 'final' => 'Quitarla no se puede deshacer: ya no podrá entrar a tu sitio.', 'ack' => true, 'ack_label' => 'Sí, entiendo que no se puede deshacer.' );
+				return array( 'text' => 'Voy a quitar de tu sitio a ' . self::person( $plan['user'] ) . ', a quien agregué antes. Todavía no tiene entradas, páginas ni productos.', 'final' => 'Quitarla no se puede deshacer: ya no podrá entrar a tu sitio.', 'ack' => true, 'ack_label' => 'Sí, entiendo que no se puede deshacer.' );
 		}
 	}
 
@@ -619,8 +619,148 @@ final class Digitalisimo_AI_Users {
 	/** Lo que se dice cuando llega un correo tapado donde hace falta el completo. */
 	const MASKED_NOTE = 'Ese correo está tapado (así te lo doy yo): hace falta el completo, y lo tiene que escribir la persona. Para nombrar a alguien que ya está, usa su usuario.';
 
-	/** «juana@dominio.com» → «j***@dominio.com»: lo único del correo de una persona que le llega al modelo. */
-	public static function masked_email( $email ) {
+	/** @var bool Se está armando la tarjeta que ve la persona en el chat: lleva los datos completos (for_person()). */
+	private static $full = false;
+	/** @var bool Desde for_person() se nombró a alguien o se dijo un correo completo. */
+	private static $said = false;
+	/** @var bool Se está armando algo que se le contesta a un modelo: nada completo, venga de donde venga (for_model()). */
+	private static $model = false;
+
+	/** Arma algo que se le contesta a un modelo (la primera respuesta del MCP): siempre con los correos tapados. */
+	public static function for_model( callable $fn ) {
+		$was         = array( self::$full, self::$model );
+		self::$full  = false;
+		self::$model = true;
+		try {
+			return $fn();
+		} finally {
+			list( self::$full, self::$model ) = $was;
+		}
+	}
+
+	public static function is_for_model() {
+		return self::$model;
+	}
+
+	/**
+	 * Arma algo para la persona que chatea (la tarjeta, que sólo va a su navegador): ahí person(), shown_email() y
+	 * shown_text() dicen los datos completos, para que no confirme a ciegas entre dos personas parecidas. Fuera de una
+	 * petición del Asistente (el MCP externo: lo lee otro modelo) se arma igual que siempre, con los correos tapados.
+	 *
+	 * @return array{0:mixed,1:bool} Lo que devolvió `$fn` y si lleva algún dato que el modelo no debe ver.
+	 */
+	public static function for_person( callable $fn ) {
+		if ( self::$full || self::$model || ! self::in_chat() ) {
+			return array( $fn(), false );
+		}
+		self::$full = true;
+		self::$said = false;
+		try {
+			$out = $fn();
+			return array( $out, self::$said );
+		} finally {
+			self::$full = false;
+			self::$said = false;
+		}
+	}
+
+	/** ¿Esta petición es del Asistente del escritorio? (Digitalisimo_AI_Assistant_Context: su nonce y su usuario). */
+	private static function in_chat() {
+		if ( ! class_exists( 'Digitalisimo_AI_Assistant_Context', false ) || ! class_exists( 'Digitalisimo_AI_Assistant', false ) ) {
+			return false;
+		}
+		return true === Digitalisimo_AI_Assistant_Context::with(
+			self::NAME,
+			'read',
+			function () {
+				return null !== Digitalisimo_AI_Assistant_Context::current();
+			}
+		);
+	}
+
+	/** ¿Se está armando la tarjeta que ve la persona? (for_person()). */
+	public static function is_full() {
+		return self::$full;
+	}
+
+	/** Un dato que sólo debe ver la persona: tal cual en su tarjeta; en todo lo demás, `$safe`. */
+	public static function shown( $text, $safe ) {
+		if ( ! self::$full || $safe === $text ) {
+			return $safe;
+		}
+		self::$said = true;
+		return $text;
+	}
+
+	/** Un correo guardado: completo en la tarjeta de la persona; en todo lo demás, tapado. */
+	public static function shown_email( $email, $who = null ) {
+		return self::shown( trim( is_scalar( $email ) ? (string) $email : '' ), self::masked_email( $email, $who ) );
+	}
+
+	/** Un texto guardado que puede llevar un correo: completo en la tarjeta de la persona; en todo lo demás, tapado. */
+	public static function shown_text( $text, $who = null ) {
+		return self::shown( is_scalar( $text ) ? (string) $text : '', self::hide_emails( $text, $who ) );
+	}
+
+	/**
+	 * ¿Un texto nuevo trae, tapado, un correo que ese mismo dato tiene hoy? El modelo lo leyó tapado y lo devuelve así:
+	 * guardarlo lo echaría a perder.
+	 */
+	public static function kept_mask( $new, $old, $who = null ) {
+		foreach ( array( self::hide_emails( $old ), self::hide_emails( $old, $who ) ) as $seen ) {
+			preg_match_all( '/[^\s<>"\'(),;:«»@]\*{3}@[^\s<>"\'(),;:«»@]*[^\s<>"\'(),;:«»@.]/u', $seen, $m );
+			foreach ( $m[0] as $mask ) {
+				if ( false !== strpos( (string) $new, $mask ) && false === strpos( (string) $old, $mask ) ) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Alguien, para la tarjeta de un cambio: «Ana (su usuario es ana y su correo, ana@dominio.com)». El nombre se lo
+	 * pone cada quien y puede repetirse o ser un correo: el usuario y el correo dicen quién es. Completo para la persona;
+	 * fuera de su tarjeta, con el correo tapado y handle(). El correo, sólo si quien chatea puede ver los de otros.
+	 *
+	 * @param object $user  La cuenta (WP_User o una fila de get_users()).
+	 * @param string $open  Lo que abre el nombre («).
+	 * @param string $close Lo que lo cierra (»).
+	 */
+	public static function person( $user, $open = '', $close = '' ) {
+		$name  = trim( (string) preg_replace( '/\s+/u', ' ', str_replace( array( '«', '»', '“', '”', '"' ), "'", (string) ( $user->display_name ?? '' ) ) ) );
+		$login = (string) ( $user->user_login ?? '' );
+		$email = (string) ( $user->user_email ?? '' );
+		$mail  = '' !== $email && ( current_user_can( 'list_users' ) || (int) ( $user->ID ?? 0 ) === (int) get_current_user_id() );
+		if ( self::$full ) {
+			self::$said = true;
+			// Sin permiso para ver correos, un nombre o un usuario que es un correo tampoco se enseña.
+			$name  = $mail ? $name : self::hide_emails( $name, $user );
+			$login = $mail ? $login : self::handle( $user );
+		} else {
+			$name  = self::hide_emails( $name, $user );
+			$login = self::handle( $user );
+			$email = self::masked_email( $email, $user );
+		}
+		return $open . self::clip( '' !== $name ? $name : $login ) . $close . ' (su usuario es ' . self::cut( $login, 100 ) . ( $mail ? ' y su correo, ' . self::cut( $email, 160 ) : '' ) . ')';
+	}
+
+	/** Cómo se llama alguien, para un resultado o un error (vuelven al modelo). */
+	private static function called( $user ) {
+		return self::clip( self::hide_emails( $user->display_name ?? '', $user ) );
+	}
+
+	private static function cut( $text, $max ) {
+		return Digitalisimo_AI_Assistant_Tools::clip( Digitalisimo_AI_Assistant_Tools::visible_text( (string) $text ), $max );
+	}
+
+	/**
+	 * «juana@dominio.com» → «j***@dominio.com»: lo único del correo de una persona que le llega al modelo. Con `$who`, si
+	 * su usuario (o su nombre) ya dice lo que va antes de la arroba, también se tapa el dominio: «j***@***».
+	 *
+	 * @param object|null $who De quién es ese correo.
+	 */
+	public static function masked_email( $email, $who = null ) {
 		$email = trim( is_scalar( $email ) ? (string) $email : '' );
 		if ( '' === $email ) {
 			return '';
@@ -629,29 +769,93 @@ final class Digitalisimo_AI_Users {
 		if ( false === $at || 0 === $at ) {
 			return '***';
 		}
-		return ( function_exists( 'mb_substr' ) ? mb_substr( $email, 0, 1, 'UTF-8' ) : substr( $email, 0, 1 ) ) . '***' . substr( $email, $at );
+		$first = function_exists( 'mb_substr' ) ? mb_substr( $email, 0, 1, 'UTF-8' ) : substr( $email, 0, 1 );
+		return $first . '***' . ( self::tells( $who, substr( $email, 0, $at ) ) ? '@***' : substr( $email, $at ) );
+	}
+
+	/** ¿El usuario o el nombre de esa persona, que sí se ven, son lo que va antes de la arroba de su correo? */
+	private static function tells( $who, $local ) {
+		if ( ! is_object( $who ) ) {
+			return false;
+		}
+		$bare = function ( $text ) {
+			return (string) preg_replace( '/[\s._+-]+/', '', self::norm( $text ) );
+		};
+		foreach ( array( $who->user_login ?? '', $who->user_nicename ?? '' ) as $name ) {
+			if ( false === strpos( (string) $name, '@' ) && '' !== $bare( $name ) && $bare( $name ) === $bare( $local ) ) {
+				return true;
+			}
+		}
+		foreach ( array( $who->display_name ?? '', $who->nickname ?? '' ) as $name ) {
+			if ( is_scalar( $name ) && '' !== self::norm( $name ) && self::norm( $name ) === self::norm( $local ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/** Un texto con los correos que lleve, tapados (hay cuentas cuyo nombre visible o usuario es su correo). */
-	public static function hide_emails( $text ) {
+	public static function hide_emails( $text, $who = null ) {
 		return (string) preg_replace_callback(
 			'/[^\s<>"\'(),;:«»@]+@[^\s<>"\'(),;:«»@]+\.[^\s<>"\'(),;:«»@]*[^\s<>"\'(),;:«»@.]/u',
-			function ( $m ) {
-				return self::masked_email( $m[0] );
+			function ( $m ) use ( $who ) {
+				return self::masked_email( $m[0], $who );
 			},
 			is_scalar( $text ) ? (string) $text : ''
 		);
 	}
 
-	/** El usuario de alguien para nombrarlo ante el modelo: si es un correo, su versión para direcciones (también lo encuentra). */
+	/** El usuario de alguien para nombrarlo ante el modelo: si es un correo, su número de cuenta (by_number() lo encuentra). */
 	public static function handle( $user ) {
 		$login = (string) ( $user->user_login ?? '' );
-		return false !== strpos( $login, '@' ) ? (string) ( $user->user_nicename ?? self::masked_email( $login ) ) : $login;
+		if ( false === strpos( $login, '@' ) ) {
+			return $login;
+		}
+		return (int) ( $user->ID ?? 0 ) > 0 ? 'cuenta ' . (int) $user->ID : self::masked_email( $login );
 	}
 
-	/** ¿Trae un correo tapado (el que ve el modelo) en lugar del de verdad? */
+	/** El número de «cuenta 12», como la nombra handle(); 0 si no es eso. */
+	public static function by_number( $text ) {
+		return is_scalar( $text ) && preg_match( '/^\s*@?cuenta\s+(\d{1,18})\s*$/iu', (string) $text, $m ) ? (int) $m[1] : 0;
+	}
+
+	/**
+	 * ¿Lo que llegó es una dirección (o una lista de direcciones, con o sin nombre: «Ana <a***@dominio.com>») con algún
+	 * correo tapado? is_email() los da por buenos. Un texto que sólo menciona uno, o un CSS, no: eso no es un correo
+	 * que haga falta. Sirve también con dominios de otros alfabetos («niño.example»).
+	 */
 	public static function is_masked( $value ) {
-		return is_string( $value ) && 1 === preg_match( '/[^\s@*\/](?:\*{3}|•{3})@[a-z0-9.-]+\.[a-z]{2,}/iu', $value );
+		if ( ! is_string( $value ) || strlen( $value ) > 5000 || false === strpos( $value, '@' ) || ! preg_match( '/[*•]/u', $value ) ) {
+			return false;
+		}
+		$found = false;
+		foreach ( preg_split( '/[,;\r\n]+/', $value ) as $piece ) {
+			$piece = trim( $piece );
+			if ( '' === $piece ) {
+				continue;
+			}
+			$list = preg_match( '/^[^<>@]*<([^<>]+)>$/u', $piece, $m ) ? array( trim( $m[1] ) ) : preg_split( '/\s+/', $piece );
+			foreach ( $list as $mail ) {
+				if ( ! preg_match( '/^(?:mailto:)?([^\s@<>\/{}]+)@([^\s@<>\/{}]+)$/iu', $mail, $m ) ) {
+					return false;
+				}
+				$found = $found || preg_match( '/[*•]/u', $m[1] . $m[2] );
+			}
+		}
+		return (bool) $found;
+	}
+
+	/** ¿Algún dato de la entrada de una herramienta es un correo tapado? (Digitalisimo_AI_Confirm::wrap() lo rechaza). */
+	public static function has_masked( $value, $depth = 0 ) {
+		if ( is_array( $value ) ) {
+			foreach ( $depth < 12 ? $value : array() as $item ) {
+				if ( self::has_masked( $item, $depth + 1 ) ) {
+					return true;
+				}
+			}
+			return false;
+		}
+		return self::is_masked( $value );
 	}
 
 	private static function site_users() {
@@ -685,6 +889,11 @@ final class Digitalisimo_AI_Users {
 				}
 			}
 		}
+		$number = self::by_number( $text );
+		$named  = $number && self::is_member( $number ) ? get_user_by( 'id', $number ) : null;
+		if ( $named ) {
+			$exact[ $number ] = $named;
+		}
 		return array_values( $exact ? $exact : $like );
 	}
 
@@ -702,7 +911,7 @@ final class Digitalisimo_AI_Users {
 		}
 		$names = array();
 		foreach ( array_slice( $users, 0, 6 ) as $user ) {
-			$names[] = self::clip( self::hide_emails( $user->display_name ) ) . ' (su usuario es ' . self::clip( (string) $user->user_nicename ) . ', ' . self::roles_phrase( (array) $user->roles ) . ')';
+			$names[] = self::called( $user ) . ' (su usuario es ' . self::cut( self::handle( $user ), 100 ) . ', ' . self::roles_phrase( (array) $user->roles ) . ')';
 		}
 		return self::error( 'ambiguous', 'Hay ' . count( $users ) . ' personas que coinciden con «' . self::clip( $text ) . '»: ' . self::join( $names ) . '. Hace falta saber cuál es.' );
 	}
