@@ -822,7 +822,9 @@ final class Digitalisimo_AI_Users {
 	/**
 	 * ¿Lo que llegó es una dirección (o una lista de direcciones, con o sin nombre: «Ana <a***@dominio.com>») con algún
 	 * correo tapado? is_email() los da por buenos. Un texto que sólo menciona uno, o un CSS, no: eso no es un correo
-	 * que haga falta. Sirve también con dominios de otros alfabetos («niño.example»).
+	 * que haga falta. Sirve también con dominios de otros alfabetos («niño.example»). Tapado es sólo como lo tapa este
+	 * plugin (masked_email(): una letra, o ninguna, y tres asteriscos): un asterisco en otro lado es del dato, como el
+	 * cupón de `*@empresa.com`, una contraseña o un título.
 	 */
 	public static function is_masked( $value ) {
 		if ( ! is_string( $value ) || strlen( $value ) > 5000 || false === strpos( $value, '@' ) || ! preg_match( '/[*•]/u', $value ) ) {
@@ -839,7 +841,7 @@ final class Digitalisimo_AI_Users {
 				if ( ! preg_match( '/^(?:mailto:)?([^\s@<>\/{}]+)@([^\s@<>\/{}]+)$/iu', $mail, $m ) ) {
 					return false;
 				}
-				$found = $found || preg_match( '/[*•]/u', $m[1] . $m[2] );
+				$found = $found || preg_match( '/^[^*•]?(?:\*{3}|•{3})$/u', $m[1] );
 			}
 		}
 		return (bool) $found;
@@ -848,8 +850,9 @@ final class Digitalisimo_AI_Users {
 	/** ¿Algún dato de la entrada de una herramienta es un correo tapado? (Digitalisimo_AI_Confirm::wrap() lo rechaza). */
 	public static function has_masked( $value, $depth = 0 ) {
 		if ( is_array( $value ) ) {
-			foreach ( $depth < 12 ? $value : array() as $item ) {
-				if ( self::has_masked( $item, $depth + 1 ) ) {
+			foreach ( $depth < 12 ? $value : array() as $key => $item ) {
+				// Una contraseña lleva los signos que quiera.
+				if ( ! preg_match( '/^(password|pass|pwd|contrasena|contraseña)$/iu', (string) $key ) && self::has_masked( $item, $depth + 1 ) ) {
 					return true;
 				}
 			}
