@@ -696,4 +696,11 @@ $GLOBALS['rel'][ $pid ]['category'] = array( $uno ); // La mitad ya había regre
 $r = $X::execute( array( 'action' => 'undo', 'change_id' => $key ) );
 check( is_array( $r ) && array( $uno ) === array_values( $GLOBALS['rel'][ $pid ]['category'] ) && ! empty( $X::get( $key )['undone'] ), 'M26: pedido otra vez, termina aunque una parte ya estuviera: ' . $say( $r ) );
 
+/* ---------------- M27: lo que se ve tapado no se guarda, y el código pide casilla (revisión del 2026-12-29) ---------------- */
+$was   = $see();
+$asked = $ask( array( 'action' => 'edit_term', 'taxonomy' => 'categoría', 'term_id' => $uno, 'description' => 'Entrada de socios. Contraseña: [clave oculta]' ) );
+check( ! $asked['card'] && $was === $see() && false !== strpos( json_encode( $sent(), JSON_UNESCAPED_UNICODE ), 'la clave de verdad se pierde' ), 'M27: una descripción con la clave tapada no llega ni a tarjeta: ' . json_encode( $sent(), JSON_UNESCAPED_UNICODE ) );
+$asked = $ask( array( 'action' => 'edit_term', 'taxonomy' => 'categoría', 'term_id' => $uno, 'description' => 'Socios <img src=x onerror=a()>' ) );
+check( ! $asked['card'] || ! empty( $asked['card']['ack'] ), 'M27: una descripción con código pide casilla: ' . json_encode( $asked['card'], JSON_UNESCAPED_UNICODE ) );
+
 echo "OK ia-assistant-terminos: {$checks} comprobaciones\n";

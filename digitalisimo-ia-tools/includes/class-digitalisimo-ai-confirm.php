@@ -80,17 +80,37 @@ final class Digitalisimo_AI_Confirm {
 		);
 		$definition['execute_callback'] = static function ( $input = null ) use ( $execute, $name ) {
 			$clean = self::strip( $input );
-			$stop  = self::gate( $name, is_array( $clean ) ? $clean : array(), is_array( $input ) && array_key_exists( self::FIELD, $input ) ? $input[ self::FIELD ] : null );
+			$bad   = self::covered( $clean );
+			if ( $bad ) {
+				return $bad;
+			}
+			$stop = self::gate( $name, is_array( $clean ) ? $clean : array(), is_array( $input ) && array_key_exists( self::FIELD, $input ) ? $input[ self::FIELD ] : null );
 			return null !== $stop ? $stop : call_user_func( $execute, $clean );
 		};
 		$permission = $definition['permission_callback'] ?? null;
 		if ( is_callable( $permission ) ) {
 			// El permiso de cada herramienta arma su plan con la entrada: el código no es parte de ella.
 			$definition['permission_callback'] = static function ( $input = null ) use ( $permission ) {
-				return call_user_func( $permission, self::strip( $input ) );
+				$clean = self::strip( $input );
+				$bad   = self::covered( $clean );
+				return $bad ? $bad : call_user_func( $permission, $clean );
 			};
 		}
 		return $definition;
+	}
+
+	/**
+	 * Lo que el Asistente ve tapado no se puede volver a guardar: escribiría la tapa encima del dato de verdad. Es el
+	 * punto común de todas las herramientas que cambian algo (corre antes del plan, o sea antes de la tarjeta, y otra vez
+	 * al ejecutar). Aquí va también el rechazo de cualquier otro dato tapado (los correos).
+	 *
+	 * @return WP_Error|null
+	 */
+	private static function covered( $input ) {
+		if ( class_exists( 'Digitalisimo_AI_Content_Secrets' ) && Digitalisimo_AI_Content_Secrets::masked( $input, false ) ) {
+			return new WP_Error( self::ERR . 'masked', Digitalisimo_AI_Content_Secrets::MASKED, array( 'status' => 400 ) );
+		}
+		return null;
 	}
 
 	/** ¿Esta herramienta tiene el segundo paso puesto? */
