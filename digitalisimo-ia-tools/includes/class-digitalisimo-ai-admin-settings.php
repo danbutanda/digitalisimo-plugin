@@ -428,6 +428,9 @@ final class Digitalisimo_AI_Admin_Settings extends Digitalisimo_AI_Admin_Tool {
 				if ( strlen( $text ) > (int) $f['max'] || preg_match( '/[<>"\s]/', $text ) ) {
 					return self::error( 'value', self::ucfirst( self::lower( $f['say'] ) ) . ' (' . $key . ') es un texto corto, sin espacios.' );
 				}
+				if ( Digitalisimo_AI_Users::kept_mask( $text, get_option( $f['o'] ) ) ) {
+					return self::error( 'masked_email', Digitalisimo_AI_Users::MASKED_NOTE, 422 );
+				}
 				return $text;
 		}
 		$text = is_scalar( $value ) ? trim( (string) $value ) : '';
@@ -793,6 +796,22 @@ final class Digitalisimo_AI_Admin_Settings extends Digitalisimo_AI_Admin_Tool {
 	}
 
 	/**
+	 * La ruta que se firma cuando la comprobación dice cuál pidió: esa, si el archivo que corrió está en ella o si el
+	 * servidor web manda la raíz del dominio a una subcarpeta («/wp-login.php» lo atiende «/sitio/wp-login.php»). Al
+	 * revés no: a «/noexiste/» la atiende el index.php de la raíz y no hay ninguna carpeta que se llame así.
+	 *
+	 * @param string $ran   La ruta del archivo que corrió (probe_script()).
+	 * @param mixed  $asked La que se pidió, o null si no la dice: se firma `$ran`.
+	 */
+	public static function probe_path( $ran, $asked = null ) {
+		if ( null === $asked || '' === $ran ) {
+			return $ran;
+		}
+		$asked = self::plain_path( $asked );
+		return '' !== $asked && substr( $ran, -strlen( $asked ) ) === $asked ? $asked : '';
+	}
+
+	/**
 	 * Qué dirección comprueba esta petición, por el ARCHIVO que está corriendo y no por la ruta que se pidió: el
 	 * wp-login.php de este WordPress, la de WordPress; el index.php que carga el sitio, la del sitio. Con la carpeta de
 	 * ese archivo en el servidor web: «/noexiste/wp-login.php» lo atiende el index.php de la raíz y no pasa.
@@ -831,6 +850,8 @@ final class Digitalisimo_AI_Admin_Settings extends Digitalisimo_AI_Admin_Tool {
 			return;
 		}
 		list( $option, $path ) = self::probe_script( $_SERVER );
+		// phpcs:ignore WordPress.Security -- probe_path() sólo la compara con la del archivo que está corriendo.
+		$path = self::probe_path( $path, $_GET[ self::PROBE . '_path' ] ?? null );
 		// phpcs:ignore WordPress.Security -- probe_body() valida todo lo que recibe.
 		$body = self::probe_body( $_GET[ self::PROBE ], isset( $_SERVER['HTTP_HOST'] ) && is_string( $_SERVER['HTTP_HOST'] ) ? $_SERVER['HTTP_HOST'] : '', $option, $path );
 		if ( null === $body ) {
@@ -855,37 +876,78 @@ final class Digitalisimo_AI_Admin_Settings extends Digitalisimo_AI_Admin_Tool {
 	private static function responds( $url, $option ) {
 		$key = $option . '|' . $url;
 		if ( ! isset( self::$checked[ $key ] ) ) {
-			$time   = (string) time();
-			$target = add_query_arg( array( self::PROBE => $time ), $url . ( 'siteurl' === $option ? '/wp-login.php' : '/' ) );
+			$time = (string) time();
+			$path = self::plain_path( (string) wp_parse_url( $url, PHP_URL_PATH ) . ( 'siteurl' === $option ? '/wp-login.php' : '/' ) );
 			// `reject_unsafe_urls`: como wp_safe_remote_get(), no sale hacia direcciones internas ni puertos raros (salvo el
 			// nombre y puerto que el sitio ya usa). Un sitio de red interna que cambia de nombre no se puede comprobar: se niega.
-			$expect = self::probe_body( $time, self::host_of( $url ), $option, (string) wp_parse_url( $url, PHP_URL_PATH ) . ( 'siteurl' === $option ? '/wp-login.php' : '/' ) );
-			$got    = self::fetch( $target );
-			self::$checked[ $key ] = null !== $expect && null !== $got && hash_equals( $expect, trim( $got ) ) && ( 'siteurl' !== $option || self::serves_files( $url ) );
+			$expect              = self::probe_body( $time, self::host_of( $url ), $option, $path );
+			list( $got, $wrong ) = self::fetch( add_query_arg( array( self::PROBE => $time, self::PROBE . '_path' => rawurlencode( $path ) ), $url . ( 'siteurl' === $option ? '/wp-login.php' : '/' ) ) );
+			if ( null !== $got && ( null === $expect || ! hash_equals( $expect, trim( $got ) ) ) ) {
+				$wrong = 'contestó otra página, no este WordPress. O es otro sitio, o esa carpeta no es la de este WordPress, o un caché dio una copia guardada: revisa a qué carpeta del servidor apunta esa dirección y vacía el caché';
+			}
+			if ( '' === $wrong && 'siteurl' === $option ) {
+				$wrong = self::files_wrong( $url, $time );
+			}
+			self::$checked[ $key ] = $wrong;
 		}
-		if ( self::$checked[ $key ] ) {
+		if ( '' === self::$checked[ $key ] ) {
 			return true;
 		}
-		return self::error( 'unreachable', 'No cambié la dirección: pedí «' . self::clip( $url ) . '» y no me contestó este sitio. Si la cambiara así, tu sitio y este escritorio dejarían de abrir. Primero hay que lograr que esa dirección abra este mismo sitio (el dominio apuntando a este servidor y con su certificado de seguridad); después lo vuelvo a intentar. No cambié nada.', 422 );
+		return self::error( 'unreachable', 'No cambié la dirección: pedí «' . self::clip( $url ) . '» y no me contestó este sitio. Lo que falló: ' . self::$checked[ $key ] . '. Si la cambiara así, tu sitio y este escritorio dejarían de abrir. Primero hay que lograr que esa dirección abra este mismo sitio; después lo vuelvo a intentar. No cambié nada.', 422 );
 	}
 
-	/** Lo que contesta esa dirección con un 200, sin seguir redirecciones; null si no contesta así. */
+	/**
+	 * Lo que contesta esa dirección con un 200, sin seguir redirecciones; o qué falló y qué revisar.
+	 *
+	 * @return array{0:string|null,1:string}
+	 */
 	private static function fetch( $url ) {
-		$res = function_exists( 'wp_remote_get' ) ? wp_remote_get( $url, array( 'timeout' => 8, 'redirection' => 0, 'sslverify' => true, 'reject_unsafe_urls' => true, 'headers' => array( 'Cache-Control' => 'no-cache' ) ) ) : null;
-		return null !== $res && ! is_wp_error( $res ) && 200 === (int) wp_remote_retrieve_response_code( $res ) ? (string) wp_remote_retrieve_body( $res ) : null;
+		if ( ! function_exists( 'wp_remote_get' ) ) {
+			return array( null, 'este WordPress no me deja pedir páginas desde aquí' );
+		}
+		$res = wp_remote_get( $url, array( 'timeout' => 8, 'redirection' => 0, 'sslverify' => true, 'reject_unsafe_urls' => true, 'headers' => array( 'Cache-Control' => 'no-cache' ) ) );
+		if ( is_wp_error( $res ) ) {
+			$said = (string) $res->get_error_message();
+			if ( function_exists( 'wp_http_validate_url' ) && ! wp_http_validate_url( $url ) ) {
+				return array( null, 'es una dirección interna, no existe en internet o usa un puerto poco común, y WordPress no deja que la compruebe desde aquí: revisa que esté bien escrita y que su dominio ya apunte a este servidor' );
+			}
+			if ( preg_match( '/ssl|certificat|tls|cURL error (?:35|51|58|60)\b/i', $said ) ) {
+				return array( null, 'su certificado de seguridad (https) no es válido: instálalo o renuévalo para ese nombre en tu hospedaje' );
+			}
+			if ( preg_match( '/cURL error 6\b|resolve/i', $said ) ) {
+				return array( null, 'ese dominio no apunta a ningún servidor: revisa su DNS' );
+			}
+			return array( null, preg_match( '/cURL error 28\b|timed? ?out/i', $said ) ? 'tardó demasiado en contestar: revisa que el dominio apunte a este servidor' : 'nadie contestó en esa dirección: revisa que el dominio apunte a este servidor y que acepte conexiones' );
+		}
+		$code = (int) wp_remote_retrieve_response_code( $res );
+		if ( 200 === $code ) {
+			return array( (string) wp_remote_retrieve_body( $res ), '' );
+		}
+		if ( $code >= 300 && $code < 400 ) {
+			$to = function_exists( 'wp_remote_retrieve_header' ) ? wp_remote_retrieve_header( $res, 'location' ) : '';
+			$to = self::clip( (string) strtok( is_string( $to ) ? $to : '', '?#' ), 120 );
+			return array( null, 'manda a otra dirección' . ( '' !== $to ? ' («' . $to . '»)' : '' ) . ' en lugar de contestar: usa esa, o quita la redirección' );
+		}
+		return array( null, 'contestó con el error ' . $code . ( in_array( $code, array( 401, 403, 429, 503 ), true ) ? ': algo la bloquea (una contraseña, un cortafuegos o el modo de mantenimiento); quítalo mientras se comprueba' : ( 404 === $code ? ': ahí no está este WordPress; revisa a qué carpeta del servidor apunta' : ': revisa el registro de errores del servidor' ) ) );
 	}
 
-	/** ¿Desde esa dirección se bajan los archivos de este WordPress? Uno chico de wp-includes, idéntico al del disco. */
-	private static function serves_files( $url ) {
+	/**
+	 * ¿Desde esa dirección se bajan los archivos de este WordPress? Uno chico de wp-includes, idéntico al del disco, con un
+	 * parámetro único para que no conteste un caché. '' si está bien; si no, qué falló.
+	 */
+	private static function files_wrong( $url, $once ) {
 		foreach ( array( 'js/wp-embed.min.js', 'js/wp-emoji-release.min.js', 'images/blank.gif' ) as $file ) {
 			$path = ABSPATH . 'wp-includes/' . $file;
 			if ( ! is_file( $path ) || ! is_readable( $path ) ) {
 				continue;
 			}
-			$got = self::fetch( $url . '/wp-includes/' . $file );
-			return null !== $got && hash_equals( (string) hash_file( 'sha256', $path ), hash( 'sha256', $got ) );
+			list( $got, $wrong ) = self::fetch( add_query_arg( array( 'ver' => $once ), $url . '/wp-includes/' . $file ) );
+			if ( null === $got ) {
+				return 'la página de entrada sí contestó, pero los archivos de WordPress no se bajan desde ahí (pedí wp-includes/' . $file . '): ' . $wrong;
+			}
+			return hash_equals( (string) hash_file( 'sha256', $path ), hash( 'sha256', $got ) ) ? '' : 'la página de entrada sí contestó, pero un archivo de WordPress (wp-includes/' . $file . ') no llega igual al de este sitio: apaga lo que comprime o cambia los archivos en ese dominio (un caché o un CDN), o revisa a qué carpeta apunta';
 		}
-		return false;
+		return 'no encontré en este servidor los archivos de WordPress con que se comprueba: hay que reinstalar WordPress';
 	}
 
 	/** Olvida las direcciones ya comprobadas (cada petición empieza sin ninguna; las pruebas corren varias en un proceso). */
@@ -1174,8 +1236,8 @@ final class Digitalisimo_AI_Admin_Settings extends Digitalisimo_AI_Admin_Tool {
 	/**
 	 * Una frase por ajuste que cambia, de la diferencia entre lo guardado y lo que quedaría, y la casilla si algo es
 	 * delicado. `$undo`: es un deshacer (el correo pendiente se cancela; las listas se dicen enteras). `$done`: es el
-	 * resultado. Los correos van tapados (la frase vuelve al modelo), menos el que se pidió en esta misma llamada: ahí la
-	 * persona tiene que ver a cuál va. Completos, en «Ver detalles» (email_rows()).
+	 * resultado. Los correos van completos en la tarjeta que ve la persona y tapados en lo que vuelve al modelo
+	 * (shown_text()), menos el que se pidió en esta misma llamada.
 	 *
 	 * @param array<string,array{0:string,1:string}> $changes Opción => [antes, después].
 	 * @return array{lines:string[],ack:string}
@@ -1188,7 +1250,7 @@ final class Digitalisimo_AI_Admin_Settings extends Digitalisimo_AI_Admin_Tool {
 			return '' !== (string) $text ? '«' . self::clip( (string) $text ) . '»' : $none;
 		};
 		$veil   = function ( $text ) use ( $quote ) {
-			return $quote( Digitalisimo_AI_Users::hide_emails( $text ) );
+			return '' !== (string) $text ? '«' . self::clip( Digitalisimo_AI_Users::shown_text( $text ), 160 ) . '»' : 'nada';
 		};
 		$given  = $undo || $done ? $veil : $quote;
 		$moves  = self::moves_mailbox( $changes );
@@ -1266,17 +1328,18 @@ final class Digitalisimo_AI_Admin_Settings extends Digitalisimo_AI_Admin_Tool {
 					$added   = array_values( array_diff( self::lines( $to ), self::lines( $from ) ) );
 					$removed = array_values( array_diff( self::lines( $from ), self::lines( $to ) ) );
 					$veiled  = $undo || $done;
-					$list    = function ( array $items ) use ( $veiled ) {
-						// Lo que se pidió en esta llamada se dice tal cual; lo guardado, sin correos ni direcciones IP.
-						return self::join( array_map( function ( $i ) use ( $veiled ) { return $veiled && self::personal( $i ) ? ( false !== strpos( $i, '@' ) ? '«' . Digitalisimo_AI_Users::masked_email( $i ) . '»' : 'una dirección IP' ) : '«' . self::clip( $i ) . '»'; }, array_slice( $items, 0, 12 ) ) ) . ( count( $items ) > 12 ? ' y ' . ( count( $items ) - 12 ) . ' más' : '' );
+					$list    = function ( array $items, $veiled ) {
+						// Lo que se pidió en esta llamada se dice tal cual; lo guardado, sin correos ni direcciones IP salvo en la
+						// tarjeta que ve la persona.
+						return self::join( array_map( function ( $i ) use ( $veiled ) { return $veiled && self::personal( $i ) ? Digitalisimo_AI_Users::shown( '«' . self::clip( $i ) . '»', false !== strpos( $i, '@' ) ? '«' . Digitalisimo_AI_Users::masked_email( $i ) . '»' : 'una dirección IP' ) : '«' . self::clip( $i ) . '»'; }, array_slice( $items, 0, 12 ) ) ) . ( count( $items ) > 12 ? ' y ' . ( count( $items ) - 12 ) . ' más' : '' );
 					};
 					$name    = 'moderation_keys' === $option ? 'la lista de palabras que mandan un comentario a revisión' : 'la lista de palabras que mandan un comentario directo a la papelera';
 					$parts   = array();
 					if ( $added ) {
-						$parts[] = 'agregar a ' . $name . ': ' . $list( $added );
+						$parts[] = 'agregar a ' . $name . ': ' . $list( $added, $veiled );
 					}
 					if ( $removed ) {
-						$parts[] = ( $added ? 'y quitar de ella: ' : 'quitar de ' . $name . ': ' ) . $list( $removed );
+						$parts[] = ( $added ? 'y quitar de ella: ' : 'quitar de ' . $name . ': ' ) . $list( $removed, true );
 					}
 					$lines[] = 'Voy a ' . implode( ' ', $parts ) . '.';
 					break;

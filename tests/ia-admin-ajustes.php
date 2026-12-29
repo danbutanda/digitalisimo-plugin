@@ -59,6 +59,8 @@ function wp_remote_get( $url, $args = array() ) {
 	parse_str( (string) parse_url( $url, PHP_URL_QUERY ), $q );
 	$time = $q[ Digitalisimo_AI_Admin_Settings::PROBE ] ?? '';
 	$how  = $GLOBALS['answers'][ $host ] ?? '';
+	if ( is_wp_error( $how ) || is_array( $how ) ) return $how;
+	if ( 'reescribe' === $how && 0 !== strpos( $path, '/sitio/' ) ) $path = '/sitio' . $path;
 	if ( empty( $how ) ) return new WP_Error( 'http_request_failed', 'no responde' );
 	if ( 'otro' === $how ) return array( 'code' => 200, 'body' => '<html>Otro sitio</html>' );
 	// Como un servidor web: un archivo que existe en una carpeta con WordPress lo atiende él mismo; todo lo demás, el
@@ -66,11 +68,13 @@ function wp_remote_get( $url, $args = array() ) {
 	$real = false;
 	foreach ( $GLOBALS['folders'] ?? array( '' ) as $folder ) {
 		$file = 0 === strpos( $path, $folder . '/' ) ? substr( $path, strlen( $folder ) + 1 ) : 'no';
+		if ( 0 === strpos( $file, 'wp-includes/' ) && is_file( ABSPATH . $file ) && 'cambia' === $how ) return array( 'code' => 200, 'body' => 'otra cosa' );
 		if ( 0 === strpos( $file, 'wp-includes/' ) && is_file( ABSPATH . $file ) && 'sinarchivos' !== $how ) return array( 'code' => 200, 'body' => file_get_contents( ABSPATH . $file ) );
 		if ( 'wp-login.php' === $file || '' === $file ) $real = array( $folder . '/' . ( $file ?: 'index.php' ), ABSPATH . ( $file ?: 'index.php' ) );
 	}
 	$real = $real ?: array( '/index.php', ABSPATH . 'index.php' );
 	list( $option, $at ) = Digitalisimo_AI_Admin_Settings::probe_script( array( 'SCRIPT_NAME' => $real[0], 'SCRIPT_FILENAME' => $real[1] ) );
+	if ( method_exists( 'Digitalisimo_AI_Admin_Settings', 'probe_path' ) ) $at = Digitalisimo_AI_Admin_Settings::probe_path( $at, $q[ Digitalisimo_AI_Admin_Settings::PROBE . '_path' ] ?? null );
 	// «reenvia»: otro dominio que sólo le pasa la pregunta al sitio real (que la contesta con SU nombre).
 	return array( 'code' => 200, 'body' => (string) Digitalisimo_AI_Admin_Settings::probe_body( $time, 'reenvia' === $how ? 'sitio.test' : $name, $option, $at ) );
 }
@@ -180,7 +184,7 @@ foreach ( array(
 $GLOBALS['mails'] = array();
 $ev   = t_ask( $NAME, array( 'action' => 'update', 'set' => array( 'admin_email' => 'nueva@ejemplo.test' ) ), 'cambia el correo de administración' );
 $card = t_card( $ev );
-check( $card && false === $card['ack'] && false !== strpos( $card['text'], 'sea «nueva@ejemplo.test» (hoy: «d***@ejemplo.test»)' ) && in_array( array( 'Correo de hoy', 'duena@ejemplo.test' ), $card['details'], true ) && false !== strpos( $card['text'], 'hasta que alguien abra el enlace' ), 'A6: la tarjeta dice que el cambio espera el enlace del mensaje: ' . ( $card['text'] ?? '' ) );
+check( $card && false === $card['ack'] && false !== strpos( $card['text'], 'sea «nueva@ejemplo.test» (hoy: «duena@ejemplo.test»)' ) && in_array( array( 'Correo de hoy', 'duena@ejemplo.test' ), $card['details'], true ) && false !== strpos( $card['text'], 'hasta que alguien abra el enlace' ), 'A6: la tarjeta dice que el cambio espera el enlace del mensaje: ' . ( $card['text'] ?? '' ) );
 check( array() === $GLOBALS['mails'] && null === $opt( 'adminhash' ), 'A6: antes de «Sí», ni pedido ni mensaje' );
 t_yes( $ev );
 $change = t_sent()['datos']['change_id'] ?? '';
@@ -189,7 +193,7 @@ $ev = t_ask( $NAME, array( 'action' => 'update', 'set' => array( 'admin_email' =
 check( ! t_card( $ev ) && false !== strpos( t_json( t_sent() ), 'ya está así' ) && 1 === count( $GLOBALS['mails'] ), 'A6: pedir el que ya está pendiente no manda otro mensaje' );
 $ev   = t_ask( $NAME, array( 'action' => 'undo', 'change_id' => $change ) );
 $card = t_card( $ev );
-check( $card && false !== strpos( $card['text'], 'cancelar el cambio del correo de administración a «n***@ejemplo.test»' ), 'A6: deshacer es cancelar el pedido: ' . ( $card['text'] ?? '' ) );
+check( $card && false !== strpos( $card['text'], 'cancelar el cambio del correo de administración a «nueva@ejemplo.test»' ), 'A6: deshacer es cancelar el pedido: ' . ( $card['text'] ?? '' ) );
 t_yes( $ev );
 check( null === $opt( 'adminhash' ) && null === $opt( 'new_admin_email' ) && 'duena@ejemplo.test' === $opt( 'admin_email' ), 'A6: el pedido se cancela como en la pantalla de Ajustes' );
 $ev = t_ask( $NAME, array( 'action' => 'update', 'set' => array( 'admin_email' => 'no-es-correo' ) ) );
@@ -273,6 +277,36 @@ $GLOBALS['answers']['https://nuevo.test'] = true;
 $step = t_yes( t_ask( $NAME, array( 'action' => 'update', 'set' => array( 'wordpress_address' => 'https://nuevo.test/wp' ) ) ) );
 check( 'ok' === ( $step['status'] ?? '' ) && 'https://nuevo.test/wp' === $opt( 'siteurl' ), 'A8: y si de verdad está en esa carpeta, sí: ' . t_json( $step ) );
 $GLOBALS['options']['siteurl'] = 'http://sitio.test';
+// La raíz del dominio reescrita a la carpeta de WordPress («/wp-login.php» lo atiende «/sitio/wp-login.php»): es buena.
+$GLOBALS['answers']['https://nuevo.test'] = 'reescribe';
+$GLOBALS['folders'] = array( '/sitio' );
+$GLOBALS['gets']    = array();
+$step = t_yes( t_ask( $NAME, array( 'action' => 'update', 'set' => array( 'site_address' => 'https://nuevo.test', 'wordpress_address' => 'https://nuevo.test' ) ) ) );
+check( 'ok' === ( $step['status'] ?? '' ) && 'https://nuevo.test' === $opt( 'home' ) && 'https://nuevo.test' === $opt( 'siteurl' ), 'A8: la raíz reescrita a la carpeta de WordPress pasa: ' . t_json( $step ) );
+$file = array_values( array_filter( $GLOBALS['gets'], function ( $g ) { return false !== strpos( $g[0], '/wp-includes/' ); } ) );
+check( $file && preg_match( '/\?ver=\d{9,}$/', $file[0][0] ), 'A8: el archivo de wp-includes se pide con un parámetro único: ' . t_json( array_column( $file, 0 ) ) );
+$GLOBALS['options']['siteurl'] = 'http://sitio.test';
+$GLOBALS['options']['home']    = 'http://sitio.test';
+$step = t_yes( t_ask( $NAME, array( 'action' => 'update', 'set' => array( 'wordpress_address' => 'https://nuevo.test/noexiste' ) ) ) );
+check( 'error' === ( $step['status'] ?? '' ) && 'http://sitio.test' === $opt( 'siteurl' ), 'A8: y así tampoco pasa una carpeta que no existe: ' . t_json( $step ) );
+$GLOBALS['folders'] = array( '' );
+// El error dice qué comprobación falló y qué hacer.
+foreach ( array(
+	'certificado'      => array( new WP_Error( 'http_request_failed', 'cURL error 60: SSL certificate problem' ), 'su certificado de seguridad (https) no es válido' ),
+	'dominio'          => array( new WP_Error( 'http_request_failed', 'cURL error 6: Could not resolve host' ), 'revisa su DNS' ),
+	'tardanza'         => array( new WP_Error( 'http_request_failed', 'cURL error 28: Operation timed out' ), 'tardó demasiado' ),
+	'redirección'      => array( array( 'code' => 301, 'body' => '', 'headers' => array( 'location' => 'https://www.nuevo.test/x?clave=1' ) ), 'manda a otra dirección («https://www.nuevo.test/x») en lugar de contestar' ),
+	'bloqueo'          => array( array( 'code' => 403, 'body' => '' ), 'contestó con el error 403: algo la bloquea' ),
+	'otra página'      => array( 'otro', 'contestó otra página, no este WordPress' ),
+	'archivos'         => array( 'sinarchivos', 'wp-includes/' ),
+	'archivos, cambiados' => array( 'cambia', 'no llega igual al de este sitio' ),
+) as $what => $case ) {
+	$GLOBALS['answers']['https://nuevo.test'] = $case[0];
+	$step = t_yes( t_ask( $NAME, array( 'action' => 'update', 'set' => array( 'wordpress_address' => 'https://nuevo.test' ) ) ) );
+	check( 'error' === ( $step['status'] ?? '' ) && false !== strpos( (string) ( $step['detail'] ?? '' ), $case[1] ) && 'http://sitio.test' === $opt( 'siteurl' ), 'A8: el error dice qué falló (' . $what . '): ' . t_json( $step ) );
+}
+check( '/wp-login.php' === $S::probe_path( '/sitio/wp-login.php', '/wp-login.php' ) && '' === $S::probe_path( '/wp-login.php', '/noexiste/wp-login.php' ) && '' === $S::probe_path( '/', '/noexiste/' ) && '/a/wp-login.php' === $S::probe_path( '/a/wp-login.php' ) && '' === $S::probe_path( '', '/' ) && '' === $S::probe_path( '/wp-login.php', 'wp-login.php' ), 'A8: se firma la ruta pedida sólo si el archivo que corrió está en ella' );
+$GLOBALS['answers']['https://nuevo.test'] = true;
 unset( $GLOBALS['folders'] );
 $now = (string) time();
 check( null === $S::probe_body( $now, 'sitio.test', 'siteurl', '' ) && null === $S::probe_body( $now, 'sitio.test', 'otra', '/' ) && $S::probe_body( $now, 'sitio.test', 'siteurl', '/a/wp-login.php' ) !== $S::probe_body( $now, 'sitio.test', 'siteurl', '/wp-login.php' ) && $S::probe_body( $now, 'sitio.test', 'home', '/' ) !== $S::probe_body( $now, 'sitio.test', 'siteurl', '/' ), 'A8: la huella lleva la dirección que se comprueba y su ruta' );
