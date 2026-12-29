@@ -1542,13 +1542,29 @@ desconocidos se rechazan en el código diciendo los válidos; un valor igual al 
 plan (la diferencia real) y lleva su huella: al confirmar se vuelve a planear y, si algo de lo que decía cambió, no se
 escribe. Una tarjeta con casilla cuyo cambio ya no la pediría tampoco pasa (`Digitalisimo_AI_Confirm::gate()`). La copia
 para deshacer se guarda antes de escribir; lo que falla después de empezar es siempre 500 y dice qué quedó; deshacer deja
-todo idéntico o se niega. Por el MCP externo, lo delicado va en dos pasos.
+todo idéntico o se niega, y pasa por el mismo plan que el cambio directo, con sus mismos «no». Por el MCP externo va en
+dos pasos todo lo que es «cambio importante» (`second_step()`), lleve o no casilla en el chat, y también los cambios de
+correo con los que se recupera una cuenta; al deshacer se decide por lo que haría de verdad.
+
+**Correos de personas.** Al modelo le llegan tapados (`j***@dominio.com`): en estas herramientas y en
+`digitalisimo-ia/users`, en lo que leen, en la frase de la tarjeta y en los resultados. La excepción es el correo que se
+pidió en esa misma llamada, que la tarjeta dice entero para que la persona vea a cuál va. Completos sólo salen en «Ver
+detalles» y en la casilla, que van al navegador de la persona (por el MCP, también tapados). Buscar por el correo
+completo sigue sirviendo; uno tapado se rechaza y se pide el usuario. Los textos largos de la red (correos de bienvenida,
+primera entrada) se leen como están.
+
+**Registros de cambios.** Guardan sólo lo que hace falta para deshacer; nunca el código de un correo pendiente ni una
+contraseña. Una tarea diaria (`digitalisimo_ai_admin_purge`) quita lo vencido aunque nadie use la herramienta, y al
+desinstalar IA Tools se borran todos.
 
 - **Más ajustes** (`digitalisimo-ia/admin-settings`): las claves cerradas de Generales, Escritura, Lectura, Comentarios,
   Medios, Enlaces permanentes y Privacidad que `site-settings` no cubre (`options` las lista con sus valores). El correo
   de administración queda pendiente del mensaje de WordPress. La dirección del sitio y la de WordPress sólo cambian si la
   nueva contesta como este mismo sitio: se pregunta después del «Sí» y antes de escribir, nunca a direcciones internas; si
-  no contesta o está fijada en `wp-config.php`, se dice. Administrador y editor no se ofrecen como rol de las cuentas
+  no contesta o está fijada en `wp-config.php`, se dice. La respuesta va atada al dominio, a cuál de las dos direcciones
+  es y a la carpeta del archivo que corrió: la de WordPress sólo la contesta su propio `wp-login.php`, y además tiene que
+  dar un archivo de `wp-includes` idéntico al de aquí. Cambiar el servidor o el usuario del buzón para publicar por correo
+  borra su contraseña guardada, con aviso y casilla. Cancelar un correo pendiente no revive el pedido que había antes. Administrador y editor no se ofrecen como rol de las cuentas
   nuevas, igual que en la pantalla. De las listas de moderación y bloqueo no salen correos ni direcciones IP.
 - **Perfil y contraseñas de aplicación** (`digitalisimo-ia/admin-profile`): nombre, apellido, alias, nombre a mostrar,
   correo (el propio, con la confirmación de WordPress; el de otra persona, con casilla), web, biografía, idioma y opciones
@@ -1571,7 +1587,10 @@ todo idéntico o se niega. Por el MCP externo, lo delicado va en dos pasos.
   queda el CSS adicional.
 - **Red de sitios** (`digitalisimo-ia/admin-network`; sólo existe en una red y sólo para quien la administra): sitios
   (lista, crear, archivar, desactivar, spam, borrar), cuentas de la red (administración de la red, spam, borrar pasando o
-  no su contenido), complementos y temas de la red, y sus ajustes. Nunca borra ni esconde el sitio principal ni el sitio
+  no su contenido), complementos y temas de la red, y sus ajustes. Los sitios archivados, desactivados o spam cuentan
+  igual al borrar una cuenta. La dirección completa de un sitio y el usuario de una persona mandan; si lo pedido coincide
+  exactamente con más de uno, se pregunta (un número es el de un sitio, nunca el de una persona). Lo que WordPress no
+  borraría se dice antes. Nunca borra ni esconde el sitio principal ni el sitio
   desde el que se chatea, ni le quita la administración a quien chatea o al último.
 
 **Lo que no hace**: subir un `.zip` (por el chat no viaja el archivo y un paquete sin origen comprobable no se instala a

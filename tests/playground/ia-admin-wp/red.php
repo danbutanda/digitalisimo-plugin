@@ -75,6 +75,53 @@ w_section( 'Cuentas', function () use ( $boss ) {
 	w_check( w_ok( $r ) && ! get_userdata( $ana ) && $leo === (int) get_post( $post )->post_author, 'Red: con el segundo paso se borra y su contenido pasa a la otra persona: ' . w_say( $r ) );
 } );
 
+foreach ( array( 'delete', 'reassign' ) as $mode ) {
+	w_section( 'Sitios archivados (' . $mode . ')', function () use ( $boss, $mode ) {
+		$new = function ( $login ) { return (int) wp_insert_user( array( 'user_login' => $login, 'user_pass' => wp_generate_password(), 'user_email' => $login . '@example.test', 'display_name' => 'Persona ' . $login ) ); };
+		$eva = $new( 'eva' . $mode );
+		$teo = $new( 'teo' . $mode );
+		$posts = array();
+		foreach ( array( 'vivo', 'guardado' ) as $path ) {
+			$id = (int) wpmu_create_blog( 'playground.test', '/' . $path . $mode . '/', ucfirst( $path ), $boss->ID, array( 'public' => 1 ), 1 );
+			add_user_to_blog( $id, $eva, 'editor' );
+			add_user_to_blog( $id, $teo, 'editor' );
+			switch_to_blog( $id );
+			$posts[ $id ] = (int) wp_insert_post( array( 'post_title' => 'De Eva', 'post_status' => 'publish', 'post_author' => $eva ) );
+			restore_current_blog();
+		}
+		update_blog_status( $id, 'archived', 1 );
+		$in = array( 'action' => 'user_delete', 'user' => 'eva' . $mode, 'content' => $mode ) + ( 'reassign' === $mode ? array( 'to' => '@teo' . $mode ) : array() );
+		$r  = w_do( 'network', $in );
+		w_check( w_asks( $r ) && false !== strpos( $r['text'], '«Vivo»' ) && false !== strpos( $r['text'], '«Guardado», archivado)' ) && false !== strpos( $r['text'], '2 contenidos' ) && false === strpos( w_say( $r ), 'eva' . $mode . '@example.test' ), 'Red: borrar una cuenta (' . $mode . ') cuenta también lo del sitio archivado: ' . w_say( $r ) );
+		$r  = w_yes( 'network', $in, $r );
+		w_check( w_ok( $r ) && ! get_userdata( $eva ), 'Red: y la borra: ' . w_say( $r ) );
+		foreach ( $posts as $id => $post ) {
+			switch_to_blog( $id );
+			wp_cache_flush();
+			$now = get_post( $post );
+			restore_current_blog();
+			w_check( 'delete' === $mode ? ( ! $now || 'trash' === $now->post_status ) : ( $now && $teo === (int) $now->post_author && 'publish' === $now->post_status ), 'Red: su contenido en el sitio ' . $id . ' se trata igual (' . $mode . '): ' . w_say( $now ? array( $now->post_status, (int) $now->post_author ) : 'borrado' ) );
+		}
+	} );
+}
+
+w_section( 'Complementos que se necesitan', function () {
+	foreach ( array( 'prueba-base' => '', 'prueba-extra' => " * Requires Plugins: prueba-base\n" ) as $slug => $needs ) {
+		wp_mkdir_p( WP_PLUGIN_DIR . '/' . $slug );
+		file_put_contents( WP_PLUGIN_DIR . "/$slug/$slug.php", "<?php\n/**\n * Plugin Name: $slug\n * Version: 1.0\n$needs */\n" );
+	}
+	wp_cache_delete( 'plugins', 'plugins' );
+	$on = function () { return array( is_plugin_active_for_network( 'prueba-base/prueba-base.php' ), is_plugin_active_for_network( 'prueba-extra/prueba-extra.php' ) ); };
+	$r  = w_do( 'network', array( 'action' => 'plugin_network', 'names' => array( 'prueba-extra' ), 'activate' => true ) );
+	w_check( is_wp_error( $r ), 'Red: sin el que necesita, no se activa: ' . w_say( $r ) );
+	$r = w_run( 'network', array( 'action' => 'plugin_network', 'names' => array( 'prueba-extra', 'prueba-base' ), 'activate' => true ) );
+	w_check( w_ok( $r ) && array( true, true ) === $on(), 'Red: los dos juntos sí, en su orden: ' . w_say( $r ) );
+	$r = w_do( 'network', array( 'action' => 'plugin_network', 'names' => array( 'prueba-base' ), 'activate' => false ) );
+	w_check( is_wp_error( $r ) && array( true, true ) === $on(), 'Red: no se apaga lo que otro activo necesita: ' . w_say( $r ) );
+	$r = w_run( 'network', array( 'action' => 'undo' ) );
+	w_check( w_ok( $r ) && array( false, false ) === $on(), 'Red: deshacer apaga los dos: ' . w_say( $r ) );
+} );
+
 w_section( 'Complementos, temas y ajustes', function () {
 	wp_mkdir_p( WP_PLUGIN_DIR . '/prueba-red' );
 	file_put_contents( WP_PLUGIN_DIR . '/prueba-red/prueba-red.php', "<?php\n/**\n * Plugin Name: Prueba Red\n * Version: 1.0\n */\n" );

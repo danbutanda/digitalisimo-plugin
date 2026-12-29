@@ -76,7 +76,10 @@ w_section(
 		// El correo de administración queda pendiente del mensaje de WordPress.
 		$mails = array();
 		$was   = get_option( 'admin_email' );
-		$r     = w_run( 'settings', array( 'action' => 'update', 'set' => array( 'admin_email' => 'nueva.duena@example.test' ) ) );
+		$in    = array( 'action' => 'update', 'set' => array( 'admin_email' => 'nueva.duena@example.test' ) );
+		$r     = w_do( 'settings', $in );
+		w_check( w_asks( $r ) && array() === $mails && false === get_option( 'adminhash' ), 'Ajustes: el correo de administración primero avisa y NO manda nada: ' . w_say( $r ) );
+		$r     = w_yes( 'settings', $in, $r );
 		$hash  = get_option( 'adminhash' );
 		w_check( w_ok( $r ) && get_option( 'admin_email' ) === $was && is_array( $hash ) && 'nueva.duena@example.test' === ( $hash['newemail'] ?? '' ) && 1 === count( $mails ) && false !== strpos( $mails[0]['to'], 'nueva.duena@example.test' ), 'Ajustes: el correo de administración queda pendiente y WordPress manda su mensaje: ' . w_say( $r ) . ' correos: ' . count( $mails ) );
 		$r = w_run( 'settings', array( 'action' => 'undo' ) );
@@ -116,7 +119,10 @@ w_section(
 		$r = w_run( 'profile', array( 'action' => 'undo' ) );
 		w_check( w_ok( $r ) && $before === $fields( $admin ), 'Perfil: deshacer deja el perfil idéntico: ' . w_say( $r ) . ' → ' . w_say( $fields( $admin ) ) );
 		$mails = array();
-		$r     = w_run( 'profile', array( 'action' => 'update', 'set' => array( 'email' => 'ana.nueva@example.test' ) ) );
+		$in    = array( 'action' => 'update', 'set' => array( 'email' => 'ana.nueva@example.test' ) );
+		$r     = w_do( 'profile', $in );
+		w_check( w_asks( $r ) && array() === $mails, 'Perfil: el correo propio primero avisa y NO manda nada: ' . w_say( $r ) );
+		$r     = w_yes( 'profile', $in, $r );
 		$now   = $fields( $admin );
 		w_check( w_ok( $r ) && $now[4] === $before[4] && is_array( $now[7] ) && 'ana.nueva@example.test' === ( $now[7]['newemail'] ?? '' ) && 1 === count( $mails ) && false !== strpos( $mails[0]['to'], 'ana.nueva@example.test' ), 'Perfil: el correo propio queda pendiente del mensaje de WordPress: ' . w_say( $r ) . ' correos: ' . count( $mails ) );
 		$r = w_run( 'profile', array( 'action' => 'undo' ) );
@@ -274,6 +280,8 @@ w_section(
 		w_check( w_ok( $r ) && false !== strpos( wp_get_custom_css(), '#cc0000' ), 'Tema: con el segundo paso el CSS queda guardado: ' . w_say( $r ) );
 		$r = w_do( 'theme', array( 'action' => 'set_css', 'mode' => 'replace', 'css' => 'a{} </style><script>alert(1)</script>' ) );
 		w_check( is_wp_error( $r ) && false === strpos( wp_get_custom_css(), 'script' ), 'Tema: CSS con marcado se rechaza: ' . w_say( $r ) );
+		$r = w_do( 'theme', array( 'action' => 'undo' ) );
+		w_check( w_asks( $r ) && false !== strpos( wp_get_custom_css(), '#cc0000' ), 'Tema: deshacer el CSS también pide el segundo paso: ' . w_say( $r ) );
 		$r = w_run( 'theme', array( 'action' => 'undo' ) );
 		w_check( w_ok( $r ) && '' === wp_get_custom_css(), 'Tema: deshacer deja el CSS como estaba: ' . w_say( $r ) );
 		$r = w_do( 'theme', array( 'action' => 'set_styles', 'set' => array( 'styles.color.background' => '#fafafa' ) ) );
