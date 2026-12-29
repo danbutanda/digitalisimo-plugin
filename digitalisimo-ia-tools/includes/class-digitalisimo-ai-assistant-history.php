@@ -32,6 +32,11 @@ final class Digitalisimo_AI_Assistant_History {
 	const COMPACT_BYTES     = 1500;
 	/** Lo menos que queda de cada resultado del último paso cuando ni recortando lo anterior cabe la petición (bytes). */
 	const LAST_STEP_BYTES   = 3000;
+	/**
+	 * Cuánto puede pasar del tope la petición entera antes de recortar los resultados del último paso: con Haiku, 204 000
+	 * caracteres más 15 % son 234 600, unos 93 840 tokens a los 2,5 medidos (6 160 bajo el escalón de 100 000).
+	 */
+	const LAST_STEP_MARGIN  = 0.15;
 	/** Lo que queda de un resultado viejo del turno en curso cuando el turno entero no cabe ni compactado (bytes). */
 	const STUB_BYTES        = 500;
 	/**
@@ -623,10 +628,12 @@ final class Digitalisimo_AI_Assistant_History {
 					}
 				}
 			}
-			// 4. Y si ni así cabe (muchas herramientas a la vista, con todos los grupos a pedido dentro, y varias lecturas
-			// grandes en el mismo paso), los resultados del último paso se reparten lo que queda, a partes iguales: van
-			// recortados con su marca, nunca por debajo de LAST_STEP_BYTES. La petición no pasa del tope por una lectura.
-			if ( $total > $budget ) {
+			// 4. Lo que el modelo está por leer va entero mientras la petición no se acerque al escalón de precio: se permite
+			// pasar del tope hasta LAST_STEP_MARGIN. Más allá (todos los grupos a pedido dentro y varias lecturas grandes en el
+			// mismo paso), los resultados del último paso se reparten lo que queda, recortados con su marca y nunca por
+			// debajo de LAST_STEP_BYTES.
+			$hard = $budget + (int) ( self::LAST_STEP_MARGIN * ( $budget + max( 0, (int) $fixed ) ) );
+			if ( $total > $hard ) {
 				$tools = array();
 				foreach ( $messages as $i => $m ) {
 					if ( $i > $latest && 'tool' === $m['role'] ) {
@@ -635,7 +642,7 @@ final class Digitalisimo_AI_Assistant_History {
 				}
 				if ( $tools ) {
 					asort( $tools );
-					$room = array_sum( $tools ) - ( $total - $budget );
+					$room = array_sum( $tools ) - ( $total - $hard );
 					$left = count( $tools );
 					foreach ( $tools as $i => $bytes ) {
 						$share = max( self::LAST_STEP_BYTES, (int) floor( $room / $left ) );

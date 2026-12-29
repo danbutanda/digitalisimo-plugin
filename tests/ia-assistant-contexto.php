@@ -169,6 +169,7 @@ wp_register_ability( 'digitalisimo-seo/big', array( 'label' => 'Lectura grande',
 $limit   = Digitalisimo_AI_Assistant_History::context_chars( 'anthropic', 'claude-haiku-5-5' );
 $encoded = function ( $value ) { return strlen( (string) wp_json_encode( $value ) ); };
 check( (int) ( Digitalisimo_AI_Assistant_History::PRICE_TOKENS['claude-haiku-5'] * Digitalisimo_AI_Assistant_History::CHARS_PER_TOKEN ) === $limit && $limit / 2.5 <= 100000 - 6000, sprintf( 'C6: el tope de la petición entera con Haiku 5.5 son %d caracteres (%d tokens a %s por token; unos %d a los 2,5 medidos: %d de holgura bajo 100 000)', $limit, Digitalisimo_AI_Assistant_History::PRICE_TOKENS['claude-haiku-5'], Digitalisimo_AI_Assistant_History::CHARS_PER_TOKEN, (int) ( $limit / 2.5 ), 100000 - (int) ( $limit / 2.5 ) ) );
+$edge    = 100000 - 6000; // Tokens a 2,5 caracteres: con al menos 6 000 de holgura bajo el escalón de precio.
 $long_turn = function ( array $groups, $text, $steps = 14, $reads = 3 ) use ( $T, $call, $req, $encoded ) {
 	$long = array();
 	for ( $i = 0; $i < $steps; $i++ ) {
@@ -207,16 +208,16 @@ check( $run['first'] >= 108000 && $run['tools'] >= 126000, sprintf( 'C6: las her
 check( $run['steps'] >= 7 && $run['worst'] <= $limit, sprintf( 'C6: con Haiku 5.5, la petición más grande de un turno de %d pasos queda en %d caracteres (unos %d tokens a 2,5; tope %d caracteres)', $run['steps'], $run['worst'], (int) ( $run['worst'] / 2.5 ), $limit ) );
 check( $marked( 1 ) && ! $marked( -1 ) && ! $marked( -2 ), 'C6: si el turno en curso no cabe, se recortan sus resultados más viejos; los del último paso van enteros (' . implode( ', ', array_slice( $run['results'], -4 ) ) . ' bytes los cuatro últimos)' );
 // Un turno larguísimo (14 pasos de tres lecturas grandes): los resultados más viejos quedan en su marca y los del último
-// paso se reparten lo que queda; la petición no pasa del tope.
+// paso siguen enteros; la petición conserva la holgura bajo el escalón de precio.
 $run = $long_turn( array(), 'revisa todo mi sitio a fondo, página por página' );
-check( $run['steps'] >= 15 && $run['worst'] <= $limit, sprintf( 'C6: en un turno de %d pasos y 42 lecturas grandes la petición más grande queda en %d caracteres (unos %d tokens a 2,5; tope %d caracteres)', $run['steps'], $run['worst'], (int) ( $run['worst'] / 2.5 ), $limit ) );
+check( $run['steps'] >= 15 && $run['worst'] / 2.5 <= $edge, sprintf( 'C6: en un turno de %d pasos y 42 lecturas grandes la petición más grande queda en %d caracteres (unos %d tokens a 2,5; holgura %d)', $run['steps'], $run['worst'], (int) ( $run['worst'] / 2.5 ), 100000 - (int) ( $run['worst'] / 2.5 ) ) );
 $tail = array_slice( $run['results'], -3 );
-check( $marked( 1 ) && $marked( -1 ) && min( $tail ) >= Digitalisimo_AI_Assistant_History::LAST_STEP_BYTES - 200 && max( array_slice( $run['results'], 1, 6 ) ) <= Digitalisimo_AI_Assistant_History::STUB_BYTES, 'C6: ahí los resultados más viejos quedan en su marca (' . max( array_slice( $run['results'], 1, 6 ) ) . ' bytes) y los del último paso se reparten lo que queda (' . implode( ', ', $tail ) . ' bytes), recortados con su marca y nunca vacíos' );
+check( $marked( 1 ) && ! $marked( -1 ) && ! $marked( -3 ) && max( array_slice( $run['results'], 1, 6 ) ) <= Digitalisimo_AI_Assistant_History::STUB_BYTES, 'C6: ahí los resultados más viejos quedan en su marca (' . max( array_slice( $run['results'], 1, 6 ) ) . ' bytes) y los del último paso siguen enteros (' . implode( ', ', $tail ) . ' bytes): la petición pasa del tope, pero no se acerca al escalón de precio' );
 // Lo peor que puede pasar: el mismo turno en una conversación que ya cargó TODOS los grupos a pedido. Las herramientas
 // solas ocupan cuatro quintos del tope del código; no cabe en él, pero no llega a la tarifa cara, con holgura.
 $run = $long_turn( array( 'diseno', 'tienda', 'hosting', 'seguridad', 'mantenimiento', 'migracion' ), 'revisa todo mi sitio a fondo, de punta a punta' );
 check( $run['tools'] >= 164000, sprintf( 'C6: con todos los grupos a pedido dentro, las herramientas pesan %d caracteres', $run['tools'] ) );
-check( $run['steps'] >= 15 && $run['worst'] / 2.5 <= 100000 - 6000, sprintf( 'C6: y aun así la petición más grande de ese turno queda en %d caracteres: unos %d tokens a 2,5 (%d de holgura bajo 100 000; pasa del tope del código por %d caracteres; %s)', $run['worst'], (int) ( $run['worst'] / 2.5 ), 100000 - (int) ( $run['worst'] / 2.5 ), max( 0, $run['worst'] - $limit ), $run['parts'] ) );
+check( $run['steps'] >= 15 && $run['worst'] / 2.5 <= $edge, sprintf( 'C6: y aun así la petición más grande de ese turno queda en %d caracteres: unos %d tokens a 2,5 (%d de holgura bajo 100 000; pasa del tope del código por %d caracteres; %s)', $run['worst'], (int) ( $run['worst'] / 2.5 ), 100000 - (int) ( $run['worst'] / 2.5 ), max( 0, $run['worst'] - $limit ), $run['parts'] ) );
 check( min( array_slice( $run['results'], -3 ) ) >= Digitalisimo_AI_Assistant_History::LAST_STEP_BYTES - 200 && $marked( -1 ), 'C6: con lo que el modelo está por leer recortado, nunca vacío (' . implode( ', ', array_slice( $run['results'], -3 ) ) . ' bytes)' );
 
 /* ---------------- C7: una página que no es del kit recibe su contenido ---------------- */

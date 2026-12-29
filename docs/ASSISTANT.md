@@ -1260,16 +1260,16 @@ variable. Ahora:
   5 veces más). `for_model()` le resta lo que ocupan las herramientas (también las de diseño, si se pidieron) y las
   instrucciones de ese paso. Si no cabe: resultados viejos recortados, turnos viejos al resumen y, si el turno en curso
   solo no cabe, sus resultados más viejos recortados a `COMPACT_BYTES` (los del último paso van enteros); si el turno es
-  tan largo que ni así, los más viejos quedan en su marca (`STUB_BYTES`, 500) y, al final, los del último paso se
+  tan largo que ni así, los más viejos quedan en su marca (`STUB_BYTES`, 500). Lo que el modelo está por leer (los
+  resultados del último paso) va entero mientras la petición no pase del tope más `LAST_STEP_MARGIN` (15 %); más allá se
   reparten lo que queda, recortados con su marca y nunca por debajo de `LAST_STEP_BYTES` (3 000). Un solo tope en el
-  código, la prueba y aquí: 85 000 tokens × 2,4 = 204 000 caracteres, que a los 2,5 medidos son unos 81 600 tokens
-  (18 400 de holgura bajo los 100 000). Prueba C6, con herramientas que pesan lo que las reales (medido el 2026-12-27
-  con `tests/playground/ia-page-widgets.sh`, `MODE=medir`, todos los plugins y WooCommerce: 108 000 caracteres las de
-  siempre, 127 000 con las de diseño y 166 000 con todos los grupos a pedido dentro; antes los pesos de la prueba eran
-  70 000 y no avisaban): un turno de 8 pasos y otro de 16 con 42 lecturas grandes no pasan de 204 000; el peor caso
-  (ese turno de 16 pasos en una conversación que ya cargó TODOS los grupos, donde las herramientas solas son cuatro
-  quintos del tope) queda en unos 225 000 caracteres, 90 000 tokens: pasa del tope del código y no llega a la tarifa
-  cara, con unos 10 000 tokens de holgura.
+  código, la prueba y aquí: 85 000 tokens × 2,4 = 204 000 caracteres (81 600 tokens a los 2,5 medidos); con el margen,
+  234 600 (93 840 tokens: 6 160 de holgura bajo los 100 000). Prueba C6, con herramientas que pesan lo que las reales
+  (medido el 2026-12-27 con `tests/playground/ia-page-widgets.sh`, `MODE=medir`, todos los plugins y WooCommerce:
+  109 000 caracteres las de siempre, 128 000 con las de diseño y 167 000 con todos los grupos a pedido dentro; antes los
+  pesos de la prueba eran 70 000 y no avisaban): un turno de 8 pasos queda en unos 81 200 tokens (18 800 de holgura);
+  uno de 16 con 42 lecturas grandes, en 89 000 (11 000); y el peor caso, ese mismo turno en una conversación que ya
+  cargó TODOS los grupos, en 93 600 (6 400).
 - **Conversaciones viejas**: las llamadas a herramientas que ya no se ofrecen (las de WooCommerce, `core/…`, las de
   diseño) siguen en el historial; Anthropic las acepta sin declararlas (comprobado con el endpoint gratuito de conteo,
   que valida la forma), así que no se tocan.
