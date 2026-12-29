@@ -295,17 +295,23 @@ abstract class Digitalisimo_AI_Change_Tool {
 		}
 	}
 
-	/** La próxima lectura de ese ajuste sale de la base, no de lo que esta petición ya tenía leído. */
+	/**
+	 * La próxima lectura de ese ajuste sale de la base, no de lo que esta petición ya tenía leído.
+	 *
+	 * WordPress guarda juntos los ajustes de carga automática (`alloptions`). Con una caché compartida (Redis, Memcached)
+	 * esa lista es de todas las peticiones, y la copia de ésta puede llevar un rato leída: volver a guardarla regresaba
+	 * otros ajustes a su valor de antes. Por eso aquí nunca se escribe: si el ajuste está en la lista, se borra entera y
+	 * WordPress la vuelve a armar desde la base.
+	 */
 	public static function reread( $option ) {
-		if ( ! function_exists( 'wp_cache_delete' ) || ! function_exists( 'wp_cache_get' ) || ! function_exists( 'wp_cache_set' ) ) {
+		if ( ! function_exists( 'wp_cache_delete' ) || ! function_exists( 'wp_cache_get' ) ) {
 			return;
 		}
 		wp_cache_delete( $option, 'options' );
 		foreach ( array( 'notoptions', 'alloptions' ) as $list ) {
-			$known = wp_cache_get( $list, 'options' );
+			$known = wp_cache_get( $list, 'options', true );
 			if ( is_array( $known ) && array_key_exists( $option, $known ) ) {
-				unset( $known[ $option ] );
-				wp_cache_set( $list, $known, 'options' );
+				wp_cache_delete( $list, 'options' );
 			}
 		}
 	}
