@@ -449,6 +449,9 @@ final class Digitalisimo_AI_Content_Blocks extends Digitalisimo_AI_Content_Tool 
 	/** Los bloques de un marcado nuevo, comprobados: `seq`, `markup` y `unknown` (los que no se pueden comprobar). */
 	private static function fresh( $markup ) {
 		$markup = trim( (string) $markup );
+		if ( Digitalisimo_AI_Content_Secrets::masked( $markup ) ) {
+			return self::error( 'masked', Digitalisimo_AI_Content_Secrets::MASKED );
+		}
 		if ( '' === $markup ) {
 			return self::error( 'missing_content', 'Falta el marcado del bloque (content) o su texto (text).' );
 		}
@@ -514,6 +517,10 @@ final class Digitalisimo_AI_Content_Blocks extends Digitalisimo_AI_Content_Tool 
 		return self::fresh( 'text' === $given[0] ? self::paragraph( $input['text'] ) : $input['content'] );
 	}
 
+	protected static function locks( array $plan ) {
+		return 'pattern_create' === ( $plan['action'] ?? '' ) ? array( 'new|' . self::PATTERN . '|' . self::norm( $plan['title'] ) ) : parent::locks( $plan );
+	}
+
 	/** El tipo de los patrones propios, o null si el sitio no los tiene. */
 	private static function pattern_type() {
 		if ( function_exists( 'post_type_exists' ) && ! post_type_exists( self::PATTERN ) ) {
@@ -527,7 +534,7 @@ final class Digitalisimo_AI_Content_Blocks extends Digitalisimo_AI_Content_Tool 
 	private static function own_patterns() {
 		$out = array();
 		foreach ( (array) get_posts( array( 'post_type' => self::PATTERN, 'post_status' => array( 'publish', 'draft' ), 'posts_per_page' => 200, 'no_found_rows' => true, 'suppress_filters' => true, 'orderby' => 'title', 'order' => 'ASC' ) ) as $post ) {
-			if ( is_object( $post ) && self::PATTERN === (string) $post->post_type ) {
+			if ( is_object( $post ) && self::PATTERN === (string) $post->post_type && current_user_can( 'read_post', (int) $post->ID ) ) {
 				$out[ (int) $post->ID ] = $post;
 			}
 		}
@@ -595,11 +602,19 @@ final class Digitalisimo_AI_Content_Blocks extends Digitalisimo_AI_Content_Tool 
 				$ids[] = is_object( $post ) ? (int) $post->ID : 0;
 			}
 		}
-		$out = array();
+		$find = '/<!--\s+wp:block\s+\{[^>]*"ref":' . (int) $id . '[,}\s]/';
+		$hits = array();
 		foreach ( $ids as $pid ) {
 			$post = get_post( (int) $pid );
-			if ( $post && (int) $post->ID !== (int) $id && preg_match( '/<!--\s+wp:block\s+\{[^>]*"ref":' . (int) $id . '[,}\s]/', (string) $post->post_content ) ) {
-				$out[ (int) $post->ID ] = self::phrase( $post );
+			if ( $post && (int) $post->ID !== (int) $id && preg_match( $find, (string) $post->post_content ) ) {
+				$hits[] = $post;
+			}
+		}
+		$out = self::readable( $hits );
+		// Un bloque lateral (widget de bloques) también puede mostrarlo.
+		foreach ( (array) get_option( 'widget_block', array() ) as $widget ) {
+			if ( is_array( $widget ) && preg_match( $find, (string) ( $widget['content'] ?? '' ) ) ) {
+				$out['w'] = 'un bloque lateral o del pie de tu sitio';
 			}
 		}
 		return $out;
@@ -747,7 +762,7 @@ final class Digitalisimo_AI_Content_Blocks extends Digitalisimo_AI_Content_Tool 
 				}
 				$seq             = $unmark( $land( $mark( $seq ), $new['seq'] ) );
 				$plan['unknown'] = $new['unknown'];
-				$plan['words']   = array( 'new' => isset( $new['pattern'] ) ? 'el patrón «' . self::clip( $new['pattern']['title'] ) . '»' . ( $new['pattern']['synced'] ? '' : ' (una copia suelta)' ) : self::several( $new['seq'] ), 'where' => $where() );
+				$plan['words']   = array( 'new' => isset( $new['pattern'] ) ? 'el patrón «' . self::clip( $new['pattern']['title'] ) . '»' . ( $new['pattern']['synced'] ? '' : ' (una copia suelta)' ) : self::several( $new['seq'] ), 'where' => $where() ) + ( isset( $new['pattern'] ) ? array( 'pattern' => (string) $new['pattern']['content'] ) : array() );
 				break;
 			case 'replace':
 				$new = self::incoming( $input, false );
@@ -854,7 +869,7 @@ final class Digitalisimo_AI_Content_Blocks extends Digitalisimo_AI_Content_Tool 
 			if ( ! current_user_can( 'delete_post', (int) $post->ID ) ) {
 				return self::forbidden( 'Tu usuario no puede borrar ese patrón.' );
 			}
-			return $plan + array( 'trash' => self::trash_on() );
+			return $plan + array( 'trash' => self::bin_on() );
 		}
 		if ( ! current_user_can( 'edit_post', (int) $post->ID ) ) {
 			return self::forbidden( 'Tu usuario no puede cambiar ese patrón.' );
@@ -892,10 +907,6 @@ final class Digitalisimo_AI_Content_Blocks extends Digitalisimo_AI_Content_Tool 
 		return $plan + array( 'changes' => $changes );
 	}
 
-	private static function trash_on() {
-		return ! defined( 'EMPTY_TRASH_DAYS' ) || (int) EMPTY_TRASH_DAYS > 0;
-	}
-
 	/* ------------------------------------------------------------------ */
 	/* Aplicar y deshacer.                                                  */
 	/* ------------------------------------------------------------------ */
@@ -911,8 +922,8 @@ final class Digitalisimo_AI_Content_Blocks extends Digitalisimo_AI_Content_Tool 
 				update_post_meta( (int) $id, self::SYNC_META, 'unsynced' );
 			}
 			$post   = get_post( (int) $id );
-			$change = self::add( array( 'action' => $action, 'post' => (int) $id, 'title' => (string) $post->post_title, 'before' => null, 'after' => md5( $post->post_title . '|' . $post->post_content . '|' . $post->post_status ) ) );
-			return array( 'ok' => true, 'change_id' => $change, 'pattern_id' => (int) $id, 'titulo' => (string) $post->post_title, 'sincronizado' => (bool) $plan['synced'], 'nota' => 'Para ponerlo en un contenido: insert con pattern. Se puede deshacer con action undo y este change_id (borra el patrón).' );
+			$change = self::add( array( 'action' => $action, 'post' => (int) $id, 'title' => (string) $post->post_title, 'before' => null, 'after' => self::whole( $post ) ) );
+			return array( 'ok' => true, 'change_id' => $change, 'pattern_id' => (int) $id, 'titulo' => (string) $post->post_title, 'sincronizado' => (bool) $plan['synced'], 'nota' => 'Para ponerlo en un contenido: insert con pattern. Se puede deshacer con action undo y este change_id (manda el patrón a la papelera).' );
 		}
 		$post = $plan['post'];
 		$id   = (int) $post->ID;
@@ -989,7 +1000,7 @@ final class Digitalisimo_AI_Content_Blocks extends Digitalisimo_AI_Content_Tool 
 			return self::error( 'gone', self::ucfirst( $what ) . ' está en la papelera.', 412 );
 		}
 		if ( 'pattern_create' === $action ) {
-			if ( md5( $post->post_title . '|' . $post->post_content . '|' . $post->post_status ) !== (string) $entry['after'] ) {
+			if ( self::whole( $post ) !== (string) $entry['after'] ) {
 				return $since;
 			}
 			if ( self::uses( (int) $post->ID ) ) {
@@ -1016,7 +1027,7 @@ final class Digitalisimo_AI_Content_Blocks extends Digitalisimo_AI_Content_Tool 
 		$id     = (int) $post->ID;
 		$action = (string) $entry['action'];
 		if ( 'pattern_create' === $action ) {
-			return wp_delete_post( $id, true ) ? array( 'ok' => true, 'nota' => 'Borré el patrón que había creado ese cambio.' ) : self::error( 'delete_failed', 'No pude borrar el patrón que creé.', 500 );
+			return self::throw_away( $post );
 		}
 		if ( 'pattern_delete' === $action ) {
 			$status = (string) ( $entry['before']['status'] ?? 'publish' );
@@ -1026,6 +1037,10 @@ final class Digitalisimo_AI_Content_Blocks extends Digitalisimo_AI_Content_Tool 
 			$now = get_post( $id );
 			if ( $now && (string) $now->post_status !== $status ) {
 				wp_update_post( array( 'ID' => $id, 'post_status' => $status ) );
+				$now = get_post( $id );
+			}
+			if ( ! $now || (string) $now->post_status !== $status ) {
+				return self::error( 'undo_partial', 'El patrón salió de la papelera, pero no quedó como estaba (revísalo en tu escritorio).', 500 );
 			}
 			return array( 'ok' => true, 'titulo' => (string) $post->post_title, 'nota' => 'El patrón volvió de la papelera, como estaba.' );
 		}
@@ -1037,7 +1052,15 @@ final class Digitalisimo_AI_Content_Blocks extends Digitalisimo_AI_Content_Tool 
 		if ( function_exists( 'clean_post_cache' ) ) {
 			clean_post_cache( $id );
 		}
-		return is_wp_error( $done ) || ! $done ? self::error( 'save_failed', 'No pude regresar el cambio.', 500 ) : array( 'ok' => true, 'post_id' => $id, 'nota' => 'Quedó como estaba antes de ese cambio.' );
+		$now = get_post( $id );
+		foreach ( array_diff_key( $data, array( 'ID' => 1 ) ) as $column => $value ) {
+			if ( is_wp_error( $done ) || ! $done || (string) $now->$column !== $value ) {
+				// A medias no cuenta como deshecho: se anota cómo quedó para poder intentarlo otra vez.
+				self::update_entry( (string) $entry['id'], array( 'after' => md5( $now->post_title . '|' . $now->post_content ) ) );
+				return self::error( 'undo_partial', 'No pude dejarlo como estaba. Lo de antes sigue guardado: puedes pedir otra vez que lo deshaga.', 500 );
+			}
+		}
+		return array( 'ok' => true, 'post_id' => $id, 'nota' => 'Quedó como estaba antes de ese cambio.' );
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -1055,7 +1078,7 @@ final class Digitalisimo_AI_Content_Blocks extends Digitalisimo_AI_Content_Tool 
 			$tail .= ' Ojo: no puedo comprobar ' . ( 1 === count( $plan['unknown'] ) ? 'el bloque ' : 'los bloques ' ) . self::join( array_map( function ( $n ) { return '«' . self::clip( $n, 40 ) . '»'; }, $plan['unknown'] ) ) . ' (de otro complemento): si su marcado no es el que espera, el editor lo marcará como no válido.';
 		}
 		if ( 'pattern_create' === $action ) {
-			return array( 'text' => 'Voy a crear el patrón «' . self::clip( $plan['title'] ) . '» con ' . $plan['words'] . '. ' . ( $plan['synced'] ? 'Es sincronizado: lo que se cambie en él cambiará en todos los lugares donde se ponga.' : 'Es suelto: cada lugar donde se ponga tendrá su propia copia.' ) . $tail, 'undo' => true );
+			return self::with_parts( array( 'text' => 'Voy a crear el patrón «' . self::clip( $plan['title'] ) . '» con ' . $plan['words'] . '. ' . ( $plan['synced'] ? 'Es sincronizado: lo que se cambie en él cambiará en todos los lugares donde se ponga.' : 'Es suelto: cada lugar donde se ponga tendrá su propia copia.' ), 'undo' => true ), '', $plan['content'], $tail );
 		}
 		$post = $plan['post'];
 		if ( 0 === strpos( $action, 'pattern_' ) ) {
@@ -1081,7 +1104,7 @@ final class Digitalisimo_AI_Content_Blocks extends Digitalisimo_AI_Content_Tool 
 			if ( isset( $plan['changes']['content'] ) ) {
 				$text .= $uses ? ' Es sincronizado: el cambio se verá en ' . $where . '.' : ( $plan['synced'] ? '' : ' Las copias que ya se pusieron en tus contenidos no cambian.' );
 			}
-			return array( 'text' => $text . $tail . ' Se guarda cómo estaba.', 'undo' => true );
+			return self::with_parts( array( 'text' => $text, 'undo' => true ), $plan['changes']['content'][0] ?? '', $plan['changes']['content'][1] ?? '', $tail . ' Se guarda cómo estaba.' );
 		}
 		$in = self::phrase( $post );
 		$w  = $plan['words'];
@@ -1099,16 +1122,20 @@ final class Digitalisimo_AI_Content_Blocks extends Digitalisimo_AI_Content_Tool 
 				$text = 'Voy a mover en ' . $in . ' ' . $w['old'] . ': quedará ' . $w['where'] . '.';
 		}
 		if ( self::live( $post ) ) {
-			$text .= ' Está ' . self::status_word( $post ) . ': el cambio se verá enseguida.';
+			$tail = ' Está ' . self::status_word( $post ) . ': el cambio se verá enseguida.' . $tail;
 		}
-		return array( 'text' => $text . $tail . ' Se guarda cómo estaba.', 'undo' => true );
+		$pair = 'move' === $action ? array( '', '' ) : array( (string) $post->post_content, $plan['content'] );
+		if ( isset( $w['pattern'] ) ) {
+			$pair = array( '', $w['pattern'] ); // Lo que trae adentro el patrón que se pone.
+		}
+		return self::with_parts( array( 'text' => $text, 'undo' => true ), $pair[0], $pair[1], $tail . ' Se guarda cómo estaba.' );
 	}
 
 	protected static function undo_card( array $plan ) {
 		$entry = $plan['entry'];
 		switch ( (string) $entry['action'] ) {
 			case 'pattern_create':
-				return array( 'text' => 'Voy a borrar para siempre ' . $plan['what'] . ', que creé en ese cambio. Nadie lo cambió ni lo usó después.', 'undo' => false );
+				return self::throw_card( $plan['what'], ', que creé en ese cambio. Nadie lo cambió ni lo usó después.' );
 			case 'pattern_delete':
 				return array( 'text' => 'Voy a sacar de la papelera ' . $plan['what'] . ': volverá a verse donde estaba puesto.', 'undo' => false );
 		}

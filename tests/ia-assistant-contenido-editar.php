@@ -55,6 +55,8 @@ function wp_save_post_revision( $id ) { $GLOBALS['revisions'][] = array( (int) $
 function get_object_taxonomies( $type ) { return 'post' === $type ? array( 'category' ) : array(); }
 function wp_get_object_terms( $id, $tax, $args = array() ) { return $GLOBALS['rel'][ (int) $id ][ $tax ] ?? array(); }
 function wp_set_object_terms( $id, $terms, $tax ) { $GLOBALS['rel'][ (int) $id ][ $tax ] = $terms; return $terms; }
+function shortcode_exists( $tag ) { return in_array( $tag, $GLOBALS['shortcodes'] ?? array(), true ); }
+function wp_trash_post( $id ) { $GLOBALS['posts'][ $id ]->post_status = 'trash'; return $GLOBALS['posts'][ $id ]; }
 function get_edit_post_link( $id, $context = '' ) { return 'https://sitio.test/wp-admin/post.php?post=' . (int) $id . '&action=edit'; }
 
 $GLOBALS['users'][1]['caps'] = array_merge( $GLOBALS['users'][1]['caps'], array( 'edit_pages', 'publish_posts', 'edit_others_posts', 'unfiltered_html', 'edit_post_meta', 'add_post_meta', 'delete_post_meta' ) );
@@ -258,13 +260,13 @@ $err = Digitalisimo_AI_Content_Edit::plan( array( 'action' => 'create', 'status'
 check( is_wp_error( $err ) && false !== strpos( $err->get_error_message(), 'vale draft o pending' ), 'E10: lo nuevo nace sin publicar; publicar es otro paso' );
 $ev   = t_ask( $NAME, array( 'action' => 'undo', 'change_id' => $sent['change_id'] ) );
 $card = t_card( $ev );
-check( $card && 'Voy a borrar para siempre la página «Preguntas frecuentes», que creé en ese cambio. Nadie la cambió después.' === $card['text'], 'E10: deshacer un crear dice que la borra: ' . ( $card['text'] ?? $said() ) );
+check( $card && 'Voy a mandar a la papelera la página «Preguntas frecuentes», que creé en ese cambio. Nadie la cambió después. De ahí todavía se puede sacar.' === $card['text'], 'E10: deshacer un crear dice que va a la papelera: ' . ( $card['text'] ?? $said() ) );
 $GLOBALS['posts'][ $new ]->post_content = '<p>La persona ya escribió aquí.</p>';
 $done = t_yes( $ev );
 check( 'ok' !== ( $done['status'] ?? '' ) && isset( $GLOBALS['posts'][ $new ] ), 'E10: si alguien la cambió entre la tarjeta y el «Sí», no se borra' );
 $GLOBALS['posts'][ $new ]->post_content = '<p>Resolvemos tus dudas sobre envíos.</p>';
 t_yes( t_ask( $NAME, array( 'action' => 'undo', 'change_id' => $sent['change_id'] ) ) );
-check( ! isset( $GLOBALS['posts'][ $new ] ), 'E10: intacta, deshacer la borra' );
+check( 'trash' === ( $GLOBALS['posts'][ $new ]->post_status ?? '' ), 'E10: intacta, deshacer la manda a la papelera (de ahí se recupera)' );
 
 /* ---------------- E11: duplicar ---------------- */
 $GLOBALS['meta'][ $nota ] = array( '_thumbnail_id' => 77, '_edit_lock' => '1:1', '_elementor_css' => 'x', 'fuente' => 'Catálogo' );
@@ -280,7 +282,7 @@ check( array( '_thumbnail_id' => 77, 'fuente' => 'Catálogo' ) === $GLOBALS['met
 $ev = t_ask( $NAME, array( 'action' => 'duplicate', 'post' => 'Martillo' ) );
 check( $fail( $ev ) && false !== strpos( $said(), 'funciones de la tienda' ), 'E11: un producto se duplica con las funciones de la tienda' );
 t_yes( t_ask( $NAME, array( 'action' => 'undo', 'change_id' => $sent['change_id'] ) ) );
-check( ! isset( $GLOBALS['posts'][ $copy ] ) && isset( $GLOBALS['posts'][ $nota ] ), 'E11: deshacer borra la copia' );
+check( 'trash' === ( $GLOBALS['posts'][ $copy ]->post_status ?? '' ) && 'publish' === $GLOBALS['posts'][ $nota ]->post_status, 'E11: deshacer manda la copia a la papelera' );
 
 /* ---------------- E12: campos personalizados ---------------- */
 $ev   = t_ask( $NAME, array( 'action' => 'set_field', 'post_id' => $nos, 'field' => 'color_de_fondo', 'value' => 'verde' ) );
@@ -348,5 +350,98 @@ $r     = Digitalisimo_AI_Content_Edit::permission( array( 'action' => 'update', 
 check( true !== $r && $title === $P( $nos )->post_title, 'E13: quien no edita contenidos no pasa el permiso' );
 check( true !== Digitalisimo_AI_Content_Edit::permission( array( 'action' => 'get', 'post_id' => $nos ) ), 'E13: ni lee' );
 $GLOBALS['user'] = 1;
+
+/* ---------------- E14: la revisión del 2026-12-29 ---------------- */
+// Lo creado sólo se deshace si nadie trabajó encima, en nada: imagen destacada, campos, diseño, categorías.
+foreach ( array(
+	'la imagen destacada'       => function ( $id ) { $GLOBALS['meta'][ $id ]['_thumbnail_id'] = '78'; },
+	'un campo'                  => function ( $id ) { $GLOBALS['meta'][ $id ]['precio'] = '100'; },
+	'el diseño del constructor' => function ( $id ) { $GLOBALS['meta'][ $id ]['_elementor_data'] = '[{"id":"trabajo de tres horas"}]'; },
+	'su categoría'              => function ( $id ) { $GLOBALS['rel'][ $id ]['category'] = array( 9 ); },
+) as $que => $trabajo ) {
+	foreach ( array( array( 'action' => 'create', 'post_type' => 'post', 'set' => array( 'title' => 'Con trabajo encima' ) ), array( 'action' => 'duplicate', 'post_id' => $nota ) ) as $in ) {
+		$go( $in );
+		$sent = t_sent()['datos'] ?? array();
+		$id   = (int) ( $sent['post_id'] ?? 0 );
+		$trabajo( $id );
+		$ev = t_ask( $NAME, array( 'action' => 'undo', 'change_id' => $sent['change_id'] ?? 'x' ) );
+		check( $fail( $ev ) && false !== strpos( $said(), 'alguien volvió a cambiar' ) && 'draft' === ( $GLOBALS['posts'][ $id ]->post_status ?? '' ), 'E14: si alguien ya le puso ' . $que . ', deshacer ' . $in['action'] . ' se niega: ' . $said() );
+		unset( $GLOBALS['posts'][ $id ], $GLOBALS['meta'][ $id ], $GLOBALS['rel'][ $id ] );
+	}
+}
+$go( array( 'action' => 'create', 'set' => array( 'title' => 'Sólo abierta' ) ) );
+$sent = t_sent()['datos'];
+$GLOBALS['meta'][ $sent['post_id'] ]['_edit_lock'] = '1:1';
+t_yes( t_ask( $NAME, array( 'action' => 'undo', 'change_id' => $sent['change_id'] ) ) );
+check( 'trash' === ( $GLOBALS['posts'][ $sent['post_id'] ]->post_status ?? '' ), 'E14: abrirla en el editor sin cambiarla no estorba' );
+
+// La tarjeta nombra lo que el texto no deja ver.
+$GLOBALS['shortcodes'] = array( 'contacto' );
+$html  = '<p>Somos una ferretería de barrio.</p><p><a href="https://ejemplo.test/contacto">Contacto</a></p><img src="https://ejemplo.test/taller.jpg"><iframe src="https://mapas.ejemplo.test/x"></iframe><form action="/enviar"><input name="correo"><textarea name="m"></textarea></form>[contacto tema="1"]';
+$parte = $mk( array( 'post_title' => 'Partes', 'post_name' => 'partes', 'post_content' => $html ) );
+foreach ( array( 'con otra palabra' => '<p>Somos una ferretería de confianza.</p><p>Contacto</p>', 'con las mismas palabras' => '<p>Somos una ferretería de barrio.</p><p>Contacto</p>' ) as $como => $nuevo ) {
+	$card = t_card( t_ask( $NAME, array( 'action' => 'update', 'post_id' => $parte, 'set' => array( 'content' => $nuevo ) ) ) );
+	$text = $card['text'] ?? '';
+	check( false !== strpos( $text, 'Se quita: la imagen «taller.jpg», el recuadro de mapas.ejemplo.test, el formulario de 2 datos, el enlace «Contacto» a ejemplo.test/contacto y el código corto «contacto»' ) && empty( $card['ack'] ), 'E14: ' . $como . ', la tarjeta nombra la imagen, el mapa, el formulario, el enlace y el código corto que se quitan: ' . $text );
+}
+$card = t_card( t_ask( $NAME, array( 'action' => 'update', 'post_id' => $parte, 'set' => array( 'content' => str_replace( 'ejemplo.test/contacto', 'otro.test/pago', $html ) ) ) ) );
+check( false !== strpos( $card['text'] ?? '', 'Se quita: el enlace «Contacto» a ejemplo.test/contacto. Se agrega: el enlace «Contacto» a otro.test/pago.' ), 'E14: un enlace que cambia de destino se dice: ' . ( $card['text'] ?? $said() ) );
+
+// Código que correría en el navegador: casilla en el chat y segundo paso por el MCP.
+foreach ( array(
+	'un script'           => array( 'action' => 'update', 'post_id' => $parte, 'set' => array( 'content' => $html . '<script src="https://codigo.ejemplo.test/x.js"></script>' ) ),
+	'un atributo onclick' => array( 'action' => 'update', 'post_id' => $parte, 'set' => array( 'content' => $html . '<p onclick="enviar()">Hola</p>' ) ),
+	'un enlace con código' => array( 'action' => 'update', 'post_id' => $parte, 'set' => array( 'content' => $html . '<a href="java&#115;cript:enviar()">Hola</a>' ) ),
+	'un script en un campo' => array( 'action' => 'set_field', 'post_id' => $parte, 'field' => 'nota_pie', 'value' => 'Hola<script>enviar()</script>' ),
+	'una página nueva con script' => array( 'action' => 'create', 'set' => array( 'title' => 'Con código', 'content' => '<p>Hola</p><script>enviar()</script>' ) ),
+) as $que => $in ) {
+	$card = t_card( t_ask( $NAME, $in ) );
+	check( ! empty( $card['ack'] ) && false !== strpos( $card['text'], 'código' ), 'E14: ' . $que . ' pide casilla: ' . t_json( $card['text'] ?? $said() ) );
+	$r = wp_get_ability( $AB )->execute( $in );
+	check( is_array( $r ) && true === ( $r['needs_confirmation'] ?? null ) && $html === $P( $parte )->post_content && ! isset( $GLOBALS['meta'][ $parte ]['nota_pie'] ), 'E14: por el MCP, ' . $que . ' no se publica a la primera: ' . t_json( is_wp_error( $r ) ? $r->get_error_message() : $r ) );
+}
+$GLOBALS['posts'][ $parte ]->post_content = $html . '<script>uno()</script>';
+$card = t_card( t_ask( $NAME, array( 'action' => 'update', 'post_id' => $parte, 'set' => array( 'content' => str_replace( 'barrio', 'confianza', $html ) . '<script>uno()</script>' ) ) ) );
+check( $card && empty( $card['ack'] ), 'E14: el código que ya estaba no pide casilla: ' . t_json( $card ?: $said() ) );
+
+// Las claves no salen: ni en el contenido ni en los campos; y lo tapado no se guarda encima.
+$GLOBALS['posts'][ $parte ]->post_content = '<p>Usa la clave sk-ant-abcdefghijklmnopqrstuv para entrar.</p>';
+$GLOBALS['meta'][ $parte ] = array( 'nip' => '4821', 'ClaveWifi' => 'casa2020', 'aws' => 'AKIAIOSFODNN7EXAMPLE', 'acceso' => 'usuario: admin / contra: 1234', 'color' => 'azul', 'ficha' => '550e8400-e29b-41d4-a716-446655440000', 'tema' => 'casa-en-venta-3-recamaras-monterrey' );
+t_ask( $NAME, array( 'action' => 'get', 'post_id' => $parte, 'include' => array( 'content', 'fields' ) ) );
+$d = t_sent()['datos'] ?? array();
+check( array( 'color', 'ficha', 'tema' ) === array_column( $d['campos'] ?? array(), 'campo' ) && false !== strpos( $d['contenido'] ?? '', '[clave oculta]' ) && ! preg_match( '/4821|casa2020|AKIA|1234|abcdefghij/', $said() ), 'E14: las claves no salen, y un identificador o un nombre con guiones sí: ' . $said() );
+$ev = t_ask( $NAME, array( 'action' => 'update', 'post_id' => $parte, 'set' => array( 'content' => $d['contenido'] . '<p>Más.</p>' ) ) );
+check( $fail( $ev ) && false !== strpos( $said(), 'la clave de verdad se pierde' ) && false !== strpos( $P( $parte )->post_content, 'sk-ant-' ), 'E14: guardar el texto con la clave tapada se rechaza: la de verdad no se pierde' );
+
+// Duplicar no copia claves, y lo dice.
+$GLOBALS['meta'][ $parte ] = array( 'llave_del_mapa' => 'zz-991-aa', '_token_interno' => 'tok_123', 'color' => 'azul', 'usar_clave' => '1', 'ajustes' => array( 'ancho' => 3, 'api_key' => 'abc123def' ) );
+$ev   = t_ask( $NAME, array( 'action' => 'duplicate', 'post_id' => $parte ) );
+$card = t_card( $ev );
+check( false !== strpos( $card['text'] ?? '', 'No copio lo que guarda una clave: «llave_del_mapa», «_token_interno» y «ajustes»' ) && false !== strpos( $card['text'], 'parece una clave' ), 'E14: la tarjeta de duplicar dice qué claves no copia y que el texto lleva una: ' . ( $card['text'] ?? $said() ) );
+t_yes( $ev );
+$copy = (int) ( t_sent()['datos']['post_id'] ?? 0 );
+check( array( 'color' => 'azul', 'usar_clave' => '1', 'ajustes' => array( 'ancho' => 3, 'api_key' => '' ) ) === $GLOBALS['meta'][ $copy ], 'E14: la copia lleva lo demás, sin las claves: ' . t_json( $GLOBALS['meta'][ $copy ] ?? null ) );
+
+// La fecha en ceros de un borrador vuelve igual.
+$borr = $mk( array( 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Sin fecha', 'post_date' => '2026-01-02 03:04:05', 'post_date_gmt' => '0000-00-00 00:00:00' ) );
+$go( array( 'action' => 'update', 'post_id' => $borr, 'set' => array( 'date' => '2026-02-02 10:00' ) ) );
+check( '2026-02-02 10:00:00' === $P( $borr )->post_date_gmt, 'E14: poner la fecha la fija' );
+$go( array( 'action' => 'undo' ) );
+check( '2026-01-02 03:04:05' === $P( $borr )->post_date && '0000-00-00 00:00:00' === $P( $borr )->post_date_gmt, 'E14: deshacer la deja sin fijar, como estaba: ' . $P( $borr )->post_date_gmt );
+
+// Dos cambios a la vez al mismo contenido, y deshacer que no pudo.
+$llave = Digitalisimo_AI_Assistant_Guard::lock( 'obj_' . substr( md5( 'post|' . $cont ), 0, 16 ) );
+$r     = $go( array( 'action' => 'update', 'post_id' => $cont, 'set' => array( 'title' => 'Otro' ) ) );
+check( 'ok' !== ( $r['status'] ?? '' ) && 'Otro' !== $P( $cont )->post_title && false !== strpos( t_json( $r ) . $said(), 'otro cambio en eso mismo' ), 'E14: mientras otro lo cambia, no se escribe y se dice: ' . t_json( $r ) );
+Digitalisimo_AI_Assistant_Guard::unlock( $llave );
+$go( array( 'action' => 'update', 'post_id' => $cont, 'set' => array( 'title' => 'Otro' ) ) );
+$cid = t_sent()['datos']['change_id'] ?? '';
+$ev  = t_ask( $NAME, array( 'action' => 'undo', 'change_id' => $cid ) );
+$GLOBALS['fail_save'] = true;
+t_yes( $ev );
+$GLOBALS['fail_save'] = false;
+check( 'Otro' === $P( $cont )->post_title && empty( Digitalisimo_AI_Content_Edit::get( $cid )['undone'] ), 'E14: si deshacer no pudo, no queda marcado como deshecho' );
+$go( array( 'action' => 'undo', 'change_id' => $cid ) );
+check( 'Otro' !== $P( $cont )->post_title && ! empty( Digitalisimo_AI_Content_Edit::get( $cid )['undone'] ), 'E14: y se puede volver a pedir' );
 
 echo "OK ia-assistant-contenido-editar: {$GLOBALS['checks']} comprobaciones\n";

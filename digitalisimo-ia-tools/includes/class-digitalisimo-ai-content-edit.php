@@ -200,7 +200,7 @@ final class Digitalisimo_AI_Content_Edit extends Digitalisimo_AI_Content_Tool {
 
 	/** La huella de un contenido: todo lo que esta herramienta escribe o regresa al deshacer. */
 	private static function hash( $post ) {
-		return md5( (string) wp_json_encode( array( self::state( $post ), (string) $post->post_status, (string) $post->post_type, (int) ( $post->post_parent ?? 0 ) ) ) );
+		return md5( (string) wp_json_encode( array( self::state( $post ), (string) ( $post->post_date_gmt ?? '' ), (string) $post->post_status, (string) $post->post_type, (int) ( $post->post_parent ?? 0 ) ) ) );
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -236,6 +236,9 @@ final class Digitalisimo_AI_Content_Edit extends Digitalisimo_AI_Content_Tool {
 				$text = 'content' === $key ? (string) $raw : trim( (string) $raw );
 				if ( 'title' === $key && '' === $text ) {
 					return self::error( 'value', 'El título no puede quedar vacío.' );
+				}
+				if ( Digitalisimo_AI_Content_Secrets::masked( $text ) ) {
+					return self::error( 'masked', Digitalisimo_AI_Content_Secrets::MASKED );
 				}
 				if ( strlen( $text ) > self::MAX_CONTENT ) {
 					return self::error( 'too_big', 'Ese texto es demasiado largo para cambiarlo desde aquí sin riesgo.' );
@@ -455,12 +458,48 @@ final class Digitalisimo_AI_Content_Edit extends Digitalisimo_AI_Content_Tool {
 				return self::error( 'filtered', self::ucfirst( self::phrase( $post ) ) . ' tiene código que tu usuario no puede publicar: la copia quedaría distinta. No cambié nada: que la duplique quien administra el sitio.' );
 			}
 		}
-		return array( 'action' => 'duplicate', 'post' => $post, 'title' => trim( (string) $post->post_title ) . ' (copia)', 'before' => self::hash( $post ) );
+		return array( 'action' => 'duplicate', 'post' => $post, 'title' => trim( (string) $post->post_title ) . ' (copia)', 'before' => self::hash( $post ) ) + self::copy_fields( $post );
+	}
+
+	/**
+	 * Los campos que lleva una copia: `fields` (nombre => valores), `omitted` (los que guardan una clave: no se copian) y
+	 * `inside` (el contenido o el diseño llevan algo con forma de clave: se copian enteros, y se dice).
+	 */
+	private static function copy_fields( $post ) {
+		$fields  = array();
+		$omitted = array();
+		$inside  = Digitalisimo_AI_Content_Secrets::text( (string) $post->post_content ) !== (string) $post->post_content;
+		$all     = get_post_meta( (int) $post->ID );
+		foreach ( is_array( $all ) ? array_keys( $all ) : array() as $key ) {
+			$key = (string) $key;
+			if ( in_array( $key, self::SKIP_META, true ) ) {
+				continue;
+			}
+			foreach ( self::field_values( (int) $post->ID, $key ) as $value ) {
+				if ( is_string( $value ) && preg_match( '/^\s*[\[{]/', $value ) ) {
+					$inside = $inside || Digitalisimo_AI_Content_Secrets::text( $value ) !== $value;
+				} else {
+					list( $value, $count ) = Digitalisimo_AI_Content_Secrets::strip( $value, $key );
+					if ( $count ) {
+						$omitted[ $key ] = $key;
+					}
+					if ( null === $value ) {
+						continue;
+					}
+				}
+				$fields[ $key ][] = $value;
+			}
+		}
+		return array( 'fields' => $fields, 'omitted' => array_values( $omitted ), 'inside' => $inside );
 	}
 
 	/* ------------------------------------------------------------------ */
 	/* Campos personalizados.                                               */
 	/* ------------------------------------------------------------------ */
+
+	protected static function locks( array $plan ) {
+		return 'create' === ( $plan['action'] ?? '' ) ? array( 'new|' . $plan['type'] . '|' . self::norm( $plan['values']['title'] ) ) : parent::locks( $plan );
+	}
 
 	/** Todos los valores de un campo, como están guardados. */
 	private static function field_values( $id, $key ) {
@@ -469,36 +508,9 @@ final class Digitalisimo_AI_Content_Edit extends Digitalisimo_AI_Content_Tool {
 		return array_values( array_map( function ( $v ) { return function_exists( 'maybe_unserialize' ) ? maybe_unserialize( $v ) : $v; }, $raw ) );
 	}
 
-	/**
-	 * ¿El nombre del campo dice que guarda una clave? Lo que ya sabe el Asistente (Tools::is_secret(), nombres en
-	 * inglés) y los nombres en español: «clave», «contraseña», «llave», «secreto», «credencial», «licencia», «pin»,
-	 * «cvv» como palabra del nombre. «palabra_clave» (la del SEO) no es un secreto.
-	 */
-	private static function secret_field( $key ) {
-		$key = (string) $key;
-		if ( Digitalisimo_AI_Assistant_Tools::is_secret( $key ) ) {
-			return true;
-		}
-		$plain = strtolower( (string) preg_replace( '/([a-z])([A-Z])/', '$1_$2', strtr( $key, array( 'ñ' => 'n', 'Ñ' => 'n', 'á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u' ) ) ) );
-		$plain = (string) preg_replace( '/(^|[^a-z0-9])palabras?[^a-z0-9]*claves?($|[^a-z0-9])/', '$1$2', $plain );
-		return (bool) preg_match( '/(^|[^a-z0-9])(claves?|contrasenas?|llaves?|secretos?|credencial(es)?|licencias?|licen[cs]e|pin|cvv|pwd)($|[^a-z0-9])/', $plain );
-	}
-
-	/** ¿El valor tiene forma de clave (la de un proveedor, o una cadena larga sin espacios con letras y números)? */
-	private static function secret_value( $value ) {
-		if ( ! is_scalar( $value ) ) {
-			return false;
-		}
-		$value = (string) $value;
-		if ( Digitalisimo_AI_Assistant_Tools::scrub( $value ) !== $value ) {
-			return true;
-		}
-		return (bool) preg_match( '/^(?=[^\s]*[A-Za-z])(?=[^\s]*[0-9])[A-Za-z0-9_\-\.=+\/]{32,}$/', $value ) && ! preg_match( '#^(https?:)?//|^[\w.\-]+/[\w.\-/]+\.[a-z0-9]{2,5}$#i', $value );
-	}
-
 	/** ¿Se puede tocar ese campo por aquí? '' o el porqué. `$cap`: edit_post_meta, add_post_meta o delete_post_meta. */
 	private static function field_block( $post, $key, $cap = 'edit_post_meta' ) {
-		if ( self::secret_field( $key ) ) {
+		if ( Digitalisimo_AI_Content_Secrets::name( $key ) ) {
 			return 'El campo «' . self::clip( $key, 60 ) . '» guarda una clave o un dato secreto: no lo leo ni lo cambio desde aquí.';
 		}
 		// Un campo interno sólo se toca si quien lo registró dijo quién puede (como en el editor); si no, nadie, tampoco
@@ -525,7 +537,7 @@ final class Digitalisimo_AI_Content_Edit extends Digitalisimo_AI_Content_Tool {
 				continue;
 			}
 			$values = self::field_values( (int) $post->ID, $key );
-			if ( array_filter( $values, array( __CLASS__, 'secret_value' ) ) ) {
+			if ( array_filter( $values, array( 'Digitalisimo_AI_Content_Secrets', 'holds' ) ) ) {
 				++$hidden; // Un valor con forma de clave no sale, se llame como se llame el campo.
 				continue;
 			}
@@ -557,7 +569,7 @@ final class Digitalisimo_AI_Content_Edit extends Digitalisimo_AI_Content_Tool {
 		if ( '' !== $why ) {
 			return self::error( 'field_blocked', $why . ' No cambié nada.', 403 );
 		}
-		if ( array_filter( $have, array( __CLASS__, 'secret_value' ) ) || ( ! $delete && self::secret_value( $input['value'] ?? null ) ) ) {
+		if ( array_filter( $have, array( 'Digitalisimo_AI_Content_Secrets', 'holds' ) ) || ( ! $delete && ( Digitalisimo_AI_Content_Secrets::holds( $input['value'] ?? null ) || Digitalisimo_AI_Content_Secrets::masked( $input['value'] ?? null ) ) ) ) {
 			return self::error( 'field_blocked', 'El campo «' . self::clip( $key, 60 ) . '» guarda o guardaría algo con forma de clave: las claves no se leen ni se escriben desde aquí. No cambié nada.', 403 );
 		}
 		$plan = array( 'action' => $action, 'post' => $post, 'key' => $key, 'have' => $have );
@@ -613,6 +625,10 @@ final class Digitalisimo_AI_Content_Edit extends Digitalisimo_AI_Content_Tool {
 			$before[ $key ] = $pair[0];
 			$after[ $key ]  = $pair[1];
 		}
+		if ( isset( $before['date'] ) ) {
+			// Un borrador sin fecha fija la lleva en ceros: así vuelve al deshacer, y al publicarlo toma la de ese día.
+			$before['date_gmt'] = (string) ( $post->post_date_gmt ?? '' );
+		}
 		// La copia para deshacer se guarda ANTES de escribir; y una versión de WordPress de cómo estaba, si el tipo las lleva.
 		$change   = self::add( array( 'action' => 'update', 'post' => $id, 'title' => (string) $post->post_title, 'before' => $before, 'after' => '' ) );
 		$revision = array_intersect( array_keys( $after ), array( 'title', 'content', 'excerpt' ) ) && function_exists( 'wp_save_post_revision' ) && function_exists( 'post_type_supports' ) && post_type_supports( (string) $post->post_type, 'revisions' ) ? wp_save_post_revision( $id ) : 0;
@@ -656,6 +672,7 @@ final class Digitalisimo_AI_Content_Edit extends Digitalisimo_AI_Content_Tool {
 		if ( array_key_exists( 'date', $values ) ) {
 			$data['post_date']     = (string) $values['date'];
 			$data['post_date_gmt'] = function_exists( 'get_gmt_from_date' ) ? get_gmt_from_date( (string) $values['date'] ) : (string) $values['date'];
+			$data['post_date_gmt'] = '' !== (string) ( $values['date_gmt'] ?? '' ) ? (string) $values['date_gmt'] : $data['post_date_gmt'];
 			$data['edit_date']     = true;
 		}
 		$ok = true;
@@ -691,7 +708,7 @@ final class Digitalisimo_AI_Content_Edit extends Digitalisimo_AI_Content_Tool {
 	/** Anota lo creado (su huella es la de cómo quedó) y arma la respuesta. */
 	private static function created( $action, $id, $note ) {
 		$post   = get_post( $id );
-		$change = self::add( array( 'action' => $action, 'post' => $id, 'title' => (string) $post->post_title, 'before' => null, 'after' => self::hash( $post ) ) );
+		$change = self::add( array( 'action' => $action, 'post' => $id, 'title' => (string) $post->post_title, 'before' => null, 'after' => self::whole( $post ) ) );
 		return array(
 			'ok'        => true,
 			'change_id' => $change,
@@ -700,7 +717,7 @@ final class Digitalisimo_AI_Content_Edit extends Digitalisimo_AI_Content_Tool {
 			'estado'    => self::status_word( $post ),
 			'enlace'    => function_exists( 'get_permalink' ) ? (string) get_permalink( $id ) : '',
 			'editar'    => function_exists( 'get_edit_post_link' ) ? (string) get_edit_post_link( $id, 'raw' ) : '',
-			'nota'      => $note . ' Se puede deshacer con action undo y este change_id (borra lo creado).',
+			'nota'      => $note . ' Se puede deshacer con action undo y este change_id (manda lo creado a la papelera).',
 		);
 	}
 
@@ -724,13 +741,9 @@ final class Digitalisimo_AI_Content_Edit extends Digitalisimo_AI_Content_Tool {
 			return self::error( 'create_failed', 'No pude crear la copia. No cambié nada.', 500 );
 		}
 		$id  = (int) $id;
-		$all = get_post_meta( (int) $post->ID );
-		foreach ( is_array( $all ) ? $all : array() as $key => $values ) {
-			if ( in_array( (string) $key, self::SKIP_META, true ) || ! function_exists( 'add_post_meta' ) ) {
-				continue;
-			}
-			foreach ( (array) $values as $raw ) {
-				add_post_meta( $id, (string) $key, wp_slash( function_exists( 'maybe_unserialize' ) ? maybe_unserialize( $raw ) : $raw ) );
+		foreach ( function_exists( 'add_post_meta' ) ? $plan['fields'] : array() as $key => $values ) {
+			foreach ( $values as $value ) {
+				add_post_meta( $id, (string) $key, wp_slash( $value ) );
 			}
 		}
 		foreach ( function_exists( 'get_object_taxonomies' ) ? (array) get_object_taxonomies( (string) $post->post_type ) : array() as $tax ) {
@@ -742,7 +755,15 @@ final class Digitalisimo_AI_Content_Edit extends Digitalisimo_AI_Content_Tool {
 		if ( function_exists( 'clean_post_cache' ) ) {
 			clean_post_cache( $id );
 		}
-		return self::created( 'duplicate', $id, 'La copia quedó en borrador: no se ve en el sitio hasta publicarla.' );
+		return self::created( 'duplicate', $id, 'La copia quedó en borrador: no se ve en el sitio hasta publicarla.' . self::omitted_words( $plan ) );
+	}
+
+	/** Lo que la copia no lleva por ser una clave, y lo que sí lleva y conviene revisar. */
+	private static function omitted_words( array $plan ) {
+		$names = array_map( function ( $key ) { return '«' . self::clip( $key, 40 ) . '»'; }, $plan['omitted'] );
+		$rest  = count( $names ) - 5;
+		$names = $rest > 0 ? array_merge( array_slice( $names, 0, 5 ), array( $rest . ' más' ) ) : $names;
+		return ( $names ? ' No copio lo que guarda una clave: ' . self::join( $names ) . '; si la copia la necesita, hay que ponerla a mano.' : '' ) . ( $plan['inside'] ? ' Ojo: el texto o el diseño lleva algo que parece una clave, y la copia también lo llevará.' : '' );
 	}
 
 	private static function apply_field( array $plan ) {
@@ -793,7 +814,7 @@ final class Digitalisimo_AI_Content_Edit extends Digitalisimo_AI_Content_Tool {
 			}
 			return array( 'post' => $post, 'state' => (string) $entry['after'] );
 		}
-		if ( self::hash( $post ) !== (string) $entry['after'] ) {
+		if ( ( $made ? self::whole( $post ) : self::hash( $post ) ) !== (string) $entry['after'] ) {
 			return self::error( 'changed_since', $since, 412 );
 		}
 		if ( 'update' === $action ) {
@@ -814,8 +835,7 @@ final class Digitalisimo_AI_Content_Edit extends Digitalisimo_AI_Content_Tool {
 		$id     = (int) $post->ID;
 		$action = (string) $entry['action'];
 		if ( in_array( $action, array( 'create', 'duplicate' ), true ) ) {
-			$done = wp_delete_post( $id, true );
-			return $done ? array( 'ok' => true, 'titulo' => (string) $entry['title'], 'nota' => 'Borré lo que había creado ese cambio.' ) : self::error( 'delete_failed', 'No pude borrar lo que creé.', 500 );
+			return self::throw_away( $post );
 		}
 		if ( in_array( $action, array( 'set_field', 'delete_field' ), true ) ) {
 			$key = (string) $entry['key'];
@@ -823,12 +843,22 @@ final class Digitalisimo_AI_Content_Edit extends Digitalisimo_AI_Content_Tool {
 			foreach ( (array) $entry['before'] as $value ) {
 				add_post_meta( $id, $key, wp_slash( $value ) );
 			}
+			$now = self::field_values( $id, $key );
+			if ( $now != $entry['before'] ) { // phpcs:ignore
+				self::update_entry( (string) $entry['id'], array( 'after' => md5( serialize( $now ) ) ) );
+				return self::error( 'undo_partial', 'No pude dejar el campo como estaba. Puedes pedir otra vez que lo deshaga.', 500 );
+			}
 			return array( 'ok' => true, 'post_id' => $id, 'campo' => $key, 'nota' => 'El campo quedó como estaba.' );
 		}
-		if ( ! self::write( $id, (array) $entry['before'] ) ) {
-			return self::error( 'save_failed', 'No pude regresar el cambio.', 500 );
+		$done  = self::write( $id, (array) $entry['before'] );
+		$now   = get_post( $id );
+		$state = self::state( $now );
+		$off   = array_filter( array_keys( (array) $entry['before'] ), function ( $key ) use ( $entry, $state ) { return 'date_gmt' !== $key && $state[ $key ] !== $entry['before'][ $key ]; } );
+		if ( ! $done || $off ) {
+			// A medias no cuenta como deshecho: se anota cómo quedó para poder intentarlo otra vez.
+			self::update_entry( (string) $entry['id'], array( 'after' => self::hash( $now ) ) );
+			return self::error( 'undo_partial', 'No pude regresar todo' . ( $off ? ' (faltó: ' . self::join( $off ) . ')' : '' ) . '. Lo de antes sigue guardado: puedes pedir otra vez que lo deshaga.', 500 );
 		}
-		$now = get_post( $id );
 		return array( 'ok' => true, 'post_id' => $id, 'titulo' => (string) $now->post_title, 'nota' => 'Quedó como estaba antes de ese cambio.' );
 	}
 
@@ -850,14 +880,14 @@ final class Digitalisimo_AI_Content_Edit extends Digitalisimo_AI_Content_Tool {
 				$body   = self::summary( (string) ( $values['content'] ?? '' ), 120 );
 				$text  .= '' !== $body ? ', con un texto que empieza: «' . $body . '».' : ', sin contenido todavía.';
 				$text  .= ' No se ve en tu sitio hasta que se publique.';
-				return array( 'text' => $text, 'undo' => true );
+				return self::with_parts( array( 'text' => $text, 'undo' => true ), '', $values['title'] . ' ' . ( $values['content'] ?? '' ) . ' ' . ( $values['excerpt'] ?? '' ) );
 			case 'duplicate':
 				$post = $plan['post'];
-				return array( 'text' => 'Voy a hacer una copia de ' . self::phrase( $post ) . ' con el título «' . self::clip( $plan['title'] ) . '», en borrador' . ( self::is_builder( $post ) ? ' y con su diseño' : '' ) . '. La copia no se ve en tu sitio hasta que la publiques; la original no cambia.', 'undo' => true );
+				return array( 'text' => 'Voy a hacer una copia de ' . self::phrase( $post ) . ' con el título «' . self::clip( $plan['title'] ) . '», en borrador' . ( self::is_builder( $post ) ? ' y con su diseño' : '' ) . '. La copia no se ve en tu sitio hasta que la publiques; la original no cambia.' . self::omitted_words( $plan ), 'undo' => true );
 			case 'set_field':
 				$have = $plan['have'];
 				$text = $have ? 'Voy a cambiar el campo personalizado «' . self::clip( $plan['key'], 60 ) . '» de ' . self::phrase( $plan['post'] ) . ': hoy dice «' . self::clip( (string) $have[0], 100 ) . '» y dirá «' . self::clip( $plan['value'], 100 ) . '».' : 'Voy a crear el campo personalizado «' . self::clip( $plan['key'], 60 ) . '» en ' . self::phrase( $plan['post'] ) . ' con el valor «' . self::clip( $plan['value'], 100 ) . '».';
-				return array( 'text' => $text . self::field_warning( $plan['post'] ), 'undo' => true );
+				return self::with_parts( array( 'text' => $text . self::field_warning( $plan['post'] ), 'undo' => true ), $have ? (string) $have[0] : '', $plan['value'] );
 			case 'delete_field':
 				$have = $plan['have'];
 				$now  = 1 === count( $have ) && is_scalar( $have[0] ) ? ' (hoy dice «' . self::clip( (string) $have[0], 100 ) . '»)' : '';
@@ -870,10 +900,19 @@ final class Digitalisimo_AI_Content_Edit extends Digitalisimo_AI_Content_Tool {
 			$parts[] = self::change_words( $key, $pair[0], $pair[1], $post, $notes );
 		}
 		$text = 'Voy a cambiar ' . self::phrase( $post ) . ': ' . self::join( $parts ) . '.';
+		$tail = '';
 		if ( self::live( $post ) ) {
-			$text .= ' Está ' . self::status_word( $post ) . ': el cambio se verá enseguida.';
+			$tail .= ' Está ' . self::status_word( $post ) . ': el cambio se verá enseguida.';
 		}
-		return array( 'text' => $text . ( $notes ? ' ' . implode( ' ', array_unique( $notes ) ) : '' ) . ' Se guarda cómo estaba.', 'undo' => true );
+		$old = '';
+		$new = '';
+		foreach ( array( 'title', 'content', 'excerpt' ) as $key ) {
+			if ( isset( $plan['changes'][ $key ] ) ) {
+				$old .= ' ' . $plan['changes'][ $key ][0];
+				$new .= ' ' . $plan['changes'][ $key ][1];
+			}
+		}
+		return self::with_parts( array( 'text' => $text, 'undo' => true ), $old, $new, $tail . ( $notes ? ' ' . implode( ' ', array_unique( $notes ) ) : '' ) . ' Se guarda cómo estaba.' );
 	}
 
 	private static function field_warning( $post ) {
@@ -921,7 +960,7 @@ final class Digitalisimo_AI_Content_Edit extends Digitalisimo_AI_Content_Tool {
 			return 'su contenido, hoy vacío, empezará: «' . Digitalisimo_AI_Assistant_Tools::clip( $b, 160 ) . '»';
 		}
 		if ( $a === $b ) {
-			return 'cambia el formato de su contenido (títulos, negritas, enlaces o imágenes), no sus palabras';
+			return 'cambia el formato de su contenido, no sus palabras';
 		}
 		$wa   = preg_split( '/\s+/u', $a );
 		$wb   = preg_split( '/\s+/u', $b );
@@ -960,9 +999,9 @@ final class Digitalisimo_AI_Content_Edit extends Digitalisimo_AI_Content_Tool {
 		$post  = $plan['post'];
 		switch ( (string) $entry['action'] ) {
 			case 'create':
-				return array( 'text' => 'Voy a borrar para siempre ' . self::phrase( $post ) . ', que creé en ese cambio. Nadie la cambió después.', 'undo' => false );
+				return self::throw_card( self::phrase( $post ), ', que creé en ese cambio. Nadie ' . ( self::female( $post ) ? 'la' : 'lo' ) . ' cambió después.' );
 			case 'duplicate':
-				return array( 'text' => 'Voy a borrar para siempre ' . self::phrase( $post ) . ', la copia que hice en ese cambio. La original no cambia.', 'undo' => false );
+				return self::throw_card( self::phrase( $post ), ', la copia que hice en ese cambio. La original no cambia.' );
 			case 'set_field':
 			case 'delete_field':
 				return array( 'text' => 'Voy a dejar el campo personalizado «' . self::clip( (string) $entry['key'], 60 ) . '» de ' . self::phrase( $post ) . ' como estaba antes de mi cambio.', 'undo' => false );

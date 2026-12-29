@@ -32,6 +32,7 @@ final class Digitalisimo_AI_Content_Parts {
 	 */
 	public static function of( $html ) {
 		$html = (string) $html;
+		$deep = '';
 		$out  = array_fill_keys( array_keys( self::KINDS ), array() );
 		$add  = function ( $kind, $key, $name ) use ( &$out ) {
 			$key                  = md5( (string) $key );
@@ -40,6 +41,11 @@ final class Digitalisimo_AI_Content_Parts {
 		// Los datos de cada bloque van aparte: una dirección ahí no es un enlace, y un bloque sin HTML no se ve en el texto.
 		if ( preg_match_all( '/<!--\s+wp:([a-z][a-z0-9_-]*(?:\/[a-z][a-z0-9_-]*)?)\s+(\{.*?\}\s+)?(\/)?-->/s', $html, $m, PREG_SET_ORDER ) ) {
 			foreach ( $m as $one ) {
+				// Algunos bloques guardan su HTML en sus datos: el código que lleve ahí también corre.
+				$data = json_decode( trim( $one[2] ?? '' ), true );
+				if ( is_array( $data ) ) {
+					array_walk_recursive( $data, function ( $v ) use ( &$deep ) { $deep .= is_string( $v ) && false !== strpos( $v, '<' ) ? ' ' . $v : ''; } );
+				}
 				$name  = 0 === strpos( $one[1], 'core/' ) ? substr( $one[1], 5 ) : $one[1];
 				$attrs = trim( $one[2] ?? '' );
 				if ( false !== strpos( $name, '/' ) || ( ! empty( $one[3] ) && ! in_array( $name, array( 'block', 'separator', 'spacer' ), true ) ) ) {
@@ -51,7 +57,8 @@ final class Digitalisimo_AI_Content_Parts {
 			}
 		}
 		$html = (string) preg_replace( '/<!--.*?-->/s', '', $html );
-		foreach ( self::tags( $html, 'script' ) as $tag ) {
+		$code = $html . $deep;
+		foreach ( self::tags( $code, 'script' ) as $tag ) {
 			$src = self::attr( $tag[0], 'src' );
 			$add( 'script', $tag[0] . $tag[1], '' !== $src ? 'que trae de ' . self::host( $src ) : 'escrito ahí («' . self::clip( trim( $tag[1] ), 60 ) . '»)' );
 		}
@@ -59,12 +66,13 @@ final class Digitalisimo_AI_Content_Parts {
 			$add( 'style', $tag[1], 'escritos ahí' );
 		}
 		$html = (string) preg_replace( '#<(script|style)\b.*?</\1\s*>#is', '', $html );
-		if ( preg_match_all( '#<[a-z][^>]*?\s(on[a-z]{3,})\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)#i', $html, $m, PREG_SET_ORDER ) ) {
+		$code = (string) preg_replace( '#<(script|style)\b.*?</\1\s*>#is', '', $code );
+		if ( preg_match_all( '#<[a-z][^>]*?[\s/"\'](on[a-z]{3,})\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)#i', $code, $m, PREG_SET_ORDER ) ) {
 			foreach ( $m as $one ) {
 				$add( 'script', strtolower( $one[1] ) . $one[2], 'que corre solo al ver o tocar algo' );
 			}
 		}
-		if ( preg_match_all( '#\s(?:href|src|action|formaction|data|xlink:href)\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)#i', $html, $m ) ) {
+		if ( preg_match_all( '#\s(?:href|src|action|formaction|data|xlink:href)\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)#i', $code, $m ) ) {
 			foreach ( $m[1] as $url ) {
 				$url = (string) preg_replace( '/[\x00-\x20]+/', '', html_entity_decode( trim( $url, '"\'' ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
 				if ( preg_match( '#^(javascript|vbscript|data:text/html)#i', $url ) ) {

@@ -171,6 +171,28 @@ final class Digitalisimo_AI_Content_Secrets {
 		return is_string( $value ) ? self::text( $value ) : $value;
 	}
 
+	/**
+	 * Un dato sin sus claves, para copiarlo a otro lado: [lo que queda (null: nada), cuántas se quitaron]. Dentro de un
+	 * dato con varias partes, la clave se deja vacía y lo demás sigue igual. Aquí el nombre no basta (un interruptor
+	 * «usar_clave» = 1 no es una clave): el valor tiene que poder serlo.
+	 */
+	public static function strip( $value, $key = '' ) {
+		if ( is_array( $value ) ) {
+			$count = 0;
+			foreach ( $value as $k => $item ) {
+				list( $item, $n ) = self::strip( $item, is_int( $k ) ? $key : (string) $k );
+				$value[ $k ]      = null === $item && $n ? '' : $item;
+				$count           += $n;
+			}
+			return array( $value, $count );
+		}
+		if ( ! is_scalar( $value ) || is_bool( $value ) || '' === trim( (string) $value ) ) {
+			return array( $value, 0 );
+		}
+		$could = ! in_array( strtolower( trim( (string) $value ) ), array( '0', '1', 'yes', 'no', 'on', 'off', 'si', 'sí', 'true', 'false' ), true );
+		return $could && ( self::name( $key ) || self::value( $value ) ) ? array( null, 1 ) : array( $value, 0 );
+	}
+
 	/** ¿Ese texto trae una clave tapada? Guardarlo borraría la clave de verdad. */
 	public static function masked( $value ) {
 		if ( is_array( $value ) ) {

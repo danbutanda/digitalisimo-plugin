@@ -206,6 +206,100 @@ abstract class Digitalisimo_AI_Content_Tool extends Digitalisimo_AI_Sealed_Tool 
 		return '' === $text ? 0 : count( preg_split( '/\s+/u', $text ) );
 	}
 
+	/** El candado de un contenido (el del plan de casi todas las acciones). */
+	protected static function locks( array $plan ) {
+		return isset( $plan['post']->ID ) ? array( 'post|' . (int) $plan['post']->ID ) : array();
+	}
+
+	/* ------------------------------------------------------------------ */
+	/* Lo que se creó: su huella completa y cómo se deshace.                */
+	/* ------------------------------------------------------------------ */
+
+	/** Lo que cambia solo, sin que nadie trabaje en el contenido: candados del editor, copias calculadas, contadores. */
+	const VOLATILE = '/^(_edit_lock|_edit_last|_encloseme|_pingme|_oembed_.*|_elementor_(css|page_assets|element_cache|controls_usage|version|pro_version|inline_svg|screenshot.*)|_wp_old_(slug|date)|_wp_trash_meta_.*|_wp_desired_post_slug|.*(views?|visitas|hits)(_count)?)$/i';
+
+	/**
+	 * La huella COMPLETA de un contenido: sus columnas, sus campos (imagen destacada, diseño del constructor, SEO…) y sus
+	 * categorías. Lo creado por el Asistente sólo se deshace si nadie trabajó encima, en nada.
+	 */
+	protected static function whole( $post ) {
+		$columns = array();
+		foreach ( array( 'post_title', 'post_content', 'post_excerpt', 'post_name', 'post_status', 'post_type', 'post_parent', 'post_password', 'post_author', 'menu_order', 'comment_status', 'ping_status' ) as $column ) {
+			$columns[ $column ] = (string) ( $post->$column ?? '' );
+		}
+		$fields = array();
+		foreach ( (array) get_post_meta( (int) $post->ID ) as $key => $values ) {
+			if ( ! preg_match( self::VOLATILE, (string) $key ) ) {
+				$fields[ (string) $key ] = array_map( function ( $v ) { return is_scalar( $v ) ? (string) $v : serialize( $v ); }, array_values( (array) $values ) );
+			}
+		}
+		ksort( $fields );
+		$terms = array();
+		foreach ( function_exists( 'get_object_taxonomies' ) ? (array) get_object_taxonomies( (string) $post->post_type ) : array() as $tax ) {
+			$ids = wp_get_object_terms( (int) $post->ID, (string) $tax, array( 'fields' => 'ids' ) );
+			if ( is_array( $ids ) && $ids ) {
+				$ids = array_map( 'intval', $ids );
+				sort( $ids );
+				$terms[ (string) $tax ] = $ids;
+			}
+		}
+		ksort( $terms );
+		return md5( serialize( array( $columns, $fields, $terms ) ) );
+	}
+
+	/** ¿La papelera de contenidos está encendida? */
+	protected static function bin_on() {
+		return ! defined( 'EMPTY_TRASH_DAYS' ) || (int) EMPTY_TRASH_DAYS > 0;
+	}
+
+	/** Deshacer lo creado: a la papelera, de donde todavía se puede sacar (o para siempre, si el sitio la tiene apagada). */
+	protected static function throw_away( $post ) {
+		$done = self::bin_on() ? wp_trash_post( (int) $post->ID ) : wp_delete_post( (int) $post->ID, true );
+		if ( ! $done ) {
+			return self::error( 'delete_failed', 'No pude quitar lo que creé.', 500 );
+		}
+		return array( 'ok' => true, 'titulo' => (string) $post->post_title, 'nota' => self::bin_on() ? 'Mandé a la papelera lo que había creado ese cambio: ahí se puede recuperar.' : 'Borré para siempre lo que había creado ese cambio.' );
+	}
+
+	protected static function throw_card( $what, $more ) {
+		if ( self::bin_on() ) {
+			return array( 'text' => 'Voy a mandar a la papelera ' . $what . $more . ' De ahí todavía se puede sacar.', 'undo' => false );
+		}
+		return array( 'text' => 'Voy a borrar para siempre ' . $what . $more . ' En este sitio la papelera está apagada: no se puede recuperar.', 'undo' => false, 'final' => 'No se puede deshacer.', 'ack' => true, 'ack_label' => 'Sí, quiero borrarlo para siempre.' );
+	}
+
+	/**
+	 * Le agrega a una tarjeta lo que su texto no deja ver (imágenes, enlaces, mapas, formularios… que se quitan o se
+	 * agregan) y, si se agrega código que correría en el navegador de quien visita, la casilla (por el MCP, el segundo
+	 * paso).
+	 */
+	protected static function with_parts( array $card, $old, $new, $tail = '' ) {
+		$card['text'] .= Digitalisimo_AI_Content_Parts::words( (string) $old, (string) $new ) . $tail;
+		if ( Digitalisimo_AI_Content_Parts::code( (string) $old, (string) $new ) ) {
+			$card['text']     .= ' Ese código se ejecutará en el equipo de quien vea esa parte de tu sitio: acéptalo sólo si sabes de dónde viene.';
+			$card['ack']       = true;
+			$card['ack_label'] = 'Sí, quiero poner este código en mi sitio.';
+		}
+		return $card;
+	}
+
+	/** Frases de contenidos con los que esta persona no puede leer sólo contados. @param array<int,object> $posts */
+	protected static function readable( array $posts ) {
+		$out    = array();
+		$hidden = 0;
+		foreach ( $posts as $post ) {
+			if ( current_user_can( 'read_post', (int) $post->ID ) ) {
+				$out[ (int) $post->ID ] = self::phrase( $post );
+			} else {
+				++$hidden;
+			}
+		}
+		if ( $hidden ) {
+			$out['x'] = 1 === $hidden ? 'un contenido que tu usuario no puede ver' : $hidden . ' contenidos que tu usuario no puede ver';
+		}
+		return $out;
+	}
+
 	/* ------------------------------------------------------------------ */
 	/* Marcado de bloques.                                                  */
 	/* ------------------------------------------------------------------ */

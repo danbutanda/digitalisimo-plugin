@@ -298,4 +298,41 @@ $set( $doc, $DOC );
 $done = t_yes( $ev );
 check( 'ok' !== ( $done['status'] ?? '' ) && 'publish' === $GLOBALS['posts'][ $pid ]->post_status, 'B9: si dónde se usa cambió entre la tarjeta y el «Sí», no se borra: ' . $said() );
 
+/* ---------------- B12: la revisión del 2026-12-29 ---------------- */
+$grupo = "<!-- wp:group -->\n<div class=\"wp-block-group\"><!-- wp:paragraph -->\n<p>Hola</p>\n<!-- /wp:paragraph -->%s</div>\n<!-- /wp:group -->";
+$foto  = "\n\n<!-- wp:image -->\n<figure class=\"wp-block-image\"><img src=\"https://ejemplo.test/taller.jpg\" alt=\"\"/></figure>\n<!-- /wp:image -->";
+$caja  = $mk( array( 'post_title' => 'Caja', 'post_content' => sprintf( $grupo, $foto ) ) );
+$card  = t_card( t_ask( $NAME, array( 'action' => 'replace', 'post_id' => $caja, 'block' => '1', 'content' => sprintf( $grupo, '' ) ) ) );
+check( false !== strpos( $card['text'] ?? '', 'Se quita: la imagen «taller.jpg».' ), 'B12: reemplazar un grupo nombra la imagen que se pierde adentro: ' . ( $card['text'] ?? $said() ) );
+$card = t_card( t_ask( $NAME, array( 'action' => 'remove', 'post_id' => $caja, 'block' => '1' ) ) );
+check( false !== strpos( $card['text'] ?? '', 'Se quita: la imagen «taller.jpg».' ), 'B12: quitar un grupo también: ' . ( $card['text'] ?? $said() ) );
+$codigo = "<!-- wp:html -->\n<script>enviar()</script>\n<!-- /wp:html -->";
+foreach ( array(
+	'insertarlo'          => array( 'action' => 'insert', 'post_id' => $caja, 'content' => $codigo ),
+	'ponerlo en un patrón' => array( 'action' => 'pattern_create', 'title' => 'Con código', 'content' => $codigo ),
+) as $que => $in ) {
+	$card = t_card( t_ask( $NAME, $in ) );
+	$r    = wp_get_ability( $AB )->execute( $in );
+	check( ! empty( $card['ack'] ) && false !== strpos( $card['text'], 'código' ) && true === ( $r['needs_confirmation'] ?? null ) && false === strpos( $C( $caja ), 'enviar' ), 'B12: código que se ejecuta: ' . $que . ' pide casilla y, por el MCP, segundo paso: ' . t_json( $card['text'] ?? $said() ) );
+}
+$ev = t_ask( $NAME, array( 'action' => 'insert', 'post_id' => $caja, 'content' => "<!-- wp:paragraph -->\n<p>[clave oculta]</p>\n<!-- /wp:paragraph -->" ) );
+check( $fail( $ev ) && false !== strpos( $said(), 'la clave de verdad se pierde' ), 'B12: un marcado con la clave tapada no se guarda: ' . $said() );
+// Un patrón que sólo se ve en un bloque lateral también está en uso.
+t_yes( t_ask( $NAME, array( 'action' => 'pattern_create', 'title' => 'Aviso del pie', 'text' => 'Abrimos los sábados.' ) ) );
+$hecho = t_sent()['datos'];
+$GLOBALS['options']['widget_block'] = array( 9 => array( 'content' => '<!-- wp:block {"ref":' . $hecho['pattern_id'] . '} /-->' ), '_multiwidget' => 1 );
+$card = t_card( t_ask( $NAME, array( 'action' => 'pattern_delete', 'pattern' => 'Aviso del pie' ) ) );
+check( false !== strpos( $card['text'] ?? '', 'Hoy se ve en un bloque lateral' ) && ! empty( $card['ack'] ), 'B12: borrar un patrón dice que se ve en un bloque lateral: ' . ( $card['text'] ?? $said() ) );
+$ev = t_ask( $NAME, array( 'action' => 'undo', 'change_id' => $hecho['change_id'] ) );
+check( $fail( $ev ) && false !== strpos( $said(), 'ya se usa' ), 'B12: y deshacer su creación no lo borra: ' . $said() );
+unset( $GLOBALS['options']['widget_block'] );
+$card = t_card( t_ask( $NAME, array( 'action' => 'undo', 'change_id' => $hecho['change_id'] ) ) );
+check( 0 === strpos( $card['text'] ?? '', 'Voy a mandar a la papelera el patrón «Aviso del pie»' ), 'B12: sin uso, deshacer lo manda a la papelera: ' . ( $card['text'] ?? $said() ) );
+// Los títulos que esta persona no puede leer, sólo contados.
+$secreta = $mk( array( 'post_title' => 'Lanzamiento secreto', 'post_status' => 'private', 'post_content' => '<!-- wp:block {"ref":' . $hecho['pattern_id'] . '} /-->' ) );
+$GLOBALS['no_read'] = array( $secreta );
+t_ask( $NAME, array( 'action' => 'patterns', 'pattern' => 'Aviso del pie' ) );
+check( false === strpos( $said(), 'Lanzamiento' ) && array( 'un contenido que tu usuario no puede ver' ) === ( t_sent()['datos']['se_usa_en'] ?? null ), 'B12: no se dice el título de lo que no puede leer: ' . $said() );
+$GLOBALS['no_read'] = array();
+
 echo "OK ia-assistant-contenido-bloques: {$GLOBALS['checks']} comprobaciones\n";
