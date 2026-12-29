@@ -16,6 +16,12 @@ $P = 'Digitalisimo_Hosting_Provisioning';
 function mails_to( $to ) { return array_values( array_filter( $GLOBALS['mails'], function ( $m ) use ( $to ) { return $m['to'] === $to; } ) ); }
 function near( $a, $b ) { return abs( (int) $a - (int) $b ) <= 120; }
 function ymd( $t ) { return gmdate( 'Y-m-d', (int) $t ); }
+/** One calendar month later, on the last day when that month is shorter: strtotime() spills 29 Jan + 1 month into March. */
+function month_later( $t ) {
+	$first = strtotime( gmdate( 'Y-m-01 H:i:s', (int) $t ) . ' UTC' );
+	$next  = strtotime( '+1 month', $first );
+	return strtotime( '+' . ( min( (int) gmdate( 'j', (int) $t ), (int) gmdate( 't', $next ) ) - 1 ) . ' days', $next );
+}
 function line_ids( $order ) { return array_map( function ( $i ) { return (int) ( $i->get_variation_id() ?: $i->get_product_id() ); }, $order->get_items() ); }
 
 digi_servers_reset();
@@ -39,7 +45,7 @@ function buy( $variation, $domain ) {
 $t0 = time();
 $GLOBALS['dom'] = 'mensual.com'; $s = buy( 71, 'mensual.com' );
 $exp = (int) $P::svc( $s, 'expires' );
-check( near( $exp, strtotime( '+1 month', $t0 ) ), 'Mensual: la compra vence en un mes (' . ymd( $exp ) . '), no en un año' );
+check( near( $exp, month_later( $t0 ) ), 'Mensual: la compra vence en un mes (' . ymd( $exp ) . '), no en un año' );
 check( 71 === (int) $P::svc( $s, 'hosting_product' ) && 1 === (int) $P::svc( $s, 'period' ), 'El servicio guarda la variación mensual y su periodo' );
 check( near( $P::domain_due( $s ), strtotime( '+1 year', $t0 ) ) && isset( $GLOBALS['nc']['domains']['mensual.com'] ), 'El dominio se registra por un año aunque el hosting sea mensual' );
 $GLOBALS['mails'] = array();
@@ -55,7 +61,7 @@ $m = mails_to( 'ana@' . $GLOBALS['dom'] );
 check( 2 === count( $m ) && 'Tu hosting vence en 3 días: mensual.com' === $m[1]['subject'], 'Mensual: segundo aviso a 3 días' );
 $r->update_status( 'processing' ); digi_run_queue();
 $exp2 = (int) $P::svc( $s, 'expires' );
-check( 'completed' === $r->get_status() && near( $exp2, strtotime( '+1 month', $exp ) ), 'Mensual: al pagar la renovación suma UN mes (' . ymd( $exp ) . ' → ' . ymd( $exp2 ) . ')' );
+check( 'completed' === $r->get_status() && near( $exp2, month_later( $exp ) ), 'Mensual: al pagar la renovación suma UN mes (' . ymd( $exp ) . ' → ' . ymd( $exp2 ) . ')' );
 check( near( $P::domain_due( $s ), strtotime( '+1 year', $t0 ) ), 'Mensual: renovar el hosting no toca el vencimiento del dominio' );
 // La gracia del mensual: 5 días como mucho (el ajuste dice 7).
 $P::daily( $exp2 - 9 * DAY_IN_SECONDS );
