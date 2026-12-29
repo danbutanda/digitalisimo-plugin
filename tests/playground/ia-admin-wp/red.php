@@ -32,7 +32,7 @@ w_section( 'Sitios', function () use ( &$mails ) {
 	$id = (int) get_blog_id_from_url( 'playground.test', '/flores/' );
 	w_check( w_ok( $r ) && $id > 1 && 'Flores de prueba' === get_blog_option( $id, 'blogname' ) && email_exists( 'florista@example.test' ), 'Red: con el segundo paso el sitio existe con su administradora: ' . w_say( $r ) );
 	w_check( user_can_for_site_safe( email_exists( 'florista@example.test' ), $id ), 'Red: la cuenta nueva administra ese sitio' );
-	w_check( ! preg_match( '/contrase[ñn]a[^.]{0,20}:\s*\S+|Password:\s*\S+/iu', w_say( $r ) . wp_json_encode( $mails ) ), 'Red: ninguna contraseña en la respuesta ni en los correos (' . count( $mails ) . '): ' . substr( w_say( $mails ), 0, 400 ) );
+	w_check( ! preg_match( '/(?:contrase[ñn]a|password)[^.:]{0,20}:\s*(?!N\/A)\S+/iu', w_say( $r ) . implode( "\n", array_column( $mails, 'body' ) ) ), 'Red: ninguna contraseña en la respuesta ni en los correos (' . count( $mails ) . '): ' . substr( w_say( $mails ), 0, 400 ) );
 
 	$r = w_run( 'network', array( 'action' => 'site_status', 'site' => 'Flores de prueba', 'set' => array( 'archived' => true ) ) );
 	w_check( w_ok( $r ) && '1' === (string) get_site( $id )->archived, 'Red: archivar: ' . w_say( $r ) );

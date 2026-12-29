@@ -1581,8 +1581,9 @@ colores y el avatar del perfil, cambiar la dirección de un sitio ya creado de u
 
 **Pruebas**: `tests/ia-admin-ajustes.php`, `-perfil`, `-sistema`, `-herramientas`, `-tema` y `-red` (WordPress simulado;
 cada acción irreversible con su caso de que sin confirmar no pasa nada) y `tests/playground/ia-admin-wp.sh` (WordPress
-real, sin red). Actualizar el núcleo, los complementos y las traducciones, y toda la red de sitios, sólo están probados
-simulados.
+real y sin red; con `RED=1`, una red de sitios real): cada cambio con su deshacer, y una editora, una autora y una
+suscriptora que no pueden nada de esto ni llamando directo. Una actualización que termina bien (núcleo, complementos,
+temas y traducciones) sólo está probada simulada; en el WordPress real se probó que, si la descarga falla, nada cambia.
 
 ## Pendiente
 
