@@ -39,7 +39,7 @@ $tool = 'page-widgets';
 require __DIR__ . '/ia-assistant-agent/cambios.php';
 require __DIR__ . '/ia-assistant-agent/elementor-clasico.php';
 require __DIR__ . '/ia-assistant-agent/elementor-widgets.php';
-foreach ( array( 'classic-content', 'classic-style', 'confirm' ) as $part ) {
+foreach ( array( 'classic-content', 'classic-style', 'confirm', 'content-secrets', 'content-parts' ) as $part ) {
 	$file = dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai-' . $part . '.php';
 	if ( file_exists( $file ) ) require_once $file;
 }
@@ -527,6 +527,12 @@ check( 'ok' === ( t_sent()['estado'] ?? '' ) && 'otra@persona.test' === w_find( 
 $ev   = t_ask( $NAME, array( 'action' => 'configure', 'post_id' => $form, 'element_id' => 'frm0001', 'settings' => array( 'mailchimp_api_key' => 'nueva-clave-999' ) ), 'cambia la clave' );
 $card = t_card( $ev );
 check( $card && ! empty( $card['ack'] ) && false === strpos( (string) $card['text'], 'nueva-clave-999' ) && false !== strpos( (string) $card['text'], 'una clave (no se muestra)' ) && false !== strpos( (string) $card['final'], 'clave de un servicio' ), 'W11: una clave: casilla, y su valor no va en la frase: ' . t_json( $card ) );
+// Qué es código que corre lo decide Content_Parts::runs(), igual que en las demás herramientas: lo disfrazado cuenta y un
+// párrafo o un color puestos en un widget de HTML, no.
+foreach ( array( '<p>Hola</p>' => false, '<style>.x{color:red}</style>' => false, '<a href="java&#115;cript:x()">ver</a>' => true, '<img src=x onerror=x()>' => true, '<style>@import "https://otro.test/a.css";</style>' => true ) as $code => $ticks ) {
+	$card = t_card( t_ask( $NAME, array( 'action' => 'add', 'post_id' => $u, 'widget_type' => 'html', 'settings' => array( 'html' => $code ) ), 'pon esto' ) );
+	check( $card && $ticks === ! empty( $card['ack'] ), 'W11: casilla de código ' . ( $ticks ? 'sí' : 'no' ) . ' con ' . $code . ': ' . t_json( $card ) );
+}
 // Por el MCP (sin chat): el segundo paso. La primera llamada no hace nada y devuelve un código; la segunda, con él, sí.
 $in    = array( 'action' => 'add', 'post_id' => $u, 'widget_type' => 'html', 'settings' => array( 'html' => '<script>x()</script>' ), 'place' => array( 'after' => 'ua00001' ) );
 $first = $run( $in );

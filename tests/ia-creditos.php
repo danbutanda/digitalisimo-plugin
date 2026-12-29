@@ -566,6 +566,7 @@ check( 'GET https://plataforma.test/core/api/v1/storage/files/f1/content' === ( 
 $GLOBALS['multisite'] = false;
 check( $C::ready() && 'wp-config' === $C::status( false )['source'], 'C17: (de nuevo sitio individual: wp-config)' );
 $GLOBALS['options'][ $C::STATE ] = array( 'x' => 1 ); set_transient( $C::BALANCE_CACHE, array( 'x' ) );
+function wp_upload_dir( $time = null, $create = true ) { return array( 'basedir' => __DIR__ . '/no-existe' ); } // Sin copias que borrar.
 define( 'WP_UNINSTALL_PLUGIN', true );
 include dirname( __DIR__ ) . '/digitalisimo-ia-tools/uninstall.php';
 check( false === get_option( $C::OPTION ) && false === get_option( $C::TRACE ) && false === get_option( $C::STATE ) && false === get_transient( $C::BALANCE_CACHE ), 'C17: desinstalar borra la conexión, su rastro y su estado' );

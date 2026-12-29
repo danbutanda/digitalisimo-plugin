@@ -1026,16 +1026,15 @@ final class Digitalisimo_AI_Widget_Schema {
 	 */
 	public static function sensitive( array $changed, array $settings, array $controls, $widget = '' ) {
 		$out  = array();
-		$scan = function ( $value ) use ( &$scan ) {
-			if ( is_array( $value ) ) {
-				foreach ( $value as $k => $v ) {
-					if ( ( is_string( $k ) && preg_match( '/^(custom_css|custom_js|.*_script|html|shortcode|code)$/i', $k ) && '' !== $v && is_string( $v ) ) || $scan( $v ) ) {
-						return true;
-					}
+		// Qué es código que corre lo decide un solo lugar para todas las herramientas (Content_Parts::runs()); aquí sólo se
+		// agrega lo que corre por ir en ese ajuste: JavaScript suelto o un código corto.
+		$runs = function ( $value ) use ( &$runs ) {
+			foreach ( is_array( $value ) ? $value : array() as $k => $v ) {
+				if ( ( is_string( $k ) && is_string( $v ) && '' !== $v && preg_match( self::RUNS_BY_KEY, $k ) ) || ( is_array( $v ) && $runs( $v ) ) ) {
+					return true;
 				}
-				return false;
 			}
-			return is_string( $value ) && (bool) preg_match( '#<\s*(script|iframe|object|embed|style|link|meta|form)\b|\son[a-z]+\s*=|javascript\s*:#i', $value );
+			return Digitalisimo_AI_Content_Parts::runs( $value );
 		};
 		foreach ( $changed as $key ) {
 			if ( '__globals__' === $key || '__dynamic__' === $key || ! array_key_exists( $key, $settings ) ) {
@@ -1048,7 +1047,7 @@ final class Digitalisimo_AI_Widget_Schema {
 			}
 			if ( preg_match( '/(api_?key|secret|token|passw|(^|_)(key|sdk)($|_))/i', $key ) ) {
 				$out[ $key ] = 'key';
-			} elseif ( 'code' === $type || in_array( (string) $widget, array( 'html', 'shortcode' ), true ) || preg_match( '/(custom_css|custom_js|script|shortcode)/i', $key ) || $scan( $value ) ) {
+			} elseif ( ( 'code' === $type && in_array( strtolower( (string) ( $controls[ $key ]['language'] ?? '' ) ), array( 'javascript', 'js', 'php' ), true ) ) || 'shortcode' === (string) $widget || preg_match( self::RUNS_BY_KEY, $key ) || $runs( $value ) ) {
 				$out[ $key ] = 'code';
 			} elseif ( preg_match( '/(webhook|redirect|(^|_)e?mails?($|_)|(^|_)(to|cc|bcc)$|submit_actions)/i', $key ) ) {
 				$out[ $key ] = 'data';
@@ -1056,6 +1055,9 @@ final class Digitalisimo_AI_Widget_Schema {
 		}
 		return $out;
 	}
+
+	/** Los ajustes cuyo texto corre aunque no lleve etiquetas. */
+	const RUNS_BY_KEY = '/(custom_js|script|shortcode)/i';
 
 	public static function is_secret( $key ) {
 		return (bool) preg_match( '/(api_?key|secret|token|passw|(^|_)(key|sdk)($|_))/i', (string) $key );

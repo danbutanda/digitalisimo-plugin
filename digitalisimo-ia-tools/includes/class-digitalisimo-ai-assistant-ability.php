@@ -25,6 +25,13 @@ final class Digitalisimo_AI_Assistant_Ability {
 	const CATEGORY = 'digitalisimo-ia';
 	/** Herramientas que cambian una parte del sitio con tarjeta en llano y deshacer (Digitalisimo_AI_Change_Tool). */
 	const CHANGE_TOOLS = array( 'Digitalisimo_AI_Menus', 'Digitalisimo_AI_Widgets', 'Digitalisimo_AI_Site_Identity', 'Digitalisimo_AI_Contact_Forms', 'Digitalisimo_AI_Classic_Content', 'Digitalisimo_AI_Page_Widgets' );
+	/** Las de contenido, a pedido en el grupo `contenido` (Digitalisimo_AI_Content_Tool): mismas reglas que las de arriba. */
+	const CONTENT_TOOLS = array( 'Digitalisimo_AI_Content_Edit', 'Digitalisimo_AI_Content_Blocks', 'Digitalisimo_AI_Content_Media' );
+
+	/** Todas las herramientas de cambio con tarjeta y deshacer. */
+	public static function change_tools() {
+		return array_merge( self::CHANGE_TOOLS, self::CONTENT_TOOLS );
+	}
 
 	public static function init() {
 		add_action( 'wp_abilities_api_categories_init', array( __CLASS__, 'register_category' ) );
@@ -34,7 +41,7 @@ final class Digitalisimo_AI_Assistant_Ability {
 			// Su tarjeta y las reglas de direcciones pendientes se enganchan en cada petición, no sólo al registrar Abilities.
 			Digitalisimo_AI_Site_Settings::init();
 		}
-		foreach ( self::CHANGE_TOOLS as $class ) {
+		foreach ( self::change_tools() as $class ) {
 			if ( class_exists( $class ) ) {
 				// Su tarjeta y la clase de cada acción, en cada petición (no sólo cuando se registran las Abilities).
 				$class::hooks();
@@ -73,7 +80,7 @@ final class Digitalisimo_AI_Assistant_Ability {
 				$class::register();
 			}
 		}
-		foreach ( self::CHANGE_TOOLS as $class ) {
+		foreach ( self::change_tools() as $class ) {
 			if ( class_exists( $class ) ) {
 				$class::register();
 			}
@@ -163,7 +170,7 @@ final class Digitalisimo_AI_Assistant_Ability {
 				$names[] = $class::NAME;
 			}
 		}
-		foreach ( self::CHANGE_TOOLS as $class ) {
+		foreach ( self::change_tools() as $class ) {
 			if ( class_exists( $class ) ) {
 				$names[] = $class::NAME;
 			}

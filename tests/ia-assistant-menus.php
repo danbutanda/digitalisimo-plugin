@@ -21,7 +21,22 @@
  *   M11 deshacer un borrado aunque alguien reasignó su lugar: lo vuelve a crear, con su dirección, re-apunta los widgets
  *       «Menú de navegación» y dice en llano qué lugar no se le devuelve;
  *   M12 la copia para deshacer se guarda ANTES de borrar: si el borrado se corta a la mitad, se puede deshacer.
- * Falla con el código de main f1680232 (IA Tools 1.0.93). Uso: php tests/ia-assistant-menus.php
+ * Lo que faltaba de Apariencia, Menús (mandato del 2026-12-27: una limitación es un defecto), sin crecer el texto fijo:
+ *   M13 options (sólo lee) dice qué se puede agregar en este sitio y qué ajustes hay; la descripción y el esquema no
+ *       crecieron (viajan en cada petición);
+ *   M14 edit cambia los ajustes de un elemento que ya está (otra pestaña, clases, texto al pasar el cursor, descripción,
+ *       relación): la tarjeta sale de la diferencia real, sólo se guarda ese elemento y se lee lo guardado, no lo
+ *       adornado por WordPress;
+ *   M15 lo igual a lo de hoy no cuenta (todo igual: ni tarjeta ni cambio);
+ *   M16 claves, ajustes y valores que no se conocen se rechazan diciendo lo que vale, sin escribir;
+ *   M17 la dirección de un enlace suelto se cambia; la de una página, no (se dice cómo);
+ *   M18 deshacer deja el elemento idéntico, o se niega si alguien lo cambió después;
+ *   M19 «añadir páginas nuevas automáticamente» del menú: tarjeta, deshacer, y sigue al menú que se borra y se recrea;
+ *   M20 se agregan tipos de contenido propios, etiquetas, taxonomías propias y la lista de todo un tipo, con ajustes;
+ *   M21 un cambio que tocaría algo más que lo mostrado no se escribe;
+ *   M22 si WordPress guarda otra cosa, se dice cómo quedó (ya escrito: nunca un «no se hizo») y se puede deshacer.
+ * M1 a M12 fallan con el código de main f1680232 (IA Tools 1.0.93); M13 a M22, con el de 91306381.
+ * Uso: php tests/ia-assistant-menus.php
  */
 $tool = 'menus';
 require __DIR__ . '/ia-assistant-agent/cambios.php';
@@ -44,7 +59,13 @@ class Fake_Menu_Items implements ArrayAccess {
 			if ( 'nav_menu_item' !== $p->post_type || (int) $p->menu_id !== (int) $menu ) continue;
 			$item        = clone $p;
 			$item->db_id = $p->ID;
-			$item->title = '' !== $p->post_title ? $p->post_title : ( 'taxonomy' === $p->type ? ( $GLOBALS['terms'][ $p->object_id ]->name ?? '' ) : ( 'custom' === $p->type ? '' : get_the_title( $p->object_id ) ) );
+			$item->title = '' !== $p->post_title ? $p->post_title : ( 'taxonomy' === $p->type ? ( $GLOBALS['terms'][ $p->object_id ]->name ?? '' ) : ( 'custom' === $p->type ? '' : ( 'post_type_archive' === $p->type ? ( $GLOBALS['nav_types'][ $p->object ]->labels->archives ?? '' ) : get_the_title( $p->object_id ) ) ) );
+			// Como WordPress: la descripción y el texto al pasar el cursor se guardan tal cual (post_content y
+			// post_excerpt) y al leerlos salen adornados (comillas curvas).
+			$item->post_content = (string) $p->description;
+			$item->post_excerpt = (string) $p->attr_title;
+			$item->description  = str_replace( '"', '”', (string) $p->description );
+			$item->attr_title   = str_replace( '"', '”', (string) $p->attr_title );
 			$out[]       = $item;
 		}
 		usort( $out, function ( $a, $b ) { return $a->menu_order - $b->menu_order; } );
@@ -57,6 +78,13 @@ class Fake_Menu_Items implements ArrayAccess {
 }
 $GLOBALS['menu_items'] = new Fake_Menu_Items();
 function get_registered_nav_menus() { return $GLOBALS['locations']; }
+// Los tipos de contenido y las taxonomías que WordPress deja poner en un menú: los de siempre y los propios del sitio.
+function t_type( $name, $singular, $plural, array $extra = array() ) { return (object) array_merge( array( 'name' => $name, 'label' => $plural, 'labels' => (object) array( 'name' => $plural, 'singular_name' => $singular, 'archives' => $plural ), 'show_in_nav_menus' => true, 'has_archive' => false ), $extra ); }
+$GLOBALS['nav_types'] = array( 'post' => t_type( 'post', 'Entrada', 'Entradas' ), 'page' => t_type( 'page', 'Página', 'Páginas' ), 'product' => t_type( 'product', 'Producto', 'Productos', array( 'has_archive' => true ) ), 'proyecto' => t_type( 'proyecto', 'Proyecto', 'Proyectos', array( 'has_archive' => true, 'labels' => (object) array( 'name' => 'Proyectos', 'singular_name' => 'Proyecto', 'archives' => 'Todos los proyectos' ) ) ) );
+$GLOBALS['nav_taxes'] = array( 'category' => t_type( 'category', 'Categoría', 'Categorías' ), 'post_tag' => t_type( 'post_tag', 'Etiqueta', 'Etiquetas' ), 'zona' => t_type( 'zona', 'Zona', 'Zonas' ) );
+function get_post_types( $args = array(), $output = 'names' ) { $all = $GLOBALS['nav_types']; return 'objects' === $output ? $all : array_combine( array_keys( $all ), array_keys( $all ) ) + array( 'attachment' => 'attachment' ); }
+function get_taxonomies( $args = array(), $output = 'names' ) { return 'objects' === $output ? $GLOBALS['nav_taxes'] : array_keys( $GLOBALS['nav_taxes'] ); }
+function sanitize_html_class( $c ) { return preg_replace( '/[^A-Za-z0-9_-]/', '', (string) $c ); }
 function get_theme_mod( $k, $d = false ) { return $GLOBALS['theme_mods'][ $k ] ?? $d; }
 function set_theme_mod( $k, $v ) { $GLOBALS['theme_mods'][ $k ] = $v; $GLOBALS['theme_mod_writes'][] = $k; return true; }
 function get_nav_menu_locations() { return (array) get_theme_mod( 'nav_menu_locations', array() ); }
@@ -83,9 +111,10 @@ function wp_delete_nav_menu( $id ) {
 // Como WordPress: lo que no se manda queda en blanco.
 function wp_update_nav_menu_item( $menu, $id, $a ) {
 	$a = wp_unslash( $a );
+	if ( ! empty( $GLOBALS['mangle_classes'] ) ) $a['menu-item-classes'] = 'otra-cosa'; // Otro plugin que cambia lo que se guarda.
 	$GLOBALS['item_writes'][] = array( $id, $a );
 	$id = $id ? $id : $GLOBALS['next_id']++;
-	$GLOBALS['posts'][ $id ] = new WP_Post( array( 'ID' => $id, 'post_type' => 'nav_menu_item', 'post_status' => $a['menu-item-status'] ?? '', 'menu_id' => (int) $menu, 'menu_item_parent' => (string) ( $a['menu-item-parent-id'] ?? 0 ), 'menu_order' => (int) ( $a['menu-item-position'] ?? 0 ), 'type' => $a['menu-item-type'] ?? 'custom', 'object' => $a['menu-item-object'] ?? '', 'object_id' => (int) ( $a['menu-item-object-id'] ?? 0 ), 'post_title' => $a['menu-item-title'] ?? '', 'url' => $a['menu-item-url'] ?? '', 'description' => $a['menu-item-description'] ?? '', 'attr_title' => $a['menu-item-attr-title'] ?? '', 'target' => $a['menu-item-target'] ?? '', 'classes' => array_filter( explode( ' ', (string) ( $a['menu-item-classes'] ?? '' ) ) ), 'xfn' => $a['menu-item-xfn'] ?? '', 'post_modified_gmt' => current_time( 'mysql', true ) ) );
+	$GLOBALS['posts'][ $id ] = new WP_Post( array( 'ID' => $id, 'post_type' => 'nav_menu_item', 'post_status' => $a['menu-item-status'] ?? '', 'menu_id' => (int) $menu, 'menu_item_parent' => (string) ( $a['menu-item-parent-id'] ?? 0 ), 'menu_order' => (int) ( $a['menu-item-position'] ?? 0 ), 'type' => $a['menu-item-type'] ?? 'custom', 'object' => $a['menu-item-object'] ?? '', 'object_id' => 'custom' === ( $a['menu-item-type'] ?? 'custom' ) ? $id : (int) ( $a['menu-item-object-id'] ?? 0 ) /* Como WordPress: un enlace suelto se apunta a sí mismo. */, 'post_title' => $a['menu-item-title'] ?? '', 'url' => $a['menu-item-url'] ?? '', 'description' => $a['menu-item-description'] ?? '', 'attr_title' => $a['menu-item-attr-title'] ?? '', 'target' => $a['menu-item-target'] ?? '', 'classes' => array_filter( explode( ' ', (string) ( $a['menu-item-classes'] ?? '' ) ) ), 'xfn' => $a['menu-item-xfn'] ?? '', 'post_modified_gmt' => current_time( 'mysql', true ) ) );
 	return $id;
 }
 function get_terms( $args = array() ) { return array_values( array_filter( $GLOBALS['terms'], function ( $t ) use ( $args ) { return $t->taxonomy === ( $args['taxonomy'] ?? $t->taxonomy ) && ( ! isset( $args['search'] ) || false !== mb_stripos( $t->name, $args['search'] ) ); } ) ); }
@@ -320,5 +349,253 @@ $GLOBALS['delete_fails'] = false;
 $ev = t_ask( $NAME, array( 'action' => 'undo' ), 'regrésalo', $cid );
 t_yes( $ev );
 check( menu_named( 'Temporal' ) && array( 'Blog' ) === menu_shape( menu_named( 'Temporal' ) ), 'M12: y se puede deshacer' );
+
+/* ================= Lo que faltaba de Apariencia, Menús ================= */
+$M      = 'Digitalisimo_AI_Menus';
+$detail = function ( array $ev ) { return (string) ( t_of( $ev, 'tool' )[0]['message']['detail'] ?? '' ); };
+$casa   = wp_insert_post( array( 'post_type' => 'proyecto', 'post_status' => 'publish', 'post_title' => 'Casa Roble' ) );
+$ofertas = make_term( 'Ofertas', 'post_tag' );
+$centro  = make_term( 'Centro', 'zona' );
+$pie     = wp_create_nav_menu( 'Pie' );
+$p_cont  = wp_update_nav_menu_item( $pie, 0, array( 'menu-item-type' => 'post_type', 'menu-item-object' => 'page', 'menu-item-object-id' => $contacto, 'menu-item-position' => 1, 'menu-item-status' => 'publish' ) );
+$p_mapa  = wp_update_nav_menu_item( $pie, 0, array( 'menu-item-type' => 'custom', 'menu-item-object' => 'custom', 'menu-item-title' => 'Cómo llegar', 'menu-item-url' => 'https://ejemplo.test/mapa', 'menu-item-position' => 2, 'menu-item-status' => 'publish', 'menu-item-classes' => 'mapa' ) );
+$PIE     = wp_get_nav_menu_object( $pie );
+$row     = function ( $id ) { $p = $GLOBALS['posts'][ $id ]; return array( $p->type, $p->object, (int) $p->object_id, $p->post_title, $p->url, $p->target, implode( ' ', (array) $p->classes ), $p->description, $p->attr_title, $p->xfn, (string) $p->menu_item_parent ); };
+
+/* ---------------- M13: options y el presupuesto ---------------- */
+$def = $M::definition();
+check( strlen( $def['description'] ) <= 953 && strlen( wp_json_encode( Digitalisimo_AI_Confirm::for_chat( $M::NAME, $def['input_schema'], '' )[0] ) ) <= 842, 'M13: la descripción y el esquema no crecieron (' . strlen( $def['description'] ) . ' y ' . strlen( wp_json_encode( Digitalisimo_AI_Confirm::for_chat( $M::NAME, $def['input_schema'], '' )[0] ) ) . ' caracteres; antes 953 y 842)' );
+check( in_array( 'options', $M::READS, true ) && in_array( 'edit', $M::ACTIONS, true ) && false !== strpos( $def['description'], 'options' ) && false !== strpos( $def['description'], 'edit' ), 'M13: la descripción nombra options y edit' );
+$ev   = t_ask( $NAME, array( 'action' => 'options' ), '¿qué le puedo poner al menú?' );
+$opts = t_sent()['datos'] ?? array();
+$can  = array_column( (array) ( $opts['se_puede_agregar'] ?? array() ), 'type' );
+check( ! t_card( $ev ) && 'ok' === ( t_of( $ev, 'tool' )[0]['message']['status'] ?? '' ), 'M13: options sólo lee (sin tarjeta)' );
+check( array( 'post', 'page', 'product', 'proyecto', 'category', 'post_tag', 'zona', 'archive', 'link' ) === $can, 'M13: dice qué se puede agregar en este sitio, también lo propio: ' . t_json( $can ) );
+check( array( 'new_tab', 'classes', 'title_attr', 'description', 'rel' ) === array_keys( (array) ( $opts['ajustes_de_un_elemento'] ?? array() ) ) && array( 'auto_add' ) === array_keys( (array) ( $opts['ajustes_del_menu'] ?? array() ) ), 'M13: y los ajustes de un elemento y del menú: ' . t_json( $opts ) );
+
+/* ---------------- M14: los ajustes de un elemento ---------------- */
+$before = $row( $p_cont );
+$mapa   = $row( $p_mapa );
+$writes = count( $GLOBALS['item_writes'] );
+$set    = array( 'new_tab' => true, 'classes' => 'destacado grande', 'title_attr' => 'Escríbenos hoy', 'description' => 'Te contestamos "pronto"', 'rel' => 'nofollow' );
+$ev     = t_ask( $NAME, array( 'action' => 'edit', 'menu' => 'Pie', 'item' => 'Contacto', 'settings' => $set ), 'que contacto abra en otra pestaña y resáltalo' );
+$card   = t_card( $ev );
+check( $card && 'write' === $card['kind'] && false === $card['ack'] && true === $card['undo'], 'M14: cambiar los ajustes de un elemento va a la tarjeta, sin casilla y con deshacer: ' . t_json( $card ?: t_of( $ev, 'tool' ) ) );
+check( $card && 'Voy a cambiar «Contacto» del menú «Pie»: se abrirá en otra pestaña, le pongo la clase de estilo «destacado grande», le pongo la descripción «Te contestamos "pronto"», le pongo el texto que sale al pasar el cursor «Escríbenos hoy» y le pongo la relación del enlace «nofollow».' === $card['text'] && t_plain( $card['text'] ), 'M14: la tarjeta, de la diferencia real y en llano: ' . ( $card['text'] ?? '' ) );
+check( $before === $row( $p_cont ) && $writes === count( $GLOBALS['item_writes'] ), 'M14: antes de «Sí» no cambia nada' );
+$done = t_yes( $ev );
+$sent = t_sent();
+check( 'ok' === ( $done['status'] ?? '' ) && array( 'post_type', 'page', $contacto, '', '', '_blank', 'destacado grande', 'Te contestamos "pronto"', 'Escríbenos hoy', 'nofollow', '0' ) === $row( $p_cont ), 'M14: quedó con sus ajustes y lo demás igual: ' . t_json( $row( $p_cont ) ) );
+check( $writes + 1 === count( $GLOBALS['item_writes'] ) && $p_cont === end( $GLOBALS['item_writes'] )[0] && $mapa === $row( $p_mapa ), 'M14: sólo se guardó ese elemento' );
+check( true === ( $sent['datos']['elemento']['abre_en_otra_pestana'] ?? null ) && 'Te contestamos "pronto"' === ( $sent['datos']['elemento']['descripcion'] ?? '' ) && ! isset( $sent['datos']['aviso'] ), 'M14: la respuesta dice cómo quedó, leído de lo guardado (no de lo que WordPress adorna al mostrar): ' . t_json( $sent['datos'] ?? null ) );
+$cid14 = (string) ( $sent['datos']['change_id'] ?? '' );
+t_ask( $NAME, array( 'action' => 'list' ), 'menús' );
+$listed = array_values( array_filter( t_sent()['datos']['menus'], function ( $m ) { return 'Pie' === $m['nombre']; } ) )[0]['elementos'][0] ?? array();
+check( true === ( $listed['abre_en_otra_pestana'] ?? null ) && 'destacado grande' === ( $listed['clases'] ?? '' ) && 'nofollow' === ( $listed['rel'] ?? '' ), 'M14: y list lo enseña: ' . t_json( $listed ) );
+
+/* ---------------- M15: lo igual a lo de hoy no cuenta ---------------- */
+$writes = count( $GLOBALS['item_writes'] );
+$ev     = t_ask( $NAME, array( 'action' => 'edit', 'menu' => 'Pie', 'item' => 'Contacto', 'settings' => $set ), 'otra vez' );
+check( ! t_card( $ev ) && false !== strpos( $detail( $ev ), 'ya está así' ) && $writes === count( $GLOBALS['item_writes'] ), 'M15: todo igual a lo de hoy: ni tarjeta ni cambio: ' . $detail( $ev ) );
+$ev   = t_ask( $NAME, array( 'action' => 'edit', 'menu' => 'Pie', 'item' => 'Contacto', 'settings' => array( 'new_tab' => true, 'rel' => 'nofollow noopener' ) ), 'ponle noopener' );
+$card = t_card( $ev );
+check( $card && 'Voy a cambiar «Contacto» del menú «Pie»: cambio la relación del enlace de «nofollow» a «nofollow noopener».' === $card['text'], 'M15: de lo pedido, la tarjeta sólo nombra lo que de verdad cambia: ' . ( $card['text'] ?? '' ) );
+t_yes( $ev );
+check( 'nofollow noopener' === $GLOBALS['posts'][ $p_cont ]->xfn && '_blank' === $GLOBALS['posts'][ $p_cont ]->target && 'Escríbenos hoy' === $GLOBALS['posts'][ $p_cont ]->attr_title, 'M15: y lo demás sigue como estaba' );
+
+/* ---------------- M16: lo que no se conoce se rechaza ---------------- */
+$state  = array( $row( $p_cont ), $row( $p_mapa ) );
+$writes = count( $GLOBALS['item_writes'] );
+foreach ( array(
+	'un ajuste que no existe'       => array( array( 'action' => 'edit', 'menu' => 'Pie', 'item' => 'Contacto', 'settings' => array( 'color' => 'rojo' ) ), 'Valen: new_tab, classes, title_attr, description, rel' ),
+	'un valor que no es sí o no'    => array( array( 'action' => 'edit', 'menu' => 'Pie', 'item' => 'Contacto', 'settings' => array( 'new_tab' => 'si' ) ), 'va con true o false' ),
+	'un texto que no es texto'      => array( array( 'action' => 'edit', 'menu' => 'Pie', 'item' => 'Contacto', 'settings' => array( 'classes' => array( 'a' ) ) ), 'va con un texto' ),
+	'una clase que no es una clase' => array( array( 'action' => 'edit', 'menu' => 'Pie', 'item' => 'Contacto', 'settings' => array( 'classes' => 'gran!de' ) ), 'sólo letras, números y guiones' ),
+	'un ajuste del menú en un elemento' => array( array( 'action' => 'edit', 'menu' => 'Pie', 'item' => 'Contacto', 'settings' => array( 'auto_add' => true ) ), 'No conozco el ajuste «auto_add» de un elemento' ),
+	'un ajuste de elemento sin elemento' => array( array( 'action' => 'edit', 'menu' => 'Pie', 'settings' => array( 'new_tab' => true ) ), 'Valen: auto_add' ),
+	'un dato que la herramienta no tiene' => array( array( 'action' => 'edit', 'menu' => 'Pie', 'item' => 'Contacto', 'colour' => 'red', 'settings' => array( 'new_tab' => false ) ), 'No conozco «colour»' ),
+	'settings donde no va'          => array( array( 'action' => 'rename', 'menu' => 'Pie', 'item' => 'Contacto', 'name' => 'Llámanos', 'settings' => array( 'new_tab' => false ) ), 'settings sólo va con add' ),
+	'edit con datos de otra acción' => array( array( 'action' => 'edit', 'menu' => 'Pie', 'item' => 'Contacto', 'name' => 'Llámanos', 'settings' => array( 'new_tab' => false ) ), 'El texto se cambia con rename' ),
+	'edit sin nada que cambiar'     => array( array( 'action' => 'edit', 'menu' => 'Pie', 'item' => 'Contacto' ), 'Falta qué cambiar' ),
+) as $what => $case ) {
+	$ev = t_ask( $NAME, $case[0], 'cámbialo' );
+	check( ! t_card( $ev ) && 'ok' !== ( t_of( $ev, 'tool' )[0]['message']['status'] ?? '' ) && false !== strpos( $detail( $ev ), $case[1] ), 'M16: ' . $what . ' se rechaza diciendo lo que vale: ' . $detail( $ev ) );
+}
+check( $state === array( $row( $p_cont ), $row( $p_mapa ) ) && $writes === count( $GLOBALS['item_writes'] ), 'M16: y nada se escribió' );
+$err = $M::plan( array( 'action' => 'edit', 'menu' => 'Pie', 'item' => 'Contacto', 'settings' => array( 'color' => 'rojo' ) ) );
+check( is_wp_error( $err ) && Digitalisimo_AI_Assistant_Tools::not_applied( $err ), 'M16: para el Asistente es un «no se hizo» (' . ( is_wp_error( $err ) ? $err->get_error_code() : '' ) . ')' );
+
+/* ---------------- M17: la dirección de un enlace suelto ---------------- */
+$ev   = t_ask( $NAME, array( 'action' => 'edit', 'menu' => 'Pie', 'item' => 'Cómo llegar', 'url' => 'https://ejemplo.test/ubicacion', 'settings' => array( 'classes' => '' ) ), 'cambia el enlace del mapa y quítale la clase' );
+$card = t_card( $ev );
+check( $card && 'Voy a cambiar «Cómo llegar» del menú «Pie»: su dirección cambia de https://ejemplo.test/mapa a https://ejemplo.test/ubicacion y le quito la clase de estilo («mapa»).' === $card['text'], 'M17: la tarjeta dice la dirección de antes y la nueva: ' . ( $card['text'] ?? '' ) );
+t_yes( $ev );
+check( 'https://ejemplo.test/ubicacion' === $GLOBALS['posts'][ $p_mapa ]->url && array() === array_values( (array) $GLOBALS['posts'][ $p_mapa ]->classes ) && 'Cómo llegar' === $GLOBALS['posts'][ $p_mapa ]->post_title, 'M17: el enlace quedó con su dirección nueva, sin la clase y con su texto' );
+$ev = t_ask( $NAME, array( 'action' => 'edit', 'menu' => 'Pie', 'item' => 'Contacto', 'url' => 'https://ejemplo.test/otra' ), 'que contacto lleve a otra' );
+check( ! t_card( $ev ) && false !== strpos( $detail( $ev ), 'lleva a la página «Contacto»' ) && false !== strpos( $detail( $ev ), 'quítalo' ), 'M17: la dirección de una página no se cambia: se dice cómo hacerlo: ' . $detail( $ev ) );
+$ev = t_ask( $NAME, array( 'action' => 'edit', 'menu' => 'Pie', 'item' => 'Cómo llegar', 'url' => 'javascript:alert(1)' ), 'ponle este enlace' );
+check( ! t_card( $ev ) && false !== strpos( $detail( $ev ), 'no es válida' ) && 'https://ejemplo.test/ubicacion' === $GLOBALS['posts'][ $p_mapa ]->url, 'M17: una dirección con código no entra' );
+
+/* ---------------- M18: deshacer ---------------- */
+$ev   = t_ask( $NAME, array( 'action' => 'undo' ), 'regresa lo del mapa' );
+$card = t_card( $ev );
+check( $card && 'Voy a dejar el menú «Pie» como estaba antes de mi cambio.' === $card['text'], 'M18: la tarjeta del deshacer: ' . ( $card['text'] ?? '' ) );
+t_yes( $ev );
+check( $mapa === $row( $p_mapa ), 'M18: deshacer deja el elemento idéntico (dirección y clase): ' . t_json( $row( $p_mapa ) ) );
+$GLOBALS['posts'][ $p_cont ]->description = 'Alguien la cambió a mano';
+$ev = t_ask( $NAME, array( 'action' => 'undo', 'change_id' => $cid14 ), 'deshaz lo de contacto' );
+check( ! t_card( $ev ) && false !== strpos( $detail( $ev ), 'alguien cambió el menú «Pie»' ) && 'Alguien la cambió a mano' === $GLOBALS['posts'][ $p_cont ]->description, 'M18: si alguien cambió el elemento después, no se deshace: ' . $detail( $ev ) );
+
+/* ---------------- M19: páginas nuevas automáticamente ---------------- */
+$ev   = t_ask( $NAME, array( 'action' => 'edit', 'menu' => 'Pie', 'settings' => array( 'auto_add' => true ) ), 'que las páginas nuevas se agreguen solas al pie' );
+$card = t_card( $ev );
+check( $card && 'Voy a hacer que cada página nueva de primer nivel se agregue sola al menú «Pie».' === $card['text'] && true === $card['undo'] && t_plain( $card['text'] ), 'M19: la tarjeta en llano: ' . ( $card['text'] ?? '' ) );
+check( ! isset( $GLOBALS['options']['nav_menu_options'] ), 'M19: antes de «Sí» no cambia nada' );
+t_yes( $ev );
+check( array( $pie ) === ( $GLOBALS['options']['nav_menu_options']['auto_add'] ?? null ), 'M19: quedó marcado, como la casilla de la pantalla de menús: ' . t_json( $GLOBALS['options']['nav_menu_options'] ?? null ) );
+$ev = t_ask( $NAME, array( 'action' => 'edit', 'menu' => 'Pie', 'settings' => array( 'auto_add' => true ) ), 'otra vez' );
+check( ! t_card( $ev ) && false !== strpos( $detail( $ev ), 'ya se agregan solas' ), 'M19: si ya está así, ni tarjeta ni cambio: ' . $detail( $ev ) );
+t_ask( $NAME, array( 'action' => 'list' ), 'menús' );
+check( true === ( array_values( array_filter( t_sent()['datos']['menus'], function ( $m ) { return 'Pie' === $m['nombre']; } ) )[0]['paginas_nuevas_solas'] ?? null ), 'M19: list lo dice' );
+$ev   = t_ask( $NAME, array( 'action' => 'undo' ), 'regrésalo' );
+$card = t_card( $ev );
+check( $card && 'Voy a hacer que las páginas nuevas ya no se agreguen solas al menú «Pie», como antes.' === $card['text'], 'M19: la tarjeta del deshacer: ' . ( $card['text'] ?? '' ) );
+t_yes( $ev );
+check( array() === $GLOBALS['options']['nav_menu_options']['auto_add'], 'M19: deshacer lo deja como estaba' );
+$ev = t_ask( $NAME, array( 'action' => 'edit', 'menu' => 'Pie', 'settings' => array( 'auto_add' => true ) ), 'márcalo' );
+t_yes( $ev );
+$GLOBALS['options']['nav_menu_options']['auto_add'] = array();
+$ev = t_ask( $NAME, array( 'action' => 'undo' ), 'regrésalo' );
+check( ! t_card( $ev ) && false !== strpos( $detail( $ev ), 'alguien volvió a cambiar' ), 'M19: si alguien lo cambió después, no se deshace: ' . $detail( $ev ) );
+$GLOBALS['options']['nav_menu_options']['auto_add'] = array( $pie );
+$ev = t_ask( $NAME, array( 'action' => 'delete', 'menu' => 'Pie' ), 'borra el pie' );
+t_yes( $ev );
+$ev = t_ask( $NAME, array( 'action' => 'undo' ), 'regrésalo' );
+t_yes( $ev );
+$PIE = menu_named( 'Pie' );
+check( $PIE && (int) $PIE->term_id !== $pie && in_array( (int) $PIE->term_id, $GLOBALS['options']['nav_menu_options']['auto_add'], true ), 'M19: el menú borrado y vuelto a crear conserva su casilla' );
+$pie = (int) $PIE->term_id;
+
+/* ---------------- M20: tipos propios, etiquetas, taxonomías propias y la lista de un tipo ---------------- */
+$ev   = t_ask( $NAME, array( 'action' => 'add', 'menu' => 'Pie', 'type' => 'proyecto', 'title' => 'casa roble' ), 'agrega casa roble al pie' );
+$card = t_card( $ev );
+check( $card && 'Voy a agregar al menú «Pie» «Casa Roble» (Proyecto), al final.' === $card['text'], 'M20: un contenido de un tipo propio del sitio: ' . ( $card['text'] ?? $detail( $ev ) ) );
+t_yes( $ev );
+$it = menu_item( $PIE, 'Casa Roble' );
+check( $it && 'post_type' === $it->type && 'proyecto' === $it->object && $casa === (int) $it->object_id, 'M20: quedó apuntando a ese contenido' );
+$ev   = t_ask( $NAME, array( 'action' => 'add', 'menu' => 'Pie', 'type' => 'etiqueta', 'title' => 'ofertas', 'settings' => array( 'new_tab' => true, 'description' => 'Lo de esta semana' ) ), 'agrega la etiqueta ofertas, en otra pestaña' );
+$card = t_card( $ev );
+check( $card && 'Voy a agregar al menú «Pie» la etiqueta «Ofertas», al final. Además, se abrirá en otra pestaña y le pongo la descripción «Lo de esta semana».' === $card['text'], 'M20: una etiqueta, con sus ajustes dichos en la tarjeta: ' . ( $card['text'] ?? $detail( $ev ) ) );
+t_yes( $ev );
+$it = menu_item( $PIE, 'Ofertas' );
+check( $it && 'taxonomy' === $it->type && 'post_tag' === $it->object && $ofertas === (int) $it->object_id && '_blank' === $it->target && 'Lo de esta semana' === $it->post_content, 'M20: quedó con sus ajustes' );
+$ev   = t_ask( $NAME, array( 'action' => 'add', 'menu' => 'Pie', 'type' => 'Zonas', 'title' => 'Centro', 'position' => 1 ), 'agrega la zona centro, primero' );
+$card = t_card( $ev );
+check( $card && 'Voy a agregar al menú «Pie» «Centro» (Zona), al principio.' === $card['text'], 'M20: un término de una taxonomía propia, pedida como se llama en el escritorio: ' . ( $card['text'] ?? $detail( $ev ) ) );
+t_yes( $ev );
+$ev   = t_ask( $NAME, array( 'action' => 'add', 'menu' => 'Pie', 'type' => 'archive', 'title' => 'proyectos' ), 'agrega la lista de proyectos' );
+$card = t_card( $ev );
+check( $card && 'Voy a agregar al menú «Pie» la lista de «Proyectos», al final.' === $card['text'], 'M20: la lista de todo un tipo de contenido: ' . ( $card['text'] ?? $detail( $ev ) ) );
+t_yes( $ev );
+$it = menu_item( $PIE, 'Todos los proyectos' );
+check( $it && 'post_type_archive' === $it->type && 'proyecto' === $it->object && 0 === (int) $it->object_id && '' === $it->url, 'M20: quedó como la lista de ese tipo (WordPress pone su dirección)' );
+$ev = t_ask( $NAME, array( 'action' => 'add', 'menu' => 'Pie', 'type' => 'archive', 'title' => 'proyectos' ), 'otra vez' );
+check( ! t_card( $ev ) && false !== strpos( $detail( $ev ), 'La lista de «Proyectos» ya está en el menú «Pie»' ), 'M20: lo que ya está no se repite: ' . $detail( $ev ) );
+$ev = t_ask( $NAME, array( 'action' => 'add', 'menu' => 'Pie', 'type' => 'archive', 'title' => 'páginas' ), 'la lista de páginas' );
+check( ! t_card( $ev ) && false !== strpos( $detail( $ev ), 'ninguna lista de contenido' ), 'M20: un tipo sin lista propia lo dice: ' . $detail( $ev ) );
+$ev = t_ask( $NAME, array( 'action' => 'add', 'menu' => 'Pie', 'type' => 'cosa', 'title' => 'Centro' ), 'agrega la cosa' );
+check( ! t_card( $ev ) && false !== strpos( $detail( $ev ), 'se puede agregar (type): post, page, product, proyecto, category, post_tag, zona, archive, link' ), 'M20: un tipo que no existe se rechaza diciendo los que hay: ' . $detail( $ev ) );
+$ev = t_ask( $NAME, array( 'action' => 'add', 'menu' => 'Pie', 'type' => 'page', 'title' => 'Servicios', 'url' => 'https://ejemplo.test/x' ), 'agrega servicios' );
+check( ! t_card( $ev ) && false !== strpos( $detail( $ev ), 'sólo va con un enlace suelto' ), 'M20: una dirección con algo que no es un enlace suelto se rechaza: ' . $detail( $ev ) );
+t_ask( $NAME, array( 'action' => 'list' ), 'menús' );
+$goes = array_column( array_values( array_filter( t_sent()['datos']['menus'], function ( $m ) { return 'Pie' === $m['nombre']; } ) )[0]['elementos'], 'lleva_a' );
+check( in_array( '«Centro» (Zona)', $goes, true ) && in_array( 'la etiqueta «Ofertas»', $goes, true ) && in_array( '«Casa Roble» (Proyecto)', $goes, true ) && in_array( 'la lista de «Proyectos»', $goes, true ), 'M20: list dice a dónde lleva cada uno, en llano: ' . t_json( $goes ) );
+
+/* ---------------- M21: nada más que lo mostrado ---------------- */
+$stray = new ReflectionMethod( $M, 'stray' );
+$items = new ReflectionMethod( $M, 'items' );
+if ( PHP_VERSION_ID < 80100 ) { $stray->setAccessible( true ); $items->setAccessible( true ); }
+$now     = $items->invoke( null, $pie );
+$desired = array_values( $now );
+usort( $desired, function ( $a, $b ) { return $a['order'] - $b['order']; } );
+$first   = (int) $desired[0]['id'];
+$desired[0]['classes'] = 'nueva';
+check( false === $stray->invoke( null, $now, $desired, $first, array( 'classes' ) ), 'M21: cambiar sólo ese dato de ese elemento pasa' );
+check( true === $stray->invoke( null, $now, $desired, $first, array( 'target' ) ), 'M21: un dato que no se mostró no pasa' );
+$desired[1]['description'] = 'Otra cosa que nadie pidió';
+check( true === $stray->invoke( null, $now, $desired, $first, array( 'classes' ) ), 'M21: tocar otro elemento no pasa' );
+$desired[1]['description'] = $now[ (int) $desired[1]['id'] ]['description'];
+check( true === $stray->invoke( null, $now, array_reverse( $desired ), $first, array( 'classes' ) ), 'M21: otro orden no pasa' );
+
+/* ---------------- M22: si WordPress guarda otra cosa, se dice ---------------- */
+$GLOBALS['mangle_classes'] = true;
+$ev   = t_ask( $NAME, array( 'action' => 'edit', 'menu' => 'Pie', 'item' => 'Casa Roble', 'settings' => array( 'classes' => 'obra' ) ), 'ponle la clase obra' );
+$done = t_yes( $ev );
+$sent = t_sent();
+$GLOBALS['mangle_classes'] = false;
+check( 'ok' === ( $done['status'] ?? '' ) && false !== strpos( (string) ( $sent['datos']['aviso'] ?? '' ), 'distinto de lo pedido' ) && 'otra-cosa' === ( $sent['datos']['elemento']['clases'] ?? '' ), 'M22: ya escrito, no es un «no se hizo»: dice cómo quedó de verdad: ' . t_json( $sent['datos'] ?? null ) );
+$ev = t_ask( $NAME, array( 'action' => 'undo' ), 'regrésalo' );
+t_yes( $ev );
+check( array() === array_values( (array) menu_item( $PIE, 'Casa Roble' )->classes ), 'M22: y se puede deshacer' );
+
+/* ================= Revisión del 2026-12-28 ================= */
+$msg  = function ( $r ) { return is_wp_error( $r ) ? $r->get_error_code() . ': ' . $r->get_error_message() : t_json( $r ); };
+$look = function () { return serialize( array( $GLOBALS['menus_nav'], array_filter( $GLOBALS['posts'], function ( $p ) { return 'nav_menu_item' === $p->post_type; } ), $GLOBALS['theme_mods'], $GLOBALS['options']['nav_menu_options'] ?? null ) ); };
+
+/* ---------------- M23: el sello, en todas las acciones ---------------- */
+$otro = wp_create_nav_menu( 'Otro' );
+foreach ( array(
+	'assign' => array( array( 'action' => 'assign', 'menu' => 'Otro', 'location' => 'footer' ), function () use ( $pie ) { $locs = get_nav_menu_locations(); $locs['footer'] = (int) ( $locs['footer'] ?? 0 ) === $pie ? 0 : $pie; set_theme_mod( 'nav_menu_locations', $locs ); } ),
+	'add'    => array( array( 'action' => 'add', 'menu' => 'Pie', 'type' => 'link', 'title' => 'Mapa', 'url' => 'https://ejemplo.test/mapa' ) ),
+	'edit'   => array( array( 'action' => 'edit', 'menu' => 'Pie', 'item' => 'Centro', 'settings' => array( 'new_tab' => true ) ) ),
+	'rename' => array( array( 'action' => 'rename', 'menu' => 'Pie', 'item' => 'Centro', 'name' => 'El centro' ) ),
+	'move'   => array( array( 'action' => 'move', 'menu' => 'Pie', 'item' => 'Centro', 'position' => 3 ) ),
+	'remove' => array( array( 'action' => 'remove', 'menu' => 'Pie', 'item' => 'Centro' ) ),
+	'delete' => array( array( 'action' => 'delete', 'menu' => 'Pie' ) ),
+) as $what => $case ) {
+	$ev   = t_ask( $NAME, $case[0], 'hazlo' );
+	$ok   = null !== t_card( $ev );
+	foreach ( $GLOBALS['posts'] as $p ) { if ( 'nav_menu_item' === $p->post_type && $pie === (int) $p->menu_id ) { $p->attr_title = 'alguien ' . $what; break; } }
+	if ( 'assign' === $what ) $case[1]();
+	$was  = $look();
+	$done = t_yes( $ev );
+	check( $ok && 'ok' !== ( $done['status'] ?? '' ) && $was === $look() && false !== strpos( t_json( t_sent() ), 'la tarjeta' ), 'M23: ' . $what . ': si algo cambió después de la tarjeta, no se hace: ' . t_json( t_sent() ) . t_json( $done ) );
+}
+$held = Digitalisimo_AI_Assistant_Guard::lock( 'obj_' . substr( md5( 'menus|todos' ), 0, 16 ) );
+$was  = $look();
+$r    = $M::execute( array( 'action' => 'create', 'name' => 'Dos a la vez' ) );
+Digitalisimo_AI_Assistant_Guard::unlock( $held );
+check( is_wp_error( $r ) && 'digitalisimo_ia_menus_busy' === $r->get_error_code() && Digitalisimo_AI_Assistant_Tools::not_applied( $r ) && $was === $look(), 'M23: dos cambios a la vez no se pisan: ' . $msg( $r ) );
+
+/* ---------------- M24: un deshacer a medias no cuenta como deshecho ---------------- */
+$did = $M::execute( array( 'action' => 'edit', 'menu' => 'Pie', 'item' => 'Casa Roble', 'settings' => array( 'new_tab' => true ) ) );
+$GLOBALS['mangle_classes'] = true;
+$r   = $M::execute( array( 'action' => 'undo', 'change_id' => $did['change_id'] ?? '' ) );
+$GLOBALS['mangle_classes'] = false;
+check( is_wp_error( $r ) && 'digitalisimo_ia_menus_undo_partial' === $r->get_error_code() && empty( $M::get( $did['change_id'] ?? '' )['undone'] ), 'M24: a medias, se dice y no se marca: ' . $msg( $r ) );
+$r = $M::execute( array( 'action' => 'undo', 'change_id' => $did['change_id'] ?? '' ) );
+check( is_array( $r ) && ! empty( $r['ok'] ) && '' === (string) menu_item( $PIE, 'Casa Roble' )->target && array() === array_values( (array) menu_item( $PIE, 'Casa Roble' )->classes ), 'M24: pedido otra vez, termina: ' . $msg( $r ) );
+$did = $M::execute( array( 'action' => 'create', 'name' => 'Nuevo' ) );
+$GLOBALS['options']['nav_menu_options'] = array( 'auto_add' => array( (int) end( $GLOBALS['menus_nav'] )->term_id ) );
+$r = $M::execute( array( 'action' => 'undo', 'change_id' => $did['change_id'] ?? '' ) );
+check( is_wp_error( $r ) && 'Nuevo' === end( $GLOBALS['menus_nav'] )->name, 'M24: un menú creado que alguien ya usó no se borra al deshacer: ' . $msg( $r ) );
+
+/* ---------------- M25: un enlace suelto vuelto a crear tiene otro número (revisión del 2026-12-29) ---------------- */
+$suelto = wp_create_nav_menu( 'Con WhatsApp' );
+wp_update_nav_menu_item( $suelto, 0, array( 'menu-item-type' => 'post_type', 'menu-item-object' => 'page', 'menu-item-object-id' => $contacto, 'menu-item-position' => 1, 'menu-item-status' => 'publish' ) );
+wp_update_nav_menu_item( $suelto, 0, array( 'menu-item-type' => 'custom', 'menu-item-title' => 'WhatsApp', 'menu-item-url' => 'https://wa.me/5210000000', 'menu-item-position' => 2, 'menu-item-status' => 'publish' ) );
+$did = $M::execute( array( 'action' => 'remove', 'menu' => 'Con WhatsApp', 'item' => 'WhatsApp' ) );
+$r   = $M::execute( array( 'action' => 'undo', 'change_id' => $did['change_id'] ?? '' ) );
+check( is_array( $r ) && ! empty( $r['ok'] ) && 'https://wa.me/5210000000' === ( menu_item( menu_named( 'Con WhatsApp' ), 'WhatsApp' )->url ?? '' ), 'M25: quitar un enlace suelto se deshace: ' . $msg( $r ) );
+$did = $M::execute( array( 'action' => 'delete', 'menu' => 'Con WhatsApp' ) );
+check( null === menu_named( 'Con WhatsApp' ), 'M25: el menú se borra' );
+$r = $M::execute( array( 'action' => 'undo', 'change_id' => $did['change_id'] ?? '' ) );
+$m = menu_named( 'Con WhatsApp' );
+check( is_array( $r ) && ! empty( $r['ok'] ) && $m && array( 'Contacto', 'WhatsApp' ) === menu_shape( $m ) && ! empty( $M::get( $did['change_id'] ?? '' )['undone'] ), 'M25: recuperar un menú con un enlace suelto lo deja como estaba: ' . $msg( $r ) );
+
+/* ---------------- M26: lo que se ve tapado no se guarda (punto común de las herramientas que cambian algo) ---------------- */
+$was = $look();
+$ev  = t_ask( $NAME, array( 'action' => 'edit', 'menu' => 'Con WhatsApp', 'item' => 'WhatsApp', 'settings' => array( 'description' => 'Entrada. password: [clave oculta]' ) ), 'cámbialo' );
+check( ! t_card( $ev ) && $was === $look() && false !== strpos( t_json( t_sent() ), 'la clave de verdad se pierde' ), 'M26: no hay ni tarjeta: ' . t_json( t_sent() ) );
 
 echo "OK ia-assistant-menus: {$checks} comprobaciones\n";

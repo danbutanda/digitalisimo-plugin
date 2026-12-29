@@ -817,7 +817,7 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 
 	/**
 	 * Lo que se guarda en un texto: la salida de wp_kses_post(), sólo si es lo mismo que se mandó (byte por byte, salvo
-	 * las entidades: un & suelto pasa a &amp;, que se ve igual). Si la limpieza cambiaría algo (código, atributos,
+	 * el orden de los atributos y las entidades: un & suelto pasa a &amp;, que se ve igual). Si la limpieza cambiaría algo (código, atributos,
 	 * etiquetas mal cerradas), se rechaza y se dice cómo sí quedaría.
 	 *
 	 * @return string|WP_Error
@@ -825,7 +825,8 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 	private static function kses_only( $text ) {
 		$text = (string) $text;
 		$safe = (string) wp_kses_post( $text );
-		if ( $safe === $text || $safe === self::amp( $text ) ) {
+		$same = Digitalisimo_AI_Assistant_Tools::sort_attributes( $safe ); // WordPress 7.2 cambia el orden de los atributos.
+		if ( $safe === $text || in_array( $same, array( Digitalisimo_AI_Assistant_Tools::sort_attributes( $text ), Digitalisimo_AI_Assistant_Tools::sort_attributes( self::amp( $text ) ) ), true ) ) {
 			return $safe;
 		}
 		return self::error( 'unsafe', 'lo nuevo trae código o etiquetas que el sitio no permite aquí (' . self::removed( $text ) . '): no lo guardo. Así sí se puede guardar: «' . self::clip( $safe, 300 ) . '».' );
@@ -851,9 +852,9 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 		return $safe;
 	}
 
-	/** Para comparar lo de antes con su versión limpia: sin entidades, y dentro de las etiquetas sin comillas, espacios, «;» ni «/» final. */
+	/** Para comparar lo de antes con su versión limpia: sin entidades, y dentro de las etiquetas sin comillas, espacios, «;» ni «/» final, con los atributos en orden. */
 	private static function tag_norm( $text ) {
-		$text = html_entity_decode( (string) $text, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		$text = html_entity_decode( Digitalisimo_AI_Assistant_Tools::sort_attributes( $text ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
 		return (string) preg_replace_callback(
 			'#<[^>]*>#',
 			function ( $m ) {

@@ -162,7 +162,7 @@ final class Digitalisimo_AI_Assistant_Tools {
 	 * (`digitalisimo_site_`: Digitalisimo_AI_Site_Builder y Site_Look) valida antes de escribir; sus 409 y 500 nunca
 	 * cuentan (p. ej. `digitalisimo_site_none` en un sitio que no se creó con el asistente: no se aplicó nada).
 	 */
-	const NOT_APPLIED_PREFIXES = array( 'digitalisimo_sales_', 'digitalisimo_ia_post_terms_', 'digitalisimo_ia_site_settings_', 'digitalisimo_ia_comments_', 'digitalisimo_ia_post_manage_', 'digitalisimo_ia_post_create_', 'digitalisimo_ia_users_', 'digitalisimo_ia_plugins_', 'digitalisimo_ia_menus_', 'digitalisimo_ia_widgets_', 'digitalisimo_ia_site_identity_', 'digitalisimo_ia_contact_forms_', 'digitalisimo_ia_page_widgets_', 'digitalisimo_ia_dynamic_list_', 'digitalisimo_ia_confirm_', 'digitalisimo_mcp_confirm_', 'digitalisimo_woo_mcp_customer_', 'digitalisimo_woo_skydropx_guia_', 'digitalisimo_site_' );
+	const NOT_APPLIED_PREFIXES = array( 'digitalisimo_sales_', 'digitalisimo_ia_post_terms_', 'digitalisimo_ia_site_settings_', 'digitalisimo_ia_comments_', 'digitalisimo_ia_post_manage_', 'digitalisimo_ia_post_create_', 'digitalisimo_ia_users_', 'digitalisimo_ia_plugins_', 'digitalisimo_ia_menus_', 'digitalisimo_ia_widgets_', 'digitalisimo_ia_site_identity_', 'digitalisimo_ia_contact_forms_', 'digitalisimo_ia_page_widgets_', 'digitalisimo_ia_dynamic_list_', 'digitalisimo_ia_content_', 'digitalisimo_ia_confirm_', 'digitalisimo_mcp_confirm_', 'digitalisimo_woo_mcp_customer_', 'digitalisimo_woo_skydropx_guia_', 'digitalisimo_site_' );
 	/** La huella del contenido que dejó la última generación o edición del Asistente (para saber si alguien lo tocó). */
 	const STAMP_META     = '_digitalisimo_ai_assistant_stamp';
 
@@ -452,6 +452,12 @@ final class Digitalisimo_AI_Assistant_Tools {
 			'what'     => 'pasar el sitio de otros constructores y temas a los propios',
 			'prefixes' => array( 'digitalisimo-migration/' ),
 			'ask'      => '/(?<![\p{L}])(?:migra)/iu',
+		),
+		'contenido'     => array(
+			'label'    => 'el contenido de tu sitio',
+			'what'     => 'páginas y entradas sin el constructor (crear, editar, duplicar), campos personalizados, bloques, patrones y biblioteca de medios',
+			'prefixes' => array( 'digitalisimo-ia/content-' ),
+			'ask'      => '/(?<![\p{L}])(?:campos? personalizad|bloques?(?![\p{L}])|patr[oó]n(?![\p{L}])|patrones|biblioteca|medios(?![\p{L}])|duplica|extracto|reemplaz|recort|voltea|sin usar)/iu',
 		),
 	);
 
@@ -1035,12 +1041,33 @@ final class Digitalisimo_AI_Assistant_Tools {
 		return self::normalize_markup( wp_kses_post( $text ) ) !== $plain;
 	}
 
-	/** Texto comparable: entidades decodificadas, minúsculas, `<br/>` como `<br>`, comillas dobles y espacios simples. */
+	/**
+	 * Los atributos de cada etiqueta por orden alfabético: WordPress 7.2 los devuelve así, y el orden no cambia lo que hace
+	 * la etiqueta. Los repetidos se quedan todos y en su orden (manda el primero), y lo que no se entiende, tal cual.
+	 */
+	public static function sort_attributes( $text ) {
+		$one = '[^\s\/>"\'=<]++(?:\s*+=\s*+(?:"[^"]*+"|\'[^\']*+\'|[^\s"\'=<>`]++))?+';
+		$out = preg_replace_callback(
+			'#(<[a-z][a-z0-9:-]*+)((?:\s++' . $one . ')++)(\s*+/?+>)#i',
+			function ( $m ) use ( $one ) {
+				preg_match_all( '#' . $one . '#', $m[2], $found );
+				$list = $found[0];
+				$name = array_map( function ( $attr ) { return strtolower( (string) preg_replace( '/\s*=.*$/s', '', $attr ) ); }, $list );
+				array_multisort( $name, SORT_STRING, range( 0, count( $list ) - 1 ), $list );
+				return $m[1] . ' ' . implode( ' ', $list ) . $m[3];
+			},
+			(string) $text
+		);
+		return null === $out ? (string) $text : $out;
+	}
+
+	/** Texto comparable: atributos en orden, entidades decodificadas, minúsculas, `<br/>` como `<br>`, comillas dobles y espacios simples. */
 	private static function normalize_markup( $text ) {
-		$text = html_entity_decode( (string) $text, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		$text = html_entity_decode( self::sort_attributes( $text ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
 		$text = function_exists( 'mb_strtolower' ) ? mb_strtolower( $text, 'UTF-8' ) : strtolower( $text );
 		$text = (string) preg_replace( '#\s*/\s*>#', '>', $text );
 		$text = (string) preg_replace( "#=\s*'([^']*)'#", '="$1"', $text );
+		$text = (string) preg_replace( '#;\s*"#', '"', $text ); // El último «;» de un style: WordPress lo quita.
 		return trim( (string) preg_replace( '/\s+/u', ' ', $text ) );
 	}
 
