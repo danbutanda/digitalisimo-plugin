@@ -1688,6 +1688,32 @@ WordPress de verdad: `tests/playground/ia-assistant-contenido.sh` (sin red ni pr
 - **Al desinstalar** se borran la carpeta de copias (`uploads/digitalisimo-ai-undo/`) y los registros de las tres
   herramientas de contenido.
 
+### Segunda revisión (2026-12-29)
+
+- **Recuperar un menú con un enlace suelto**: WordPress guarda ahí el número del propio elemento, que al volver a crearlo
+  es otro. Ya no cuenta como «quedó distinto».
+- **Releer un ajuste** (`Digitalisimo_AI_Change_Tool::reread()`) nunca escribe la lista común de ajustes (`alloptions`):
+  con Redis o Memcached regresaba otros ajustes a su valor de antes. Si el ajuste está en la lista, la borra y WordPress la
+  arma otra vez desde la base (`tests/ia-assistant-ajustes-cache.php`).
+- **Dónde se usa un archivo**: las medidas y cantidades se reconocen por palabras enteras («imagen_propiedad» no es una
+  «edad»); un campo de ACF cuenta siempre, también dentro de un bloque, en un perfil y en una página de opciones; lo que
+  no queda claro sale como «quizá se usa en…». También la imagen de respaldo de un dato dinámico, un código corto con
+  corchetes adentro, `?attachment_id=N` y un elemento de menú que abre el archivo.
+- **«Sin usar» recorre el contenido una sola vez** para todos los archivos de la lista (hasta 300), por tandas y con tope de
+  8 segundos por petición (filtro `digitalisimo_ai_unused_seconds`). Si no alcanza, contesta `incompleto`, sin nombrar
+  ningún archivo, y la misma llamada sigue donde iba (se guarda 15 minutos). Si la base no contesta, tampoco se da por
+  revisado.
+- **Código**: las etiquetas se leen como las lee el navegador (`Digitalisimo_AI_Content_Parts::scan()`), no con expresiones
+  sueltas: comentarios mal cerrados, un `>` dentro de un atributo o un segundo `on…=` ya no lo esconden; `meta refresh` y
+  `base` cuentan. Además, si lo que se va a guardar enciende el aviso «Lleva código…» de la tarjeta, pide casilla (y por el
+  MCP, el segundo paso), aunque ese código ya estuviera en la página.
+- **Claves**: también dentro de un JSON guardado como texto, de un código corto, de los datos de un bloque y en «clave: …».
+  Con un nombre dudoso («key_features», «pin_color», «licencia_construccion») decide además el valor: esos datos se leen y
+  se copian al duplicar.
+- **Lo tapado no se guarda**: `Digitalisimo_AI_Confirm::covered()` rechaza `[clave oculta]` en todas las herramientas
+  `digitalisimo-ia/*` que cambian algo, antes de la tarjeta. Es el lugar para rechazar cualquier otro dato tapado (los
+  correos), en vez de repetirlo en cada herramienta.
+
 ## Pendiente
 
 - «Crear mi sitio»: instalar WooCommerce desde la propia pantalla cuando se elige tienda (hoy se avisa y la tienda queda lista para cuando se active); deshacer la publicación con la copia guardada (`previous`); una página de ubicación con mapa (sin servicios de mapas externos); si PHP se corta justo después de que responde la IA de los textos, el reintento la vuelve a llamar (una consulta más); las tipografías del kit las carga el constructor como siempre (de Google Fonts, salvo que el sitio las tenga locales).

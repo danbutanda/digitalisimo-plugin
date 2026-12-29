@@ -499,3 +499,62 @@ foreach ( $cases as $what => $case ) {
 	$r = wp_get_ability( $case[0] )->execute( $sealed( $case[0], $case[1] ) );
 	k_check( $ok( $r ), 'S: ' . $what . ': con la tarjeta de nuevo, sí: ' . k_json( $r ) );
 }
+
+/* ------------------------------------------------------------------ */
+/* 9. La segunda revisión (2026-12-29): enlaces sueltos y usos que no se veían. */
+/* ------------------------------------------------------------------ */
+// WordPress guarda en un enlace suelto su propio número: vuelto a crear es otro, y recuperar el menú fallaba.
+$suelto = wp_create_nav_menu( 'Con WhatsApp' );
+wp_update_nav_menu_item( $suelto, 0, array( 'menu-item-type' => 'post_type', 'menu-item-object' => 'page', 'menu-item-object-id' => $nos, 'menu-item-position' => 1, 'menu-item-status' => 'publish' ) );
+wp_update_nav_menu_item( $suelto, 0, array( 'menu-item-type' => 'custom', 'menu-item-title' => 'WhatsApp', 'menu-item-url' => 'https://wa.me/5210000000', 'menu-item-position' => 2, 'menu-item-status' => 'publish' ) );
+$menu9 = function () { return array_map( function ( $i ) { return $i->type . '|' . $i->title . '|' . $i->url; }, (array) wp_get_nav_menu_items( 'Con WhatsApp' ) ); };
+$was   = $menu9();
+$r     = k_run( $N, array( 'action' => 'remove', 'menu' => 'Con WhatsApp', 'item' => 'WhatsApp' ) );
+$u     = k_run( $N, array( 'action' => 'undo' ) );
+k_check( $ok( $r ) && $ok( $u ) && $was === $menu9(), 'R: quitar un enlace suelto y deshacerlo deja el menú igual: ' . k_json( array( $r, $u, $menu9() ) ) );
+$r = k_run( $N, array( 'action' => 'delete', 'menu' => 'Con WhatsApp' ) );
+$u = k_run( $N, array( 'action' => 'undo' ) );
+k_check( $ok( $r ) && $ok( $u ) && 2 === count( $was ) && $was === $menu9(), 'R: borrar un menú con un enlace suelto y recuperarlo lo deja igual: ' . k_json( array( $r, $u, $menu9() ) ) );
+// Los usos, uno por uno y todos a la vez, tienen que decir lo mismo.
+$foto9 = function ( $name ) use ( $up ) {
+	$im = imagecreatetruecolor( 60, 50 );
+	imagejpeg( $im, $up['path'] . "/$name.jpg" );
+	$id = wp_insert_attachment( array( 'post_title' => $name, 'post_mime_type' => 'image/jpeg', 'post_status' => 'inherit' ), $up['path'] . "/$name.jpg" );
+	wp_update_attachment_metadata( $id, wp_generate_attachment_metadata( $id, $up['path'] . "/$name.jpg" ) );
+	return $id;
+};
+$page9 = function ( $content = 'x' ) { return wp_insert_post( wp_slash( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Uso', 'post_content' => $content ) ) ); };
+$use9  = array(
+	'campo de ACF'       => function ( $id ) use ( $page9 ) { $p = $page9(); update_post_meta( $p, 'imagen_propiedad', (string) $id ); update_post_meta( $p, '_imagen_propiedad', 'field_1' ); },
+	'galería de ACF'     => function ( $id ) use ( $page9 ) { $p = $page9(); update_post_meta( $p, 'galeria_propiedad', array( (string) $id ) ); update_post_meta( $p, '_galeria_propiedad', 'field_2' ); },
+	'bloque de ACF'      => function ( $id ) use ( $page9 ) { $page9( '<!-- wp:acf/ficha {"data":{"imagen_venta":' . $id . ',"_imagen_venta":"field_3"}} /-->' ); },
+	'código corto'       => function ( $id ) use ( $page9 ) { $page9( '[vc_single_image image="' . $id . '" css=".a{b:c}[x]"]' ); },
+	'página del archivo' => function ( $id ) use ( $page9 ) { $page9( '<a href="' . home_url( '/?attachment_id=' . $id ) . '">ver</a>' ); },
+	'respaldo dinámico'  => function ( $id ) use ( $page9 ) { $p = $page9(); update_post_meta( $p, '_elementor_data', wp_slash( wp_json_encode( array( array( 'id' => 'aa', 'elType' => 'widget', 'settings' => array( '__dynamic__' => array( 'image' => '[elementor-tag id="1" name="x" settings="' . rawurlencode( wp_json_encode( array( 'fallback' => array( 'url' => wp_get_attachment_url( $id ), 'id' => $id ) ) ) ) . '"]' ) ) ) ) ) ) ); },
+	'perfil'             => function ( $id ) { update_user_meta( get_current_user_id(), 'firma', (string) $id ); update_user_meta( get_current_user_id(), '_firma', 'field_4' ); },
+	'opciones de ACF'    => function ( $id ) { update_option( 'options_firma', (string) $id ); update_option( '_options_firma', 'field_5' ); },
+	'categoría'          => function ( $id ) use ( $cat ) { update_term_meta( $cat, 'thumbnail_id', (string) $id ); },
+	'elemento de menú'   => function ( $id ) use ( $suelto ) { $m = wp_get_nav_menu_object( 'Con WhatsApp' ); wp_update_nav_menu_item( $m->term_id, 0, array( 'menu-item-type' => 'post_type', 'menu-item-object' => 'attachment', 'menu-item-object-id' => $id, 'menu-item-status' => 'publish' ) ); },
+	'nada'               => function () {},
+);
+$made = array();
+foreach ( $use9 as $how => $put ) {
+	$made[ $how ] = $foto9( 'uso-' . sanitize_title( $how ) );
+	$put( $made[ $how ] );
+}
+Digitalisimo_AI_Content_Uses::forget();
+$q0   = $wpdb->num_queries;
+$r    = k_run( $M, array( 'action' => 'list', 'unused' => true, 'limit' => 50 ) );
+$q0   = $wpdb->num_queries - $q0;
+$free = $ids( $r );
+foreach ( $made as $how => $id ) {
+	$g = k_run( $M, array( 'action' => 'get', 'media_id' => $id ) );
+	k_check( isset( $g['se_usa_en'] ) && ( 'nada' === $how ) === ( array() === $g['se_usa_en'] ) && ( 'nada' === $how ) === in_array( $id, $free, true ), 'R: ' . $how . ': buscado solo y en la lista de «sin usar» sale lo mismo: ' . k_json( array( $g['se_usa_en'] ?? $g, in_array( $id, $free, true ) ) ) );
+}
+foreach ( $free as $id ) {
+	$g = k_run( $M, array( 'action' => 'get', 'media_id' => $id ) );
+	k_check( array() === ( $g['se_usa_en'] ?? null ), 'R: ninguno de los «sin usar» se encuentra al buscarlo solo: ' . k_json( $g ) );
+}
+k_check( $q0 < 120, 'R: la lista recorre el contenido una vez (' . $q0 . ' consultas)' );
+$r = k_run( $N, array( 'action' => 'edit', 'menu' => 'Con WhatsApp', 'item' => 'WhatsApp', 'settings' => array( 'description' => 'password: [clave oculta]' ) ) );
+k_check( $no( $r, 'la clave de verdad se pierde' ), 'R: lo tapado no se guarda: ' . k_json( $r ) );
