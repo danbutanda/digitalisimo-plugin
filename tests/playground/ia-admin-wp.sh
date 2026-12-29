@@ -7,11 +7,11 @@
 # automáticas; opciones del tema por el Personalizador real, CSS adicional, y en un tema de bloques estilos globales y
 # plantillas; exportar, salud del sitio sin secretos y solicitudes de datos personales (crear, completar el borrado y la
 # exportación, quitar). Cada cosa irreversible: la primera llamada no hace nada (pide el segundo paso). Lo que necesita
-# red (instalar, actualizar el núcleo, traducciones) y la red multisitio no se prueban aquí: van simulados en
-# tests/ia-admin-*.php.
-# Uso: bash tests/playground/ia-admin-wp.sh   → resultados en $OUT (por defecto $TMPDIR/digi-admin-wp)
+# red (instalar, actualizar de verdad, traducciones) no se prueba aquí: va simulado en tests/ia-admin-*.php. Con RED=1
+# convierte el sitio en una red (como Herramientas → Configuración de la red) y prueba admin-network.
+# Uso: [RED=1] bash tests/playground/ia-admin-wp.sh   → resultados en $OUT (por defecto $TMPDIR/digi-admin-wp)
 #   IA_DIR   el plugin a probar (por defecto el del repositorio); se monta una COPIA, nunca el original
-#   WP       versión de WordPress (por defecto 7.2, la que está en la caché de Playground: no hace falta red)
+#   WP       versión de WordPress (por defecto el zip de la 7.2 por su dirección: así sale de la caché sin consultar la red)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 . "$ROOT/tests/playground/playground-cleanup.sh"
@@ -20,12 +20,25 @@ OUT="${OUT:-${TMPDIR:-/var/tmp}/digi-admin-wp}"
 CLI="${PLAYGROUND_CLI:-npx --yes @wp-playground/cli@3.1.56}"
 mkdir -p "$OUT" && rm -rf "$OUT/result.json" "$OUT/ia-tools"
 cp -a "${IA_DIR:-$ROOT/digitalisimo-ia-tools}" "$OUT/ia-tools"
-cp "$ROOT/tests/playground/ia-admin-wp/probe.php" "$OUT/probe.php"
+cp "$ROOT"/tests/playground/ia-admin-wp/*.php "$OUT/"
 q="'"
-cat > "$OUT/blueprint.json" <<JSON
-{"preferredVersions":{"php":"${PHP:-8.3}","wp":"${WP:-7.2}"},"features":{"networking":false},"steps":[
+if [ -n "${RED:-}" ]; then
+STEPS="$(cat <<JSON
+{"step":"runPHP","code":"<?php require ${q}/wordpress/wp-content/probe/red-instalar.php${q};"},
+{"step":"runPHP","code":"<?php require ${q}/wordpress/wp-content/probe/red-activar.php${q};"},
+{"step":"runPHP","code":"<?php require ${q}/wordpress/wp-content/probe/red.php${q};"}
+JSON
+)"
+else
+STEPS="$(cat <<JSON
 {"step":"runPHP","code":"<?php require ${q}/wordpress/wp-load.php${q}; require_once ABSPATH . ${q}wp-admin/includes/plugin.php${q}; \$r = activate_plugin( ${q}digitalisimo.chatbot/digitalisimo-chatbot.php${q} ); if ( is_wp_error( \$r ) ) { echo \$r->get_error_message(); }"},
-{"step":"runPHP","code":"<?php require ${q}/wordpress/wp-content/probe/probe.php${q};"}]}
+{"step":"runPHP","code":"<?php require ${q}/wordpress/wp-content/probe/probe.php${q};"}
+JSON
+)"
+fi
+cat > "$OUT/blueprint.json" <<JSON
+{"preferredVersions":{"php":"${PHP:-8.3}","wp":"${WP:-https://wordpress.org/wordpress-7.2.zip}"},"features":{"networking":false},"steps":[
+$STEPS]}
 JSON
 node -e 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))' "$OUT/blueprint.json" || { echo "blueprint.json no es JSON válido"; exit 1; }
 $CLI run-blueprint --site-url=http://playground.test --blueprint="$OUT/blueprint.json" \

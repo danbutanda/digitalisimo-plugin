@@ -689,4 +689,19 @@ $GLOBALS['user'] = 1;
 $yes( t_ask( $NAME, array( 'action' => 'undo', 'change_id' => $change ) ) );
 check( ! array_key_exists( 'solo_admin', $mods() ), 'T17: quien sí puede, lo deshace' );
 
+/* ---------------- T18: el CSS, sólo quien puede abrir el Personalizador ---------------- */
+// Una editora de un sitio suelto tiene `edit_css` (WordPress lo iguala a `unfiltered_html`) pero no el Personalizador.
+$yes( t_ask( $NAME, array( 'action' => 'set_css', 'mode' => 'append', 'css' => '.t18{color:red}' ) ) );
+$change = t_sent()['datos']['change_id'] ?? '';
+$was    = $css();
+$caps   = $GLOBALS['users'][2]['caps'];
+$GLOBALS['users'][2]['caps'] = array_merge( array_diff( $caps, array( 'edit_theme_options', 'customize' ) ), array( 'edit_css', 'unfiltered_html' ) );
+$GLOBALS['user'] = 2;
+foreach ( array( array( 'action' => 'get', 'part' => 'css' ), array( 'action' => 'set_css', 'mode' => 'append', 'css' => 'a{color:red}' ), array( 'action' => 'undo', 'change_id' => $change ) ) as $in ) {
+	$ev = t_ask( $NAME, $in );
+	check( '' !== $change && ! t_card( $ev ) && 'denied' === t_status( $ev ) && $was === $css(), 'T18: con edit_css pero sin el Personalizador, ' . $in['action'] . ' se niega: ' . t_status( $ev ) . ' ' . t_error( $ev ) );
+}
+$GLOBALS['user'] = 1;
+$GLOBALS['users'][2]['caps'] = $caps;
+
 echo "Asistente IA, opciones y CSS del tema: $checks comprobaciones correctas.\n";

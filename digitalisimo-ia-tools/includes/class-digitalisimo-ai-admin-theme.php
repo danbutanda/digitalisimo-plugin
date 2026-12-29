@@ -108,7 +108,7 @@ final class Digitalisimo_AI_Admin_Theme extends Digitalisimo_AI_Admin_Tool {
 	}
 
 	protected static function can( $action, array $input ) {
-		if ( current_user_can( 'edit_theme_options' ) || current_user_can( 'edit_css' ) ) {
+		if ( current_user_can( 'edit_theme_options' ) ) {
 			return true;
 		}
 		return self::no_design();
@@ -116,6 +116,14 @@ final class Digitalisimo_AI_Admin_Theme extends Digitalisimo_AI_Admin_Tool {
 
 	private static function no_design() {
 		return self::forbidden( 'La apariencia del tema sólo la puede ver y cambiar quien administra el sitio, y tu usuario no lo administra.' );
+	}
+
+	/**
+	 * El CSS adicional se cambia en el Personalizador: además de `edit_css` hace falta poder abrirlo. Sólo `edit_css` no
+	 * basta: en un sitio suelto equivale a `unfiltered_html`, que también tiene quien edita entradas.
+	 */
+	private static function may_css() {
+		return current_user_can( 'edit_css' ) && current_user_can( 'edit_theme_options' ) && current_user_can( 'customize' );
 	}
 
 	private static function no_css() {
@@ -195,7 +203,7 @@ final class Digitalisimo_AI_Admin_Theme extends Digitalisimo_AI_Admin_Tool {
 			return self::error( 'part', 'Esa parte no existe: usa ' . self::join( self::PARTS, ' o ' ) . ', o ninguna para ver el resumen.' );
 		}
 		$design = current_user_can( 'edit_theme_options' );
-		$css    = current_user_can( 'edit_css' ) && function_exists( 'wp_get_custom_css_post' );
+		$css    = self::may_css() && function_exists( 'wp_get_custom_css_post' );
 		if ( 'css' === $part ) {
 			if ( ! $css ) {
 				return self::no_css();
@@ -936,7 +944,7 @@ final class Digitalisimo_AI_Admin_Theme extends Digitalisimo_AI_Admin_Tool {
 	}
 
 	private static function plan_css( array $input ) {
-		if ( ! current_user_can( 'edit_css' ) ) {
+		if ( ! self::may_css() ) {
 			return self::no_css();
 		}
 		if ( ! function_exists( 'wp_get_custom_css_post' ) || ! function_exists( 'wp_update_custom_css_post' ) ) {
@@ -1725,9 +1733,8 @@ final class Digitalisimo_AI_Admin_Theme extends Digitalisimo_AI_Admin_Tool {
 	/* ------------------------------------------------------------------ */
 
 	protected static function undo_check( array $entry ) {
-		$do  = (string) ( $entry['do'] ?? '' );
-		$cap = 'set_css' === $do ? 'edit_css' : 'edit_theme_options';
-		if ( ! current_user_can( $cap ) ) {
+		$do = (string) ( $entry['do'] ?? '' );
+		if ( 'set_css' === $do ? ! self::may_css() : ! current_user_can( 'edit_theme_options' ) ) {
 			return 'set_css' === $do ? self::no_css() : self::no_design();
 		}
 		if ( (string) ( $entry['theme'] ?? '' ) !== (string) get_stylesheet() ) {
