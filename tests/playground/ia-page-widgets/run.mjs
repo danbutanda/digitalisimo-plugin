@@ -62,6 +62,7 @@ function report( rows, total, kind, suffix ) {
 	md.push( `| … de ellos, ocultos en el panel del editor | ${ ok.filter( ( x ) => x.hidden ).length } |` );
 	md.push( `| … recién puestos con sus valores de fábrica: se ven / sale su caja vacía / no pintan nada | ${ rows.filter( ( x ) => x.de_fabrica === 'visible' ).length } / ${ rows.filter( ( x ) => x.de_fabrica === 'vacia' ).length } / ${ rows.filter( ( x ) => x.de_fabrica === 'no_sale' ).length } |` );
 	md.push( `| No se ponen, y la herramienta dice qué falta (otro complemento) o que no son una pieza | ${ no.length } |` );
+	md.push( `| … de ellos, versiones anteriores con algún ajuste que el constructor no conserva y la herramienta rechaza diciéndolo | ${ ok.filter( ( x ) => x.no_conserva ).length } |` );
 	md.push( `| Se ponen, configuran, mueven y deshacen bien, pero no se vieron en ningún lugar de este ensayo; la herramienta lo avisa al ponerlos | ${ blind.length } |` );
 	md.push( `| Fallan | ${ bad.length } |`, '' );
 	md.push( '## Fallas, por motivo', '' );

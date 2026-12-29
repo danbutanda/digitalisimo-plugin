@@ -696,6 +696,19 @@ function digi_pw_sweep_one( $name, $kind ) {
 	$bad             = array();
 	if ( $wanted ) {
 		$done = digi_pw_call( array( 'action' => 'configure', 'post_id' => $post, 'element_id' => $el, 'settings' => $wanted ), $row['two_step'] );
+		if ( is_wp_error( $done ) && 0 === strpos( digi_pw_err( $done ), 'not_kept:' ) ) {
+			// Una versión anterior que traduce ese ajuste: la herramienta se niega y dice cuál. Se anota y se sigue con los demás.
+			foreach ( $by as $type => $pick ) {
+				$try = digi_pw_call( array( 'action' => 'configure', 'post_id' => $post, 'element_id' => $el, 'settings' => array( $pick['key'] => $pick['value'] ) ), $row['two_step'] );
+				if ( ! is_wp_error( $try ) ) {
+					digi_pw_call( array( 'action' => 'undo', 'change_id' => (string) $try['change_id'] ) );
+				} elseif ( 0 === strpos( digi_pw_err( $try ), 'not_kept:' ) ) {
+					$row['no_conserva'][] = $pick['key'];
+					unset( $by[ $type ], $wanted[ $pick['key'] ] );
+				}
+			}
+			$done = $wanted ? digi_pw_call( array( 'action' => 'configure', 'post_id' => $post, 'element_id' => $el, 'settings' => $wanted ), $row['two_step'] ) : $done;
+		}
 		if ( is_wp_error( $done ) ) {
 			// Uno por uno, para saber qué tipo no pasa.
 			foreach ( $by as $type => $pick ) {

@@ -1287,7 +1287,7 @@ namespace {
 	check( is_wp_error( $e ) && l_staged( $portada ) === $t, 'L19: deshacer tampoco escribe sobre lo que otro guardó en medio: ' . ( is_wp_error( $e ) ? $e->get_error_message() : 'escribió' ) );
 	// Con el candado de la página tomado por otro proceso (el chat, MCP o WP-CLI), no se cambia nada; uno vencido no estorba.
 	$page = $grid( $tw( 'a', $f3 ) );
-	$row  = Digitalisimo_AI_Assistant_Guard::PREFIX . 'lista' . $portada;
+	$row  = Digitalisimo_AI_Assistant_Guard::PREFIX . 'cc_' . $portada;
 	foreach ( array( 'convert' => array( 'action' => 'convert' ), 'add' => array( 'action' => 'add', 'term' => 'Bollería' ) ) as $what => $in ) {
 		l_reset( $portada, $page );
 		$GLOBALS['wpdb']->rows[ $row ] = 'deotroproceso|' . ( time() + 60 );

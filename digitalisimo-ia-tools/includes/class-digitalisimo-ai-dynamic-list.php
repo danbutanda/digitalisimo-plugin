@@ -3860,13 +3860,14 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 
 	/**
 	 * Un cambio a la vez por página, también por el MCP y entre conversaciones: el constructor lee el documento entero y
-	 * lo guarda entero. Devuelve la clave del candado ('' si no hay con qué tomarlo) o el error de «ocupada».
+	 * lo guarda entero. Es el mismo candado de classic-content y page-widgets, que escriben ese mismo documento: con uno
+	 * propio, dos de ellas a la vez se pisaban. Devuelve la clave del candado ('' si no hay con qué tomarlo) o el error de «ocupada».
 	 */
 	private static function hold( $post ) {
 		if ( ! class_exists( 'Digitalisimo_AI_Assistant_Guard' ) || ! isset( $GLOBALS['wpdb'] ) ) {
 			return '';
 		}
-		$key = Digitalisimo_AI_Assistant_Guard::lock( 'lista' . (int) $post->ID, 60 );
+		$key = Digitalisimo_AI_Assistant_Guard::lock( 'cc_' . (int) $post->ID, 60 );
 		return false === $key ? self::error( 'busy', 'Hay otro cambio en curso sobre ' . self::where( $post ) . ': no cambié nada. Vuelve a intentarlo en un momento.', 423 ) : (string) $key;
 	}
 
