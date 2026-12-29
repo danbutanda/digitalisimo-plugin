@@ -11,7 +11,11 @@ defined( 'ABSPATH' ) || exit;
  * - `approve`, `unapprove`, `spam`, `unspam`, `trash`, `untrash`: el estado de los comentarios elegidos
  *   (`comment_ids` de search, o los filtros si coincide uno solo, o todos los que coinciden con `all_matching`).
  * - `reply`: responde como el usuario actual (con su nombre y su correo, como «Responder» del escritorio).
- * - `edit`: cambia el texto de un comentario.
+ * - `edit`: cambia el texto de un comentario y, como la pantalla «Editar comentario», el nombre de quien comentó, su
+ *   sitio web y la fecha. El correo no: ni viaja al modelo ni se acepta desde él.
+ * - `delete`: borra para siempre los elegidos que están en spam o en la papelera (con la papelera apagada, cualquiera,
+ *   como el escritorio); `empty`: vacía todo el spam o toda la papelera. No se deshacen: la tarjeta lo dice y pide la
+ *   casilla (por el MCP, el segundo paso de Digitalisimo_AI_Confirm), y va atada a cuáles son y cómo están (`seal`).
  * - `undo`: deja todo como estaba antes de un cambio de esta herramienta (`change_id`, o el último de la persona); no
  *   pisa lo que alguien cambió después.
  *
@@ -34,7 +38,14 @@ final class Digitalisimo_AI_Comments {
 	const MAX_PICK = 50;
 	/** Prefijo de sus errores: los 4xx salen antes de escribir (Digitalisimo_AI_Assistant_Tools::NOT_APPLIED_PREFIXES). */
 	const ERR      = 'digitalisimo_ia_comments_';
-	const ACTIONS  = array( 'search', 'approve', 'unapprove', 'spam', 'unspam', 'trash', 'untrash', 'reply', 'edit', 'undo' );
+	const ACTIONS  = array( 'search', 'approve', 'unapprove', 'spam', 'unspam', 'trash', 'untrash', 'reply', 'edit', 'delete', 'empty', 'undo' );
+	/** Las que borran para siempre: sin deshacer, con casilla. */
+	const FINAL    = array( 'delete', 'empty' );
+	/** Cuántos borra `empty` de una vez (si hay más, se repite). */
+	const EMPTY_MAX = 500;
+	/** Con qué se eligen los comentarios, y lo que `edit` puede cambiar (clave => campo del comentario). */
+	const FILTER_KEYS = array( 'comment_ids', 'author', 'contains', 'post', 'status', 'all_matching' );
+	const EDIT_KEYS   = array( 'content' => 'comment_content', 'new_author' => 'comment_author', 'new_url' => 'comment_author_url', 'new_date' => 'comment_date' );
 	/** Los únicos tipos que toca: nunca notas de pedidos ni registros internos. */
 	const TYPES    = array( 'comment', 'review', 'pingback', 'trackback' );
 	/** Dónde se buscan por defecto los comentarios de cada acción (estados de WordPress). */
@@ -48,6 +59,7 @@ final class Digitalisimo_AI_Comments {
 		'untrash'   => array( 'trash' ),
 		'reply'     => array( '1', '0' ),
 		'edit'      => array( '1', '0', 'spam' ),
+		'delete'    => array( 'spam', 'trash' ),
 	);
 	const STATUS_IN    = array( 'pending' => array( '0' ), 'approved' => array( '1' ), 'spam' => array( 'spam' ), 'trash' => array( 'trash' ), 'all' => array( '1', '0', 'spam', 'trash' ) );
 	const STATUS_WORDS = array( '1' => 'aprobado', '0' => 'pendiente', 'spam' => 'en spam', 'trash' => 'en la papelera' );
@@ -70,7 +82,7 @@ final class Digitalisimo_AI_Comments {
 	public static function definition() {
 		return array(
 			'label'               => 'Comentarios de tu sitio',
-			'description'         => 'Los comentarios y reseñas del sitio, uno por uno o varios elegidos. action search sólo busca (no cambia nada): por autor (author), por un pedazo del texto (contains) o por la entrada (post, su título), en status pending, approved, spam, trash o all (por defecto, aprobados y pendientes); devuelve quién, en qué entrada, el inicio del texto y su comment_id. Luego: approve (aprobar), unapprove (desaprobar: queda pendiente), spam (marcar como spam), unspam (quitar el spam: vuelve a como estaba), trash (a la papelera), untrash (sacar de la papelera), reply (responder como la persona, con content) o edit (cambiar el texto, con content). Elige los comentarios con comment_ids (de search) o con los mismos filtros; si los filtros coinciden con varios, no cambia nada y dice cuáles: pregunta cuál, o usa all_matching true si la persona dijo «todos» (hasta ' . self::MAX_PICK . '). Todo cambio lo confirma la persona en pantalla y se puede deshacer con action undo (change_id, o el último de la persona). Para limpiar spam masivo de todo el sitio está la protección de comentarios.',
+			'description'         => 'Los comentarios y reseñas del sitio, uno o varios elegidos. action search sólo busca: por autor (author), por un pedazo del texto (contains) o por la entrada (post, su título), en status pending, approved, spam, trash o all (por defecto, aprobados y pendientes); da quién, dónde, el inicio del texto y su comment_id. Luego: approve, unapprove (queda pendiente), spam, unspam (vuelve a como estaba), trash (a la papelera), untrash, reply (responder como la persona, con content), edit (content: el texto; new_author: el nombre; new_url: su sitio web; new_date AAAA-MM-DD HH:MM), delete (borra para siempre lo que está en spam o en la papelera) o empty (vacía todo el spam o la papelera, con status). Elige los comentarios con comment_ids (de search) o con los mismos filtros; si coinciden varios, no cambia nada y dice cuáles: pregunta cuál, o usa all_matching true si la persona dijo «todos» (hasta ' . self::MAX_PICK . '). Cada cambio lo confirma la persona y se deshace con undo (change_id, o el último); delete y empty no se deshacen.',
 			'category'            => Digitalisimo_AI_Assistant_Ability::CATEGORY,
 			'input_schema'        => array(
 				'type'                 => 'object',
@@ -78,13 +90,19 @@ final class Digitalisimo_AI_Comments {
 				'properties'           => array(
 					'action'       => array( 'type' => 'string', 'enum' => self::ACTIONS ),
 					'comment_ids'  => array( 'type' => 'array', 'maxItems' => self::MAX_PICK, 'items' => array( 'type' => 'integer', 'minimum' => 1 ), 'description' => 'Los comentarios elegidos (los números que da search).' ),
-					'author'       => array( 'type' => 'string', 'maxLength' => 200, 'description' => 'Nombre de quien comentó.' ),
-					'contains'     => array( 'type' => 'string', 'maxLength' => 200, 'description' => 'Un pedazo de lo que dice el comentario.' ),
-					'post'         => array( 'type' => 'string', 'maxLength' => 300, 'description' => 'Título de la entrada, página o producto donde está.' ),
+					// Lo que es cada filtro lo dice la descripción (el esquema viaja en cada petición: sin repetirlo).
+					'author'       => array( 'type' => 'string', 'maxLength' => 200 ),
+					'contains'     => array( 'type' => 'string', 'maxLength' => 200 ),
+					'post'         => array( 'type' => 'string', 'maxLength' => 300 ),
 					'status'       => array( 'type' => 'string', 'enum' => array( 'pending', 'approved', 'spam', 'trash', 'all' ) ),
 					'all_matching' => array( 'type' => 'boolean', 'description' => 'Todos los que coinciden con los filtros (sólo si la persona lo dijo).' ),
 					'content'      => array( 'type' => 'string', 'maxLength' => 5000, 'description' => 'El texto de la respuesta (reply) o el texto nuevo (edit).' ),
-					'change_id'    => array( 'type' => 'string', 'maxLength' => 32, 'description' => 'El cambio a deshacer.' ),
+					'new_author'   => array( 'type' => 'string', 'maxLength' => 200 ),
+					'new_url'      => array( 'type' => 'string', 'maxLength' => 500 ),
+					'new_date'     => array( 'type' => 'string', 'maxLength' => 40 ),
+					'change_id'    => array( 'type' => 'string', 'maxLength' => 32 ),
+					// Lo pone el servidor al confirmar la tarjeta del chat: la huella de lo que mostró (plan()).
+					'seal'         => array( 'type' => 'string', 'maxLength' => 64 ),
 				),
 				'additionalProperties' => false,
 			),
@@ -124,7 +142,19 @@ final class Digitalisimo_AI_Comments {
 			return is_wp_error( $plan ) ? $plan : self::apply_undo( $plan );
 		}
 		$plan = self::plan( $input );
+		// La tarjeta del chat guarda la huella de lo que mostró (`seal`, en `server_input`): si el plan de ahora ya no es
+		// ése (alguien cambió el comentario entre la tarjeta y el «sí»), no se escribe nada. Se comprueba aquí y no en
+		// el permiso para que la persona lea el porqué.
+		$seal = $input['seal'] ?? '';
+		if ( is_array( $plan ) && is_string( $seal ) && '' !== $seal && ! hash_equals( self::plan_seal( $plan ), $seal ) ) {
+			return self::error( 'changed', 'Desde que te mostré este cambio, ' . ( count( $plan['comments'] ?? array() ) > 1 ? 'alguno de esos comentarios' : 'ese comentario' ) . ' cambió en tu sitio. No hice nada: pídelo otra vez para ver cómo quedaría ahora.' );
+		}
 		return is_wp_error( $plan ) ? $plan : ( isset( $plan['nothing'] ) ? self::unchanged( $plan ) : self::apply( $plan ) );
+	}
+
+	/** La huella de un plan: qué se hace, a cuáles comentarios y cómo están, y qué queda distinto. */
+	private static function plan_seal( array $plan ) {
+		return md5( (string) wp_json_encode( array( (string) ( $plan['action'] ?? '' ), isset( $plan['nothing'] ) ? 'nada' : self::seals( (array) ( $plan['comments'] ?? array() ) ), $plan['changes'] ?? (string) ( $plan['content'] ?? '' ) ) ) );
 	}
 
 	/**
@@ -146,7 +176,38 @@ final class Digitalisimo_AI_Comments {
 			return $kind;
 		}
 		$plan = self::plan( $input );
-		return is_array( $plan ) && isset( $plan['nothing'] ) ? 'read' : $kind;
+		if ( is_array( $plan ) && isset( $plan['nothing'] ) ) {
+			return 'read';
+		}
+		return in_array( $action, self::FINAL, true ) ? 'destructive' : $kind;
+	}
+
+	/**
+	 * Lo que llegó y esta acción no usa se rechaza diciendo lo que sí vale (el esquema no basta: no todos los clientes lo
+	 * validan), para que nada pedido se quede sin hacer en silencio. Lo vacío no pide nada y se ignora.
+	 *
+	 * @return WP_Error|null
+	 */
+	private static function check_input( $action, array $input ) {
+		if ( 'undo' === $action ) {
+			$valid = array( 'change_id' );
+		} elseif ( 'empty' === $action ) {
+			$valid = array( 'status' );
+		} else {
+			$valid = array_merge( self::FILTER_KEYS, in_array( $action, array( 'reply', 'edit' ), true ) ? array( 'content' ) : array(), 'edit' === $action ? array_diff( array_keys( self::EDIT_KEYS ), array( 'content' ) ) : array() );
+		}
+		foreach ( $input as $key => $value ) {
+			if ( 'action' === $key || 'confirm_code' === $key || 'seal' === $key || in_array( $key, $valid, true ) || null === $value || '' === $value || false === $value || array() === $value ) {
+				continue;
+			}
+			$why = 'empty' === $action ? ' empty vacía todo el spam o toda la papelera; para borrar sólo algunos usa delete.' : ( false !== strpos( (string) $key, 'mail' ) || false !== strpos( (string) $key, 'correo' ) ? ' El correo de quien comentó no se cambia desde aquí.' : '' );
+			return self::error( 'unknown_key', '«' . self::clip( (string) $key ) . '» no vale con ' . $action . ': valen ' . self::join( $valid ) . '.' . $why . ' No cambié nada.' );
+		}
+		$status = $input['status'] ?? '';
+		if ( '' !== $status && null !== $status && ( ! is_string( $status ) || ! isset( self::STATUS_IN[ $status ] ) ) ) {
+			return self::error( 'status', 'Ese status no existe: vale ' . self::join( array_keys( self::STATUS_IN ), ' o ' ) . '.' );
+		}
+		return null;
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -154,6 +215,10 @@ final class Digitalisimo_AI_Comments {
 	/* ------------------------------------------------------------------ */
 
 	private static function search( array $input ) {
+		$bad = self::check_input( 'search', $input );
+		if ( $bad ) {
+			return $bad;
+		}
 		$found = self::find( $input, 'search' );
 		if ( is_wp_error( $found ) ) {
 			return $found;
@@ -170,12 +235,17 @@ final class Digitalisimo_AI_Comments {
 				'inicio'     => self::start( $comment->comment_content, 140 ),
 				'es_respuesta' => ! empty( $comment->comment_parent ),
 			);
+			// El sitio web que dejó quien comentó (se ve en tu sitio junto a su nombre). Su correo y su IP, nunca.
+			$url = trim( (string) ( $comment->comment_author_url ?? '' ) );
+			if ( '' !== $url ) {
+				$out['comentarios'][ count( $out['comentarios'] ) - 1 ]['sitio_web'] = Digitalisimo_AI_Assistant_Tools::clip( $url, 200 );
+			}
 		}
 		if ( ! $found ) {
 			$out['nota'] = 'No hay comentarios que coincidan.';
 		}
 		$last = self::last_change( (int) get_current_user_id() );
-		if ( $last ) {
+		if ( $last && empty( $last['final'] ) ) {
 			$out['ultimo_cambio'] = array( 'change_id' => $last['id'] );
 		}
 		return $out;
@@ -191,6 +261,8 @@ final class Digitalisimo_AI_Comments {
 		$wanted   = (string) ( $input['status'] ?? '' );
 		if ( isset( self::STATUS_IN[ $wanted ] ) ) {
 			$statuses = self::STATUS_IN[ $wanted ];
+		} elseif ( 'delete' === $action && ! self::trash_on() ) {
+			$statuses = self::STATUS_IN['all']; // Sin papelera, el escritorio ofrece «Borrar permanentemente» en todos.
 		}
 		$args = array( 'status' => array_map( function ( $s ) { return self::QUERY_KEYS[ $s ]; }, $statuses ), 'type__in' => self::TYPES, 'number' => 500, 'orderby' => 'comment_date_gmt', 'order' => 'DESC' );
 		$post = self::clean( $input['post'] ?? '' );
@@ -258,10 +330,17 @@ final class Digitalisimo_AI_Comments {
 	public static function plan( array $input ) {
 		$action = (string) ( $input['action'] ?? '' );
 		if ( ! in_array( $action, self::ACTIONS, true ) || 'search' === $action || 'undo' === $action ) {
-			return self::error( 'action', 'Esa acción no existe: usa search, approve, unapprove, spam, unspam, trash, untrash, reply, edit o undo.' );
+			return self::error( 'action', 'Esa acción no existe: usa ' . self::join( self::ACTIONS, ' o ' ) . '.' );
+		}
+		$bad = self::check_input( $action, $input );
+		if ( $bad ) {
+			return $bad;
+		}
+		if ( 'empty' === $action ) {
+			return self::empty_plan( $input );
 		}
 		if ( 'trash' === $action && ! self::trash_on() ) {
-			return new WP_Error( self::ERR . 'trash_off', 'Tu sitio tiene la papelera de comentarios apagada: mandarlo ahí lo borraría para siempre. Puedo marcarlo como spam o desaprobarlo, y eso sí se puede deshacer.', array( 'status' => 400, 'digitalisimo_setting' => true ) );
+			return new WP_Error( self::ERR . 'trash_off', 'Tu sitio tiene la papelera de comentarios apagada: mandarlo ahí lo borraría para siempre. Puedo marcarlo como spam o desaprobarlo, y eso sí se puede deshacer; borrarlo para siempre es delete.', array( 'status' => 400, 'digitalisimo_setting' => true ) );
 		}
 		$one = in_array( $action, array( 'reply', 'edit' ), true );
 		$ids = array_values( array_unique( array_filter( array_map( 'intval', is_array( $input['comment_ids'] ?? null ) ? $input['comment_ids'] : array() ) ) ) );
@@ -308,16 +387,33 @@ final class Digitalisimo_AI_Comments {
 			return self::error( 'one_only', 'Para responder o corregir, elige un solo comentario.' );
 		}
 		$plan = array( 'action' => $action, 'comments' => $picked, 'content' => '' );
+		if ( 'delete' === $action ) {
+			foreach ( $picked as $comment ) {
+				if ( self::trash_on() && ! in_array( (string) $comment->comment_approved, self::LOOK_IN['delete'], true ) ) {
+					return self::error( 'delete_live', 'Sólo borro para siempre lo que ya está en la papelera o en spam, y ' . self::describe( $comment ) . ' está ' . ( self::STATUS_WORDS[ (string) $comment->comment_approved ] ?? 'en otro lado' ) . '. Primero va a la papelera (trash): de ahí todavía se puede sacar.' );
+				}
+			}
+			return $plan + array( 'seal' => self::seals( $picked ), 'replies' => self::replies( $picked ) );
+		}
+		if ( 'edit' === $action ) {
+			$changes = self::edit_changes( $picked[0], $input );
+			if ( is_wp_error( $changes ) ) {
+				return $changes;
+			}
+			if ( ! $changes ) {
+				return self::nothing( array_key_exists( 'content', $input ) && 1 === count( array_intersect_key( self::EDIT_KEYS, $input ) ) ? 'Ese comentario ya dice eso: no hay nada que cambiar.' : 'Ese comentario ya está así: no hay nada que cambiar.' );
+			}
+			$plan['changes'] = $changes;
+			$plan['content'] = (string) ( $changes['comment_content'][1] ?? '' );
+			return $plan;
+		}
 		if ( $one ) {
 			$content = trim( (string) wp_kses_post( (string) ( $input['content'] ?? '' ) ) );
 			if ( '' === trim( wp_strip_all_tags( $content ) ) ) {
-				return self::error( 'missing_content', 'reply' === $action ? 'Falta el texto de la respuesta.' : 'Falta el texto nuevo del comentario.' );
+				return self::error( 'missing_content', 'Falta el texto de la respuesta.' );
 			}
-			if ( 'reply' === $action && in_array( (string) $picked[0]->comment_approved, array( 'spam', 'trash' ), true ) ) {
+			if ( in_array( (string) $picked[0]->comment_approved, array( 'spam', 'trash' ), true ) ) {
 				return self::error( 'reply_hidden', 'Ese comentario está ' . self::STATUS_WORDS[ (string) $picked[0]->comment_approved ] . ': primero hay que sacarlo de ahí para responderle.' );
-			}
-			if ( 'edit' === $action && $content === (string) $picked[0]->comment_content ) {
-				return self::nothing( 'Ese comentario ya dice eso: no hay nada que cambiar.' );
 			}
 			$plan['content'] = $content;
 			return $plan;
@@ -336,6 +432,130 @@ final class Digitalisimo_AI_Comments {
 		}
 		$plan['comments'] = $keep;
 		return $plan;
+	}
+
+	/**
+	 * Lo que `edit` cambia de verdad: campo => [antes, después], sólo lo que queda distinto (pedir lo que ya está no
+	 * cambia nada). El texto pasa por wp_kses_post(); el nombre, por sanitize_text_field(); el sitio web sólo http o
+	 * https (vacío lo quita); la fecha, AAAA-MM-DD HH:MM en la hora del sitio.
+	 *
+	 * @return array|WP_Error
+	 */
+	private static function edit_changes( $comment, array $input ) {
+		$given = array();
+		foreach ( self::EDIT_KEYS as $key => $field ) {
+			if ( array_key_exists( $key, $input ) && null !== $input[ $key ] && is_scalar( $input[ $key ] ) ) {
+				$given[ $key ] = trim( (string) $input[ $key ] );
+			}
+		}
+		// El sitio web sí puede venir vacío (quitarlo); lo demás vacío es «no lo dijo».
+		foreach ( array( 'new_author', 'new_date' ) as $key ) {
+			if ( '' === ( $given[ $key ] ?? 'x' ) ) {
+				unset( $given[ $key ] );
+			}
+		}
+		if ( ! $given ) {
+			return self::error( 'missing_content', 'Falta el texto nuevo del comentario (content), o qué más cambiarle: el nombre de quien comentó (new_author), su sitio web (new_url) o la fecha (new_date).' );
+		}
+		$new = array();
+		if ( isset( $given['content'] ) ) {
+			$new['comment_content'] = trim( (string) wp_kses_post( $given['content'] ) );
+			if ( '' === trim( wp_strip_all_tags( $new['comment_content'] ) ) ) {
+				return self::error( 'missing_content', 'Falta el texto nuevo del comentario.' );
+			}
+		}
+		if ( isset( $given['new_author'] ) ) {
+			$new['comment_author'] = self::clean( $given['new_author'] );
+			if ( '' === $new['comment_author'] || is_email( $new['comment_author'] ) ) {
+				return self::error( 'bad_author', 'Falta el nombre nuevo de quien comentó (un nombre, no un correo).' );
+			}
+		}
+		if ( isset( $given['new_url'] ) ) {
+			$url = '' === $given['new_url'] ? '' : ( preg_match( '#^https?://[^\s/]+#i', $given['new_url'] ) ? (string) esc_url_raw( $given['new_url'], array( 'http', 'https' ) ) : null );
+			if ( null === $url || ( '' === $url && '' !== $given['new_url'] ) ) {
+				return self::error( 'bad_url', 'Ese sitio web no es una dirección válida: va completa, con http:// o https:// (vacío lo quita).' );
+			}
+			$new['comment_author_url'] = $url;
+		}
+		$minute = false;
+		if ( isset( $given['new_date'] ) ) {
+			if ( ! preg_match( '/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/', $given['new_date'], $m ) || ! checkdate( (int) $m[2], (int) $m[3], (int) $m[1] ) || (int) $m[1] < 1971 || (int) $m[4] > 23 || (int) $m[5] > 59 || (int) ( $m[6] ?? 0 ) > 59 ) {
+				return self::error( 'bad_date', 'Esa fecha no la entiendo: va como AAAA-MM-DD HH:MM, en la hora del sitio.' );
+			}
+			$minute              = ! isset( $m[6] );
+			$new['comment_date'] = sprintf( '%s-%s-%s %s:%s:%s', $m[1], $m[2], $m[3], $m[4], $m[5], $m[6] ?? '00' );
+		}
+		$changes = array();
+		foreach ( $new as $field => $after ) {
+			$before = (string) ( $comment->$field ?? '' );
+			// Una fecha dicha sin segundos es la misma que la guardada en ese minuto.
+			$same = 'comment_date' === $field && $minute ? substr( $before, 0, 16 ) === substr( $after, 0, 16 ) : $before === $after;
+			if ( ! $same ) {
+				$changes[ $field ] = array( $before, $after );
+			}
+		}
+		return $changes;
+	}
+
+	/** Vaciar el spam o la papelera: todos los comentarios de ahí que esta persona puede moderar (hasta EMPTY_MAX). */
+	private static function empty_plan( array $input ) {
+		$status = (string) ( $input['status'] ?? '' );
+		if ( ! in_array( $status, array( 'spam', 'trash' ), true ) ) {
+			return self::error( 'empty_status', 'Falta qué se vacía: status spam (todo el spam) o trash (toda la papelera de comentarios).' );
+		}
+		$all     = get_comments( array( 'status' => array( self::QUERY_KEYS[ $status ] ), 'type__in' => self::TYPES, 'number' => self::EMPTY_MAX + 1, 'orderby' => 'comment_date_gmt', 'order' => 'ASC' ) );
+		$mine    = array();
+		$skipped = 0;
+		foreach ( is_array( $all ) ? $all : array() as $comment ) {
+			if ( ! self::usable( $comment, array( $status ), true ) ) {
+				continue;
+			}
+			if ( current_user_can( 'edit_comment', (int) $comment->comment_ID ) ) {
+				$mine[] = $comment;
+			} else {
+				++$skipped;
+			}
+		}
+		$more = count( $mine ) + $skipped > self::EMPTY_MAX;
+		$mine = array_slice( $mine, 0, self::EMPTY_MAX );
+		if ( ! $mine ) {
+			if ( $skipped ) {
+				return self::error( 'comment_forbidden', 'Tu usuario no puede moderar los comentarios que hay ahí (eso lo puede hacer quien edita esas entradas o administra el sitio).', 403 );
+			}
+			return self::nothing( 'spam' === $status ? 'No hay comentarios en spam: ya está vacío.' : 'La papelera de comentarios ya está vacía.' );
+		}
+		return array( 'action' => 'empty', 'status' => $status, 'comments' => $mine, 'content' => '', 'seal' => self::seals( $mine ), 'replies' => self::replies( $mine ), 'skipped' => $skipped, 'more' => $more );
+	}
+
+	/**
+	 * Cómo está cada comentario que la tarjeta nombra (quién, qué dice, dónde y en qué estado): va en el plan, y con él
+	 * en la huella de la casilla. Si algo de eso cambia entre la tarjeta y el «sí», ya no se borra.
+	 */
+	private static function seals( array $comments ) {
+		$out = array();
+		foreach ( $comments as $comment ) {
+			$out[ (int) $comment->comment_ID ] = md5( (string) wp_json_encode( array( (string) $comment->comment_author, (string) $comment->comment_content, (string) $comment->comment_approved, (int) $comment->comment_post_ID, (string) ( $comment->comment_date ?? '' ), (string) ( $comment->comment_author_url ?? '' ) ) ) );
+		}
+		return $out;
+	}
+
+	/** Cuántas respuestas tienen esos comentarios que no se borran con ellos (WordPress las sube un nivel). */
+	private static function replies( array $comments ) {
+		$ids  = array();
+		$kids = array();
+		foreach ( $comments as $comment ) {
+			$ids[] = (int) $comment->comment_ID;
+		}
+		foreach ( $ids as $id ) {
+			$list = get_comments( array( 'parent' => $id, 'status' => array( 'all', 'spam', 'trash' ), 'number' => 100 ) );
+			foreach ( is_array( $list ) ? $list : array() as $kid ) {
+				$kid = is_object( $kid ) ? (int) $kid->comment_ID : (int) $kid;
+				if ( $kid && ! in_array( $kid, $ids, true ) ) {
+					$kids[ $kid ] = true;
+				}
+			}
+		}
+		return count( $kids );
 	}
 
 	/** El estado al que lleva cada acción; null en quitar spam y sacar de la papelera (vuelven a como estaban). */
@@ -379,14 +599,51 @@ final class Digitalisimo_AI_Comments {
 			self::add( $entry );
 			return array( 'ok' => true, 'change_id' => $entry['id'], 'respuesta' => self::start( $plan['content'], 140 ), 'estado' => $made ? ( self::STATUS_WORDS[ (string) $made->comment_approved ] ?? '' ) : '', 'nota' => 'Se puede deshacer con action undo y este change_id.' );
 		}
+		if ( in_array( $action, self::FINAL, true ) ) {
+			foreach ( $plan['comments'] as $comment ) {
+				$id = (int) $comment->comment_ID;
+				if ( ! wp_delete_comment( $id, true ) && get_comment( $id ) ) {
+					break;
+				}
+				$entry['items'][] = array( 'id' => $id );
+			}
+			$done = count( $entry['items'] );
+			if ( $done ) {
+				// Queda anotado como lo último que hizo la persona, marcado sin vuelta atrás: «deshaz lo último» lo dice
+				// en vez de deshacer un cambio anterior.
+				self::add( $entry + array( 'final' => 1 ) );
+			}
+			if ( $done < count( $plan['comments'] ) ) {
+				return $done ? self::error( 'partial', 'No pude terminar: ' . $done . ' sí se borraron para siempre y los demás siguen ahí.', 500 ) : self::error( 'delete_failed', 'No pude borrarlo. No cambié nada.', 500 );
+			}
+			$out = array( 'ok' => true, 'borrados' => $done, 'nota' => 'Se borraron para siempre: esto no se puede deshacer.' );
+			if ( ! empty( $plan['more'] ) ) {
+				$out['quedan'] = 'Todavía hay más ahí: se borran hasta ' . self::EMPTY_MAX . ' de una vez; para el resto, se repite.';
+			}
+			return $out;
+		}
 		if ( 'edit' === $action ) {
 			$comment = $plan['comments'][0];
-			$done    = wp_update_comment( wp_slash( array( 'comment_ID' => (int) $comment->comment_ID, 'comment_content' => $plan['content'] ) ), true );
-			if ( is_wp_error( $done ) || false === $done ) {
-				return self::error( 'edit_failed', 'No pude cambiar el texto. No cambié nada.', 500 );
+			$data    = array( 'comment_ID' => (int) $comment->comment_ID );
+			$was     = array();
+			foreach ( $plan['changes'] as $field => $pair ) {
+				$data[ $field ] = $pair[1];
+				$was[ $field ]  = $pair[0];
 			}
-			$now              = get_comment( (int) $comment->comment_ID );
-			$entry['items'][] = array( 'id' => (int) $comment->comment_ID, 'before' => (string) $comment->comment_content, 'after' => (string) ( $now ? $now->comment_content : $plan['content'] ) );
+			if ( isset( $was['comment_date'] ) ) {
+				$was['comment_date_gmt'] = (string) ( $comment->comment_date_gmt ?? '' );
+			}
+			$done = wp_update_comment( wp_slash( $data ), true );
+			if ( is_wp_error( $done ) || false === $done ) {
+				return self::error( 'edit_failed', 'No pude guardar el cambio. No cambié nada.', 500 );
+			}
+			// Cómo quedó de verdad (WordPress limpia lo que guarda): con eso se sabe después si alguien lo cambió.
+			$now = get_comment( (int) $comment->comment_ID );
+			$is  = array();
+			foreach ( $plan['changes'] as $field => $pair ) {
+				$is[ $field ] = (string) ( $now ? $now->$field : $pair[1] );
+			}
+			$entry['items'][] = array( 'id' => (int) $comment->comment_ID, 'was' => $was, 'now' => $is );
 			self::add( $entry );
 			return array( 'ok' => true, 'change_id' => $entry['id'], 'nota' => 'Se puede deshacer con action undo y este change_id.' );
 		}
@@ -464,6 +721,13 @@ final class Digitalisimo_AI_Comments {
 		if ( ! empty( $entry['undone'] ) ) {
 			return self::error( 'already_undone', 'Ese cambio ya se deshizo.' );
 		}
+		$bad = self::check_input( 'undo', $input );
+		if ( $bad ) {
+			return $bad;
+		}
+		if ( ! empty( $entry['final'] ) ) {
+			return self::error( 'final', ( '' !== $id ? 'Ese cambio' : 'Lo último que hice en los comentarios' ) . ' fue borrar para siempre: eso no se puede deshacer.' . ( '' !== $id ? '' : ' Para deshacer un cambio anterior hace falta su change_id.' ) );
+		}
 		$changed = 0;
 		$items   = array();
 		foreach ( (array) $entry['items'] as $item ) {
@@ -481,8 +745,12 @@ final class Digitalisimo_AI_Comments {
 					++$changed;
 				}
 			} elseif ( 'edit' === $entry['op'] ) {
-				if ( (string) $comment->comment_content !== (string) $item['after'] ) {
-					++$changed;
+				// Los cambios guardados antes de poder editar nombre, sitio web y fecha sólo llevan el texto.
+				foreach ( isset( $item['now'] ) ? (array) $item['now'] : array( 'comment_content' => $item['after'] ) as $field => $value ) {
+					if ( (string) ( $comment->$field ?? '' ) !== (string) $value ) {
+						++$changed;
+						break;
+					}
 				}
 			} elseif ( (string) $comment->comment_approved === (string) $item['before'] && ! empty( $entry['undoing'] ) ) {
 				continue; // Ya regresado en un intento anterior que se cortó.
@@ -517,10 +785,14 @@ final class Digitalisimo_AI_Comments {
 					return self::error( 'undo_failed', 'No pude quitar la respuesta. No cambié nada.', 500 );
 				}
 			} elseif ( 'edit' === $entry['op'] ) {
-				$done = wp_update_comment( wp_slash( array( 'comment_ID' => (int) $item['id'], 'comment_content' => (string) $item['before'] ) ), true );
+				$was  = isset( $item['was'] ) ? (array) $item['was'] : array( 'comment_content' => (string) $item['before'] );
+				$gmt  = (string) ( $was['comment_date_gmt'] ?? '' );
+				unset( $was['comment_date_gmt'] );
+				$done = wp_update_comment( wp_slash( array( 'comment_ID' => (int) $item['id'] ) + array_map( 'strval', $was ) ), true );
 				if ( is_wp_error( $done ) || false === $done ) {
-					return self::error( 'undo_failed', 'No pude regresar el texto. No cambié nada.', 500 );
+					return self::error( 'undo_failed', 'No pude regresar el comentario a como estaba. No cambié nada.', 500 );
 				}
+				self::restore_gmt( (int) $item['id'], $gmt );
 			} else {
 				if ( ! self::set_status( (int) $item['id'], (string) $item['before'] ) ) {
 					return self::error( 'undo_failed', 'No pude regresar todos los comentarios como estaban. Se puede volver a intentar.', 500 );
@@ -532,6 +804,23 @@ final class Digitalisimo_AI_Comments {
 		}
 		self::mark_undone( (string) $entry['id'] );
 		return array( 'ok' => true, 'regresados' => count( $plan['items'] ) );
+	}
+
+	/**
+	 * WordPress vuelve a calcular la hora universal de un comentario desde su hora local al guardarlo. Si la de antes no
+	 * era ésa (un comentario importado, un cambio de zona horaria), se le devuelve la suya: deshacer deja todo idéntico.
+	 */
+	private static function restore_gmt( $id, $gmt ) {
+		global $wpdb;
+		$now = get_comment( (int) $id );
+		if ( '' === $gmt || ! $now || (string) ( $now->comment_date_gmt ?? '' ) === $gmt || ! isset( $wpdb ) || ! is_object( $wpdb ) || empty( $wpdb->comments ) || ! method_exists( $wpdb, 'update' ) ) {
+			return;
+		}
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- wp_update_comment() no deja fijar la hora universal.
+		$wpdb->update( $wpdb->comments, array( 'comment_date_gmt' => $gmt ), array( 'comment_ID' => (int) $id ) );
+		if ( function_exists( 'clean_comment_cache' ) ) {
+			clean_comment_cache( (int) $id );
+		}
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -593,12 +882,58 @@ final class Digitalisimo_AI_Comments {
 				$text .= '0' === (string) $list[0]->comment_approved ? ' Ese comentario todavía no está aprobado: tu respuesta se verá cuando lo apruebes.' : ' Se publica enseguida.';
 				break;
 			case 'edit':
-				$text = 'Voy a cambiar el texto de ' . $them . '. Quedará así: «' . self::start( $plan['content'], 300 ) . '».';
+				$changes = $plan['changes'];
+				if ( array( 'comment_content' ) === array_keys( $changes ) ) {
+					$text = 'Voy a cambiar el texto de ' . $them . '. Quedará así: «' . self::start( $plan['content'], 300 ) . '».';
+					break;
+				}
+				$text = 'Voy a cambiar en ' . $them . ' ' . self::join( self::change_words( $changes ) ) . '.';
 				break;
+			case 'delete':
+			case 'empty':
+				$where = array();
+				foreach ( $list as $comment ) {
+					$where[ self::STATUS_WORDS[ (string) $comment->comment_approved ] ?? '' ] = true;
+				}
+				$where = self::join( array_keys( $where ), ' o ' );
+				if ( 'empty' === $action ) {
+					$text = 'Voy a vaciar ' . ( 'spam' === $plan['status'] ? 'el spam' : 'la papelera de comentarios' ) . ': ' . ( $one ? 'se borra para siempre ' . $them : 'se borran para siempre sus ' . $them ) . '.';
+					if ( ! empty( $plan['skipped'] ) ) {
+						$text .= ' Hay ' . self::count_word( $plan['skipped'] ) . ' más que no toco: tu usuario no puede moderarlos.';
+					}
+					if ( ! empty( $plan['more'] ) ) {
+						$text .= ' Ahí hay más: de una vez se borran hasta ' . self::EMPTY_MAX . ' (los más viejos); para el resto se repite.';
+					}
+				} else {
+					$text = 'Voy a borrar para siempre ' . $them . ( '' !== $where ? ', que ' . ( $one ? 'está ' : 'están ' ) . $where : '' ) . '.';
+				}
+				if ( ! empty( $plan['replies'] ) ) {
+					$text .= 1 === (int) $plan['replies'] ? ' Una respuesta que tiene no se borra: se queda en tu sitio.' : ' Las ' . self::count_word( $plan['replies'] ) . ' respuestas que tienen no se borran: se quedan en tu sitio.';
+				}
+				return array( 'text' => self::contract( $text ), 'undo' => false, 'final' => 'Se borra para siempre: no se puede recuperar.', 'ack' => true, 'ack_label' => $one ? 'Sí, quiero borrarlo para siempre.' : 'Sí, quiero borrarlos para siempre.' );
 			default:
 				return null;
 		}
-		return array( 'text' => self::contract( $text ), 'undo' => true );
+		// Sin casilla no hay segundo paso: la huella de lo que esta tarjeta dice viaja con ella y plan() la comprueba.
+		return array( 'text' => self::contract( $text ), 'undo' => true, 'server_input' => array( 'seal' => self::plan_seal( $plan ) ) );
+	}
+
+	/** Cada cosa que cambia `edit`, en llano: «el nombre de quien comentó, de «A» a «B»», «la fecha, del … al …». */
+	private static function change_words( array $changes, $back = false ) {
+		$parts = array();
+		foreach ( $changes as $field => $pair ) {
+			list( $from, $to ) = array( (string) $pair[0], (string) $pair[1] );
+			if ( 'comment_content' === $field ) {
+				$parts[] = 'el texto, que ' . ( $back ? 'vuelve a decir' : 'quedará así' ) . ': «' . self::start( $to, 300 ) . '»';
+			} elseif ( 'comment_author' === $field ) {
+				$parts[] = 'el nombre de quien comentó, de «' . self::clip( $from ) . '» a «' . self::clip( $to ) . '»';
+			} elseif ( 'comment_author_url' === $field ) {
+				$parts[] = '' === $to ? 'su sitio web, que se quita («' . self::clip( $from ) . '»)' : ( '' === $from ? 'su sitio web, que será «' . self::clip( $to ) . '» (su nombre enlazará ahí)' : 'su sitio web, de «' . self::clip( $from ) . '» a «' . self::clip( $to ) . '»' );
+			} elseif ( 'comment_date' === $field ) {
+				$parts[] = 'la fecha, del ' . self::moment( $from ) . ' al ' . self::moment( $to );
+			}
+		}
+		return $parts;
 	}
 
 	/** «a el comentario» → «al comentario», «de el» → «del». */
@@ -618,7 +953,17 @@ final class Digitalisimo_AI_Comments {
 			return array( 'text' => self::contract( 'Voy a borrar la respuesta que dejé' . ( $parent ? ' a ' . self::describe( $parent ) : '' ) . ': «' . self::start( $list[0]->comment_content, 140 ) . '».' ), 'undo' => false );
 		}
 		if ( 'edit' === $op ) {
-			return array( 'text' => self::contract( 'Voy a regresar el texto de ' . self::describe( $list[0] ) . ' a como estaba: «' . self::start( $plan['items'][0]['item']['before'], 300 ) . '».' ), 'undo' => false );
+			$item = $plan['items'][0]['item'];
+			$was  = isset( $item['was'] ) ? (array) $item['was'] : array( 'comment_content' => (string) $item['before'] );
+			unset( $was['comment_date_gmt'] );
+			if ( array( 'comment_content' ) === array_keys( $was ) ) {
+				return array( 'text' => self::contract( 'Voy a regresar el texto de ' . self::describe( $list[0] ) . ' a como estaba: «' . self::start( $was['comment_content'], 300 ) . '».' ), 'undo' => false );
+			}
+			$pairs = array();
+			foreach ( $was as $field => $before ) {
+				$pairs[ $field ] = array( (string) ( $list[0]->$field ?? '' ), (string) $before );
+			}
+			return array( 'text' => self::contract( 'Voy a dejar como estaba ' . self::describe( $list[0] ) . ': ' . self::join( self::change_words( $pairs, true ) ) . '.' ), 'undo' => false );
 		}
 		if ( ! $list ) {
 			return array( 'text' => 'Voy a terminar de deshacer ese cambio: los comentarios ya están como estaban.', 'undo' => false );
@@ -794,12 +1139,24 @@ final class Digitalisimo_AI_Comments {
 		return Digitalisimo_AI_Assistant_Tools::clip( Digitalisimo_AI_Assistant_Tools::visible_text( (string) $text ), 80 );
 	}
 
-	private static function join( array $parts ) {
+	private static function join( array $parts, $glue = ' y ' ) {
 		$parts = array_values( array_filter( array_map( 'strval', $parts ), 'strlen' ) );
 		if ( count( $parts ) < 2 ) {
 			return (string) ( $parts[0] ?? '' );
 		}
 		$last = array_pop( $parts );
-		return implode( ', ', $parts ) . ' y ' . $last;
+		return implode( ', ', $parts ) . $glue . $last;
+	}
+
+	/** «uno», «dos»… hasta doce en letra; de ahí en adelante, la cifra. */
+	private static function count_word( $n, $one = 'uno' ) {
+		$words = array( 'ninguno', $one, 'dos', 'tres', 'cuatro', 'cinco', 'seis', 'siete', 'ocho', 'nueve', 'diez', 'once', 'doce' );
+		return $words[ (int) $n ] ?? (string) (int) $n;
+	}
+
+	/** «26/11/2025 a las 10:15» (la fecha tal como está guardada, en la hora del sitio). */
+	private static function moment( $mysql ) {
+		$time = strtotime( (string) $mysql . ' UTC' );
+		return $time ? gmdate( 'd/m/Y', $time ) . ' a las ' . gmdate( 'H:i', $time ) : '';
 	}
 }

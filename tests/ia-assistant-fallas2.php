@@ -315,61 +315,8 @@ function fake_webp( $id, $file ) {
 	wp_update_attachment_metadata( $id, wp_generate_attachment_metadata( $id, $webp ) );
 	$GLOBALS['webp_done'][] = (int) $id;
 }
-/**
- * La base de datos para buscar dónde se usa una imagen: contenido y extracto, datos, ajustes, comentarios, categorías,
- * imagen principal y galería, imágenes del constructor, logo y cabecera del tema, y adjuntos con el mismo archivo. LIKE
- * como en MySQL (% y _ con su escape); cuenta las consultas.
- */
-class Fake_DB_Files extends Fake_DB {
-	public $postmeta = 'wp_postmeta'; public $comments = 'wp_comments'; public $termmeta = 'wp_termmeta'; public $term_taxonomy = 'wp_term_taxonomy';
-	public $queries = 0;
-	public function esc_like( $t ) { return addcslashes( (string) $t, '_%\\' ); }
-	public static function like( $value, $pattern ) {
-		$re = '';
-		for ( $i = 0, $n = strlen( $pattern ); $i < $n; $i++ ) {
-			$c = $pattern[ $i ];
-			if ( '\\' === $c && $i + 1 < $n ) { $re .= preg_quote( $pattern[ ++$i ], '/' ); continue; }
-			$re .= '%' === $c ? '.*' : ( '_' === $c ? '.' : preg_quote( $c, '/' ) );
-		}
-		return is_scalar( $value ) && (bool) preg_match( '/^' . $re . '$/s', (string) $value );
-	}
-	public function get_col( $q ) {
-		$this->queries++;
-		list( $sql, $args ) = is_array( $q ) ? $q : array( $q, array() );
-		if ( 1 === count( $args ) && is_array( $args[0] ) ) $args = $args[0];
-		$text  = function ( $v ) { return is_scalar( $v ) ? (string) $v : serialize( $v ); };
-		$likes = array_values( array_filter( $args, function ( $a ) { return is_string( $a ) && '%' === substr( $a, 0, 1 ); } ) );
-		$any   = function ( $value ) use ( $likes, $text ) { foreach ( $likes as $l ) if ( self::like( $text( $value ), $l ) ) return true; return false; };
-		$out   = array();
-		if ( false !== strpos( $sql, "meta_key = '_wp_attached_file' AND meta_value = %s" ) ) {
-			foreach ( $GLOBALS['meta'] as $id => $all ) if ( (int) $id !== (int) $args[1] && ( $all['_wp_attached_file'] ?? null ) === $args[0] ) $out[] = (string) $id;
-		} elseif ( false !== strpos( $sql, 'FROM wp_posts WHERE' ) ) {
-			foreach ( $GLOBALS['posts'] as $p ) if ( ! in_array( $p->post_type, array( 'revision', 'attachment', 'digitalisimo_ai_chat', 'customize_changeset', 'oembed_cache', 'user_request' ), true ) && ( $any( $p->post_content ?? '' ) || ( false !== strpos( $sql, 'post_excerpt LIKE' ) && $any( $p->post_excerpt ?? '' ) ) ) ) $out[] = (string) $p->ID;
-		} elseif ( false !== strpos( $sql, "meta_key IN ('_thumbnail_id','_product_image_gallery')" ) ) {
-			foreach ( $GLOBALS['meta'] as $id => $all ) foreach ( array( '_thumbnail_id', '_product_image_gallery' ) as $k ) if ( isset( $all[ $k ] ) && ( (string) $all[ $k ] === $args[0] || in_array( $args[0], array_map( 'trim', explode( ',', (string) $all[ $k ] ) ), true ) ) ) $out[] = (string) $id;
-		} elseif ( false !== strpos( $sql, "meta_key = '_elementor_data'" ) ) {
-			foreach ( $GLOBALS['meta'] as $id => $all ) if ( isset( $all['_elementor_data'] ) && $any( $all['_elementor_data'] ) ) $out[] = (string) $id;
-		} elseif ( false !== strpos( $sql, 'FROM wp_postmeta WHERE' ) ) {
-			foreach ( $GLOBALS['meta'] as $id => $all ) foreach ( $all as $k => $v ) if ( (int) $id !== (int) $args[ count( $likes ) ] && ! in_array( $k, array( '_wp_attached_file', '_wp_attachment_metadata' ), true ) && $any( $v ) ) $out[] = (string) $id;
-		} elseif ( false !== strpos( $sql, "option_name LIKE 'theme\\_mods\\_%'" ) ) {
-			foreach ( $GLOBALS['options'] as $k => $v ) if ( 0 === strpos( $k, 'theme_mods_' ) ) $out[] = serialize( $v );
-		} elseif ( false !== strpos( $sql, 'FROM wp_options WHERE' ) ) {
-			foreach ( $GLOBALS['options'] as $k => $v ) if ( 0 !== strpos( $k, 'digitalisimo_ai_' ) && false === strpos( $k, 'transient_' ) && $any( $v ) ) $out[] = $k;
-		} elseif ( false !== strpos( $sql, 'FROM wp_comments WHERE' ) ) {
-			foreach ( $GLOBALS['comments'] ?? array() as $c ) if ( $any( $c['comment_content'] ) ) $out[] = (string) $c['comment_ID'];
-		} elseif ( false !== strpos( $sql, "FROM wp_termmeta WHERE meta_key = 'thumbnail_id'" ) ) {
-			foreach ( $GLOBALS['termmeta'] ?? array() as $t => $all ) if ( (string) ( $all['thumbnail_id'] ?? '' ) === $args[0] ) $out[] = (string) $t;
-		} elseif ( false !== strpos( $sql, 'FROM wp_termmeta WHERE' ) ) {
-			foreach ( $GLOBALS['termmeta'] ?? array() as $t => $all ) foreach ( $all as $v ) if ( $any( $v ) ) $out[] = (string) $t;
-		} elseif ( false !== strpos( $sql, 'FROM wp_term_taxonomy WHERE' ) ) {
-			foreach ( $GLOBALS['terms'] as $t ) if ( $any( $t->description ?? '' ) ) $out[] = (string) $t->term_id;
-		} else {
-			throw new RuntimeException( 'Consulta que la prueba no conoce: ' . $sql );
-		}
-		return array_values( array_unique( $out ) );
-	}
-}
-$GLOBALS['wpdb'] = new Fake_DB_Files();
+// La base de datos para buscar dónde se usa una imagen.
+require __DIR__ . '/ia-assistant-agent/usos.php';
 /** Una foto con detalle (para que el recorte se note) de w × h, como JPEG en la carpeta de subidas; su adjunto. */
 function foto_adjunta( $name, $title, $w, $h ) {
 	$img = imagecreatetruecolor( $w, $h );

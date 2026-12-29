@@ -610,6 +610,13 @@ $r  = wp_get_ability( $TOOL )->execute( array( 'action' => 'update', 'post_id' =
 check( is_array( $r ) && ! empty( $r['ok'] ), 'K26: en una página típica (enlaces, imagen y textos con &, <br/>, formulario, video, mapa, acordeón, lista) cambiar el título sigue pasando: ' . t_json( $r instanceof WP_Error ? $r->get_error_message() : $r ) );
 $u = is_array( $r ) ? wp_get_ability( $TOOL )->execute( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) ) : null;
 check( is_array( $u ) && 'Título' === json_decode( get_post_meta( $pg, '_elementor_data', true ), true )[0]['elements'][0]['settings']['title'], 'K26: y se deshace: ' . t_json( $u instanceof WP_Error ? $u->get_error_message() : $u ) );
+// WordPress 7.2 devuelve los atributos por orden alfabético: un enlace en otra pestaña o una foto normales se guardan, limpios.
+$enlace = '<p>Mira el <a href="https://a.test/catalogo" target="_blank" class="b" rel="noopener">catálogo</a></p>';
+$r      = wp_get_ability( $TOOL )->execute( array( 'action' => 'update', 'post_id' => $pg, 'element_id' => 'tp00002', 'changes' => array( array( 'key' => 'editor', 'value' => $enlace ) ) ) );
+check( is_array( $r ) && ! empty( $r['ok'] ) && wp_kses_post( $enlace ) === json_decode( get_post_meta( $pg, '_elementor_data', true ), true )[0]['elements'][1]['settings']['editor'], 'K27: un texto con un enlace en otra pestaña se guarda: ' . t_json( $r instanceof WP_Error ? $r->get_error_message() : $r ) );
+$ya = get_post_meta( $pg, '_elementor_data', true );
+$r  = wp_get_ability( $TOOL )->execute( array( 'action' => 'update', 'post_id' => $pg, 'element_id' => 'tp00002', 'changes' => array( array( 'key' => 'editor', 'value' => '<p><a href="/x" onclick="a()" class="b">v</a></p>' ) ) ) );
+check( is_wp_error( $r ) && $ya === get_post_meta( $pg, '_elementor_data', true ), 'K27: con un onclick se sigue rechazando y no se guarda nada' );
 $GLOBALS['hooks']['sanitize_post_meta__elementor_data_for_page'] = array();
 
 /* ---------------- K-G: el widget global, con sus dos nombres (2026-12-22) ---------------- */

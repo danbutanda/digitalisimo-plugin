@@ -222,9 +222,12 @@ abstract class Digitalisimo_AI_Change_Tool {
 	/** Guarda un cambio hecho y devuelve su identificador. */
 	protected static function add( array $entry ) {
 		$entry = array_merge( array( 'id' => self::new_id(), 'time' => time(), 'user' => (int) get_current_user_id(), 'undone' => 0 ), $entry );
-		$rows  = self::entries();
-		$rows[] = $entry;
-		update_option( static::CHANGES, array_slice( $rows, - static::MAX ), false );
+		self::rewrite(
+			function ( array $rows ) use ( $entry ) {
+				$rows[] = $entry;
+				return array_slice( $rows, - static::MAX );
+			}
+		);
 		return (string) $entry['id'];
 	}
 
@@ -233,36 +236,102 @@ abstract class Digitalisimo_AI_Change_Tool {
 	 * como la huella de cómo quedó, se agrega aquí).
 	 */
 	protected static function update_entry( $id, array $fields ) {
-		$rows = self::entries();
-		foreach ( $rows as $i => $row ) {
-			if ( (string) $row['id'] === (string) $id ) {
-				$rows[ $i ] = array_merge( $row, $fields );
+		self::rewrite(
+			function ( array $rows ) use ( $id, $fields ) {
+				foreach ( $rows as $i => $row ) {
+					if ( (string) $row['id'] === (string) $id ) {
+						$rows[ $i ] = array_merge( $row, $fields );
+					}
+				}
+				return $rows;
 			}
-		}
-		update_option( static::CHANGES, $rows, false );
+		);
 	}
 
 	/** Quita una entrada cuyo cambio no llegó a escribir nada. */
 	protected static function drop( $id ) {
-		$rows = array_values(
-			array_filter(
-				self::entries(),
-				function ( $row ) use ( $id ) {
-					return (string) $row['id'] !== (string) $id;
-				}
-			)
+		self::rewrite(
+			function ( array $rows ) use ( $id ) {
+				return array_values( array_filter( $rows, function ( $row ) use ( $id ) { return (string) $row['id'] !== (string) $id; } ) );
+			}
 		);
-		update_option( static::CHANGES, $rows, false );
 	}
 
-	private static function mark_undone( $id ) {
+	protected static function mark_undone( $id ) {
+		self::update_entry( $id, array( 'undone' => time() ) );
+	}
+
+	/**
+	 * Cambia el registro, que es una sola opción para todos: con su candado y leyéndolo de la base en ese momento. Sin
+	 * esto, dos cambios a la vez se pisaban y el que se perdía ya no se podía deshacer.
+	 *
+	 * @param callable $change Recibe las entradas de ahora y devuelve las que se guardan.
+	 */
+	private static function rewrite( callable $change ) {
+		$key = self::take_lock( 'reg_' . substr( md5( static::CHANGES ), 0, 12 ), 10, 12 );
+		self::reread( static::CHANGES );
+		update_option( static::CHANGES, $change( self::entries() ), false );
+		self::free_lock( $key );
+	}
+
+	/** Quita del registro lo vencido, con su candado y releyéndolo. @return int Los cambios que quedan. */
+	public static function prune() {
+		$key = self::take_lock( 'reg_' . substr( md5( static::CHANGES ), 0, 12 ), 10 );
+		if ( false === $key ) {
+			return count( self::entries() ); // Otro proceso lo está escribiendo: la siguiente limpieza lo atiende.
+		}
+		self::reread( static::CHANGES );
+		$had  = get_option( static::CHANGES, null );
 		$rows = self::entries();
-		foreach ( $rows as $i => $row ) {
-			if ( (string) $row['id'] === (string) $id ) {
-				$rows[ $i ]['undone'] = time();
+		if ( null !== $had && ! $rows ) {
+			delete_option( static::CHANGES );
+		} elseif ( null !== $had && count( $rows ) !== ( is_array( $had ) ? count( $had ) : -1 ) ) {
+			update_option( static::CHANGES, $rows, false );
+		}
+		self::free_lock( $key );
+		return count( $rows );
+	}
+
+	/** Toma un candado (Digitalisimo_AI_Assistant_Guard), esperando hasta `$wait` segundos. Su clave, o false. */
+	public static function take_lock( $name, $ttl, $wait = 0 ) {
+		if ( ! class_exists( 'Digitalisimo_AI_Assistant_Guard' ) ) {
+			return '';
+		}
+		$until = microtime( true ) + $wait;
+		do {
+			$key = Digitalisimo_AI_Assistant_Guard::lock( $name, $ttl );
+			if ( false !== $key || microtime( true ) >= $until ) {
+				return $key;
+			}
+			usleep( 60000 );
+		} while ( true );
+	}
+
+	public static function free_lock( $key ) {
+		if ( is_string( $key ) && '' !== $key ) {
+			Digitalisimo_AI_Assistant_Guard::unlock( $key );
+		}
+	}
+
+	/**
+	 * La próxima lectura de ese ajuste sale de la base, no de lo que esta petición ya tenía leído.
+	 *
+	 * WordPress guarda juntos los ajustes de carga automática (`alloptions`). Con una caché compartida (Redis, Memcached)
+	 * esa lista es de todas las peticiones, y la copia de ésta puede llevar un rato leída: volver a guardarla regresaba
+	 * otros ajustes a su valor de antes. Por eso aquí nunca se escribe: si el ajuste está en la lista, se borra entera y
+	 * WordPress la vuelve a armar desde la base.
+	 */
+	public static function reread( $option ) {
+		if ( ! function_exists( 'wp_cache_delete' ) || ! function_exists( 'wp_cache_get' ) ) {
+			return;
+		}
+		wp_cache_delete( $option, 'options' );
+		foreach ( array( 'notoptions', 'alloptions' ) as $list ) {
+			$known = wp_cache_get( $list, 'options', true );
+			if ( is_array( $known ) && array_key_exists( $option, $known ) ) {
+				wp_cache_delete( $list, 'options' );
 			}
 		}
-		update_option( static::CHANGES, $rows, false );
 	}
 
 	private static function new_id() {

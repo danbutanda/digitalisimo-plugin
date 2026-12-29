@@ -26,6 +26,11 @@
  *   M14 «deshaz lo último» sin decir cuál deshace la última fusión.
  *   M21 un nombre escrito sin espacio, con guion o pegado encuentra su categoría; uno casi igual devuelve los
  *       parecidos en vez de fallar (falla con fe8fe31b).
+ *   M22 crear una categoría o etiqueta sin ponerla en nada (dentro de otra, con descripción y, si se pide, dirección):
+ *       tarjeta, deshacer (la borra si nadie la usó ni la cambió), permiso de quien las administra; la que ya existe
+ *       no se repite;
+ *   M23 las clasificaciones propias con pantalla en el escritorio valen aunque no sean públicas; las internas, no;
+ *   M24 lo que una acción no usa se rechaza diciendo lo que sí vale. M22–M24 fallan con 91306381.
  * Falla con el código de main 7e858ea4 (IA Tools 1.0.92). Uso: php tests/ia-assistant-terminos.php
  */
 require __DIR__ . '/ia-assistant-agent/wp.php';
@@ -555,5 +560,147 @@ check( is_array( $plan ) && in_array( $fa, (array) ( $tp['after'] ?? array() ), 
 // Renombrar sigue estricto: «Liga de Verano» puede pasar a «Liga-de-verano» (es ella misma) y un nombre libre no choca.
 $rn = $PT::term_plan( array( 'action' => 'edit_term', 'term' => 'Liga de Verano', 'new_name' => 'Liga Verano' ) );
 check( is_array( $rn ) && ! isset( $rn['nothing'] ), 'M21: un nombre nuevo parecido a otro no se bloquea al renombrar: ' . ( is_wp_error( $rn ) ? $rn->get_error_message() : 'ok' ) );
+
+/* ---------------- M22: crear una categoría o etiqueta sin ponerla en nada ---------------- */
+$GLOBALS['user'] = 1;
+$guias  = make_term( 'Guías de compra', 'category' );
+$before = count( $GLOBALS['terms'] );
+$made   = count( $GLOBALS['inserted_terms'] ?? array() );
+$asked  = $ask( array( 'action' => 'create_term', 'taxonomy' => 'categoría', 'term' => 'Lavadoras', 'parent' => 'Guías de compra', 'description' => 'Cómo elegir una lavadora.' ) );
+$card   = $asked['card'];
+check( $card && 'write' === $card['kind'] && false === $card['ack'] && true === $card['undo'], 'M22: crear una categoría va a la tarjeta, sin casilla y con deshacer: ' . json_encode( $card ?: $asked['tool'], JSON_UNESCAPED_UNICODE ) );
+check( $card && 'Voy a crear la categoría «Lavadoras», dentro de «Guías de compra»: su descripción es «Cómo elegir una lavadora.». Queda vacía: no se la pongo a ningún contenido.' === $card['text'] && $plain( $card['text'] ), 'M22: la tarjeta en llano: ' . ( $card['text'] ?? '' ) );
+check( $before === count( $GLOBALS['terms'] ), 'M22: antes de «Sí» no se crea nada' );
+$yes( $asked );
+$lav = $by( 'Lavadoras' );
+$cid = $sent()['datos']['change_id'] ?? '';
+check( $lav && $guias === (int) $lav->parent && 'Cómo elegir una lavadora.' === $lav->description && 'lavadoras' === $lav->slug && 0 === $lav->count && array() === get_objects_in_term( $lav->term_id, 'category' ) && $made + 1 === count( $GLOBALS['inserted_terms'] ) && (int) $lav->term_id === ( $sent()['datos']['term_id'] ?? 0 ), 'M22: queda creada dentro de la otra, con su descripción, y sin ponerla en ninguna entrada: ' . json_encode( $sent(), JSON_UNESCAPED_UNICODE ) );
+// La misma en el mismo lugar ya existe: sin tarjeta y sin cambio. En otro lugar es otra distinta, y la tarjeta lo dice.
+$asked = $ask( array( 'action' => 'create_term', 'taxonomy' => 'categoría', 'term' => 'lavadoras', 'parent' => 'Guías de compra' ) );
+check( ! $asked['card'] && true === ( $sent()['datos']['sin_cambios'] ?? null ) && $made + 1 === count( $GLOBALS['inserted_terms'] ), 'M22: la que ya existe ahí no se crea otra vez (sin tarjeta, sin cambio): ' . json_encode( $sent(), JSON_UNESCAPED_UNICODE ) );
+$asked = $ask( array( 'action' => 'create_term', 'taxonomy' => 'categoría', 'term' => 'Lavadoras', 'new_slug' => 'Lavadoras de Oferta' ) );
+check( $asked['card'] && false !== strpos( $asked['card']['text'], 'su dirección en la web termina en «lavadoras-de-oferta»' ) && false !== strpos( $asked['card']['text'], 'Ya hay otra con ese nombre' ) && false === strpos( $asked['card']['text'], 'dentro de' ), 'M22: con la dirección que pidió, y avisa que hay otra con ese nombre en otro lugar: ' . ( $asked['card']['text'] ?? json_encode( $asked['tool'], JSON_UNESCAPED_UNICODE ) ) );
+$yes( $asked );
+$twin = null;
+foreach ( $GLOBALS['terms'] as $t ) if ( 'lavadoras-de-oferta' === $t->slug ) $twin = $t;
+check( $twin && 0 === (int) $twin->parent && 'Lavadoras' === $twin->name, 'M22: y queda con esa dirección, suelta' );
+$yes( $ask( array( 'action' => 'undo' ) ) );
+check( ! isset( $GLOBALS['terms'][ $twin->term_id ] ) && $by( 'Lavadoras' ), 'M22: deshacer borra sólo la que creó ese cambio' );
+// Lo que no vale se rechaza antes de la tarjeta, diciendo lo que sí.
+$count = count( $GLOBALS['terms'] );
+foreach ( array(
+	'sin decir qué es'                        => array( array( 'action' => 'create_term', 'term' => 'Secadoras' ), 'categoría' ),
+	'sin nombre'                              => array( array( 'action' => 'create_term', 'taxonomy' => 'categoría' ), 'Falta el nombre' ),
+	'una etiqueta dentro de otra'             => array( array( 'action' => 'create_term', 'taxonomy' => 'etiqueta', 'term' => 'Ahorro', 'parent' => 'Guías de compra' ), 'no van dentro' ),
+	'dentro de una que no existe'             => array( array( 'action' => 'create_term', 'taxonomy' => 'categoría', 'term' => 'Secadoras', 'parent' => 'Línea blanca total' ), 'No encontré' ),
+	'con una dirección que ya usa otra'       => array( array( 'action' => 'create_term', 'taxonomy' => 'categoría', 'term' => 'Secadoras', 'new_slug' => 'lavadoras' ), 'ya la usa' ),
+	'pidiendo de paso ponerla en una entrada' => array( array( 'action' => 'create_term', 'taxonomy' => 'categoría', 'term' => 'Secadoras', 'post' => 'Una entrada' ), 'update' ),
+	'con un dato de otra acción'              => array( array( 'action' => 'create_term', 'taxonomy' => 'categoría', 'term' => 'Secadoras', 'into' => 'Lavadoras' ), 'valen' ),
+) as $what => $case ) {
+	$asked = $ask( $case[0] );
+	check( ! $asked['card'] && $count === count( $GLOBALS['terms'] ) && false !== strpos( (string) ( $asked['tool']['detail'] ?? '' ), $case[1] ), 'M22: crear ' . $what . ' no hace nada y dice por qué: ' . json_encode( $asked['tool']['detail'] ?? $asked['tool'], JSON_UNESCAPED_UNICODE ) );
+}
+$GLOBALS['user'] = 2;
+$asked = $ask( array( 'action' => 'create_term', 'taxonomy' => 'categoría', 'term' => 'Secadoras' ) );
+check( ! $asked['card'] && $count === count( $GLOBALS['terms'] ) && 'denied' === ( $asked['tool']['status'] ?? '' ), 'M22: quien no administra las categorías no puede crearlas: ni tarjeta ni cambio: ' . json_encode( $asked['tool'], JSON_UNESCAPED_UNICODE ) );
+$GLOBALS['user'] = 1;
+// Deshacer: si ya se usó o alguien la cambió, no se borra.
+$pid = $post( 'Qué lavadora comprar', array() );
+wp_set_object_terms( $pid, array( (int) $lav->term_id ), 'category', true );
+$asked = $ask( array( 'action' => 'undo', 'change_id' => $cid ) );
+check( ! $asked['card'] && $by( 'Lavadoras' ) && false !== strpos( (string) $asked['tool']['detail'], 'una entrada' ), 'M22: si ya se puso en una entrada, deshacer no la borra: ' . json_encode( $asked['tool'], JSON_UNESCAPED_UNICODE ) );
+wp_remove_object_terms( $pid, array( (int) $lav->term_id ), 'category' );
+$GLOBALS['terms'][ $lav->term_id ]->description = 'Otra descripción, puesta a mano.';
+$asked = $ask( array( 'action' => 'undo', 'change_id' => $cid ) );
+check( ! $asked['card'] && $by( 'Lavadoras' ) && false !== strpos( (string) $asked['tool']['detail'], 'la descripción' ), 'M22: si alguien la cambió, tampoco: ' . json_encode( $asked['tool'], JSON_UNESCAPED_UNICODE ) );
+$GLOBALS['terms'][ $lav->term_id ]->description = 'Cómo elegir una lavadora.';
+$asked = $ask( array( 'action' => 'undo', 'change_id' => $cid ) );
+check( $asked['card'] && 'Voy a borrar la categoría «Lavadoras», que creé en ese cambio. Nadie la ha usado ni cambiado desde entonces.' === $asked['card']['text'], 'M22: la tarjeta de deshacer: ' . ( $asked['card']['text'] ?? json_encode( $asked['tool'], JSON_UNESCAPED_UNICODE ) ) );
+$yes( $asked );
+check( ! $by( 'Lavadoras' ) && $by( 'Guías de compra' ), 'M22: deshacer la borra (la de arriba sigue)' );
+$plan = $PT::term_plan( array( 'action' => 'create_term', 'taxonomy' => 'categoría', 'term' => 'Secadoras', 'parent' => 'ninguna' ) );
+check( is_array( $plan ) && 0 === ( $plan['new']['parent'] ?? -1 ), 'M22: «ninguna» de arriba es crearla suelta: ' . ( is_wp_error( $plan ) ? $plan->get_error_message() : 'ok' ) );
+// Por el MCP: una sola llamada (se puede deshacer), con el permiso completo.
+$r = $exec( array( 'action' => 'create_term', 'taxonomy' => 'etiqueta', 'term' => 'Bajo consumo' ) );
+check( is_array( $r ) && true === ( $r['ok'] ?? null ) && $by( 'Bajo consumo', 'post_tag' ) && ! empty( $r['change_id'] ), 'M22: por el MCP crea la etiqueta en una llamada y da con qué deshacerla: ' . json_encode( is_wp_error( $r ) ? $r->get_error_message() : $r, JSON_UNESCAPED_UNICODE ) );
+
+/* ---------------- M23: una clasificación propia con pantalla en el escritorio, aunque no sea pública ---------------- */
+$GLOBALS['taxonomies']['zona_reparto'] = (object) array( 'name' => 'zona_reparto', 'public' => false, 'show_ui' => true, 'hierarchical' => true, 'object_type' => array( 'post' ), 'labels' => (object) array( 'name' => 'Zonas de reparto', 'singular_name' => 'Zona de reparto' ), 'cap' => $cap( 'edit_posts', 'manage_categories' ) );
+$GLOBALS['taxonomies']['formato_interno'] = (object) array( 'name' => 'formato_interno', 'public' => true, 'show_ui' => false, 'hierarchical' => false, 'object_type' => array( 'post' ), 'labels' => (object) array( 'name' => 'Formatos', 'singular_name' => 'Formato' ), 'cap' => $cap( 'edit_posts', 'manage_categories' ) );
+$asked = $ask( array( 'action' => 'create_term', 'taxonomy' => 'zona de reparto', 'term' => 'Centro' ) );
+check( $asked['card'] && 0 === strpos( $asked['card']['text'], 'Voy a crear «Centro» (zona de reparto).' ), 'M23: se puede crear en una clasificación propia que no es pública: ' . ( $asked['card']['text'] ?? json_encode( $asked['tool'], JSON_UNESCAPED_UNICODE ) ) );
+$yes( $asked );
+$centro = $by( 'Centro', 'zona_reparto' );
+check( (bool) $centro, 'M23: y queda creada' );
+$asked = $ask( array( 'action' => 'update', 'post_id' => $pid, 'terms' => array( array( 'taxonomy' => 'Zonas de reparto', 'names' => array( 'Centro' ) ) ) ) );
+check( (bool) $asked['card'], 'M23: y ponérsela a una entrada: ' . json_encode( $asked['card']['text'] ?? $asked['tool'], JSON_UNESCAPED_UNICODE ) );
+$yes( $asked );
+check( $centro && in_array( (int) $centro->term_id, array_map( 'intval', $GLOBALS['rel'][ $pid ]['zona_reparto'] ?? array() ), true ), 'M23: queda puesta' );
+$ask( array( 'action' => 'search', 'post_id' => $pid ) );
+$row = $sent()['datos']['entradas'][0]['clasificaciones'] ?? array();
+check( array( 'Centro' ) === ( $row['zona de reparto'] ?? null ) && ! isset( $row['formato'] ), 'M23: buscar la entrada la muestra; la interna sin pantalla, no: ' . json_encode( $row, JSON_UNESCAPED_UNICODE ) );
+$asked = $ask( array( 'action' => 'edit_term', 'taxonomy' => 'zona de reparto', 'term' => 'Centro', 'new_name' => 'Centro histórico' ) );
+check( (bool) $asked['card'], 'M23: y renombrarla: ' . json_encode( $asked['card']['text'] ?? $asked['tool'], JSON_UNESCAPED_UNICODE ) );
+$asked = $ask( array( 'action' => 'create_term', 'taxonomy' => 'formato', 'term' => 'Galería' ) );
+check( ! $asked['card'] && ! $by( 'Galería', 'formato_interno' ), 'M23: una clasificación interna sin pantalla sigue fuera: ' . json_encode( $asked['tool']['detail'] ?? $asked['tool'], JSON_UNESCAPED_UNICODE ) );
+
+/* ---------------- M24: lo que una acción no usa se rechaza diciendo lo que vale ---------------- */
+foreach ( array(
+	'renombrar con un dato de juntar' => array( 'action' => 'edit_term', 'taxonomy' => 'categoría', 'term' => 'Guías de compra', 'new_name' => 'Guías', 'into' => 'Centro' ),
+	'poner categoría con un nombre nuevo' => array( 'action' => 'update', 'post_id' => $pid, 'terms' => array( array( 'taxonomy' => 'categoría', 'names' => array( 'Guías de compra' ) ) ), 'new_name' => 'Guías' ),
+	'borrar con una descripción' => array( 'action' => 'delete_term', 'taxonomy' => 'categoría', 'term' => 'Guías de compra', 'description' => 'x' ),
+	'deshacer con otro dato' => array( 'action' => 'undo', 'term' => 'Guías de compra' ),
+) as $what => $in ) {
+	$asked = $ask( $in );
+	check( ! $asked['card'] && $by( 'Guías de compra' ) && false !== strpos( (string) ( $asked['tool']['detail'] ?? '' ), 'valen' ), 'M24: ' . $what . ' no hace nada y dice qué vale: ' . json_encode( $asked['tool']['detail'] ?? $asked['tool'], JSON_UNESCAPED_UNICODE ) );
+}
+
+/* ================= Revisión del 2026-12-28 ================= */
+$X   = 'Digitalisimo_AI_Post_Terms';
+$say = function ( $r ) { return is_wp_error( $r ) ? $r->get_error_code() . ': ' . $r->get_error_message() : json_encode( $r, JSON_UNESCAPED_UNICODE ); };
+$see = function () { return serialize( array( $GLOBALS['terms'], $GLOBALS['rel'], $GLOBALS['tmeta'] ?? null ) ); };
+$uno = make_term( 'Consejos', 'category' );
+$dos = make_term( 'Recomendaciones', 'category' );
+$GLOBALS['rel'][ $pid ]['category'] = array( $uno );
+
+/* ---------------- M25: el sello y el candado, en todas las acciones (create_term se comprueba sola: si alguien la creó antes, no hace nada) ---------------- */
+foreach ( array(
+	'update'      => array( array( 'action' => 'update', 'post_id' => $pid, 'terms' => array( array( 'taxonomy' => 'categoría', 'names' => array( 'Recomendaciones' ) ) ) ), function () use ( $pid ) { $GLOBALS['posts'][ $pid ]->post_title .= ' (nueva)'; } ),
+	'edit_term'   => array( array( 'action' => 'edit_term', 'taxonomy' => 'categoría', 'term_id' => $uno, 'new_name' => 'Tips' ), function () use ( $uno ) { $GLOBALS['terms'][ $uno ]->description = 'Lo que alguien escribió'; } ),
+	'merge_term'  => array( array( 'action' => 'merge_term', 'taxonomy' => 'categoría', 'term_id' => $uno, 'into_id' => $dos ), function () use ( $dos ) { $GLOBALS['terms'][ $dos ]->name = 'Otra cosa'; } ),
+	'delete_term' => array( array( 'action' => 'delete_term', 'taxonomy' => 'categoría', 'term_id' => $uno ), function () use ( $uno ) { $GLOBALS['terms'][ $uno ]->name = 'Consejos del taller'; } ),
+) as $what => $case ) {
+	$asked = $ask( $case[0] );
+	$case[1]();
+	$was = $see();
+	$yes( $asked );
+	check( $asked['card'] && $was === $see() && false !== strpos( json_encode( $sent(), JSON_UNESCAPED_UNICODE ), 'la tarjeta' ), 'M25: ' . $what . ': si algo cambió después de la tarjeta, no se hace: ' . json_encode( $sent(), JSON_UNESCAPED_UNICODE ) );
+}
+$GLOBALS['terms'][ $dos ]->name = 'Recomendaciones';
+$held = Digitalisimo_AI_Assistant_Guard::lock( 'obj_' . substr( md5( 'tax|category' ), 0, 16 ) );
+$was  = $see();
+$r    = $X::execute( array( 'action' => 'delete_term', 'taxonomy' => 'categoría', 'term_id' => $uno ) );
+Digitalisimo_AI_Assistant_Guard::unlock( $held );
+check( is_wp_error( $r ) && 'digitalisimo_ia_post_terms_busy' === $r->get_error_code() && Digitalisimo_AI_Assistant_Tools::not_applied( $r ) && $was === $see(), 'M25: dos cambios a la vez no se pisan: ' . $say( $r ) );
+
+/* ---------------- M26: un deshacer a medias no cuenta como deshecho ---------------- */
+$GLOBALS['posts'][ $pid ]->post_author = 1;
+$did = $X::execute( array( 'action' => 'update', 'post_id' => $pid, 'terms' => array( array( 'taxonomy' => 'categoría', 'mode' => 'replace', 'names' => array( 'Tornillería' ) ), array( 'taxonomy' => 'etiqueta', 'names' => array( 'Rebajas de enero' ) ) ) ) );
+$key = is_array( $did ) ? $did['change_id'] : '';
+$tag = $by( 'Rebajas de enero', 'post_tag' );
+$GLOBALS['fail_set'] = array( $pid );
+$r   = $X::execute( array( 'action' => 'undo', 'change_id' => $key ) );
+$GLOBALS['fail_set'] = array();
+check( $tag && is_wp_error( $r ) && 'digitalisimo_ia_post_terms_undo_partial' === $r->get_error_code() && empty( $X::get( $key )['undone'] ), 'M26: a medias, se dice y no se marca: ' . $say( $did ) . $say( $r ) );
+$GLOBALS['rel'][ $pid ]['category'] = array( $uno ); // La mitad ya había regresado.
+$r = $X::execute( array( 'action' => 'undo', 'change_id' => $key ) );
+check( is_array( $r ) && array( $uno ) === array_values( $GLOBALS['rel'][ $pid ]['category'] ) && ! empty( $X::get( $key )['undone'] ), 'M26: pedido otra vez, termina aunque una parte ya estuviera: ' . $say( $r ) );
+
+/* ---------------- M27: lo que se ve tapado no se guarda, y el código pide casilla (revisión del 2026-12-29) ---------------- */
+$was   = $see();
+$asked = $ask( array( 'action' => 'edit_term', 'taxonomy' => 'categoría', 'term_id' => $uno, 'description' => 'Entrada de socios. Contraseña: [clave oculta]' ) );
+check( ! $asked['card'] && $was === $see() && false !== strpos( json_encode( $sent(), JSON_UNESCAPED_UNICODE ), 'la clave de verdad se pierde' ), 'M27: una descripción con la clave tapada no llega ni a tarjeta: ' . json_encode( $sent(), JSON_UNESCAPED_UNICODE ) );
+$asked = $ask( array( 'action' => 'edit_term', 'taxonomy' => 'categoría', 'term_id' => $uno, 'description' => 'Socios <img src=x onerror=a()>' ) );
+check( ! $asked['card'] || ! empty( $asked['card']['ack'] ), 'M27: una descripción con código pide casilla: ' . json_encode( $asked['card'], JSON_UNESCAPED_UNICODE ) );
 
 echo "OK ia-assistant-terminos: {$checks} comprobaciones\n";

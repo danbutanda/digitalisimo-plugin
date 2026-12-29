@@ -94,7 +94,7 @@ function register_post_type( $type, $args ) { $GLOBALS['post_types'][ $type ] = 
 function current_time( $type, $gmt = false ) { return gmdate( 'Y-m-d H:i:s', time() + ( $GLOBALS['clock']++ ) ); }
 function is_user_logged_in() { return $GLOBALS['user'] > 0; }
 function get_current_user_id() { return $GLOBALS['user']; }
-function current_user_can( $cap, ...$args ) { $map = array( 'edit_post' => 'edit_posts', 'read_post' => 'read', 'delete_post' => 'edit_posts' ); $cap = $map[ $cap ] ?? $cap; return $GLOBALS['user'] > 0 && in_array( $cap, $GLOBALS['users'][ $GLOBALS['user'] ]['caps'], true ); }
+function current_user_can( $cap, ...$args ) { $map = array( 'edit_post' => 'edit_posts', 'read_post' => 'read', 'delete_post' => 'edit_posts' ); if ( 'read_post' === $cap && in_array( (int) ( $args[0] ?? 0 ), $GLOBALS['no_read'] ?? array(), true ) ) return false; $cap = $map[ $cap ] ?? $cap; return $GLOBALS['user'] > 0 && in_array( $cap, $GLOBALS['users'][ $GLOBALS['user'] ]['caps'], true ); }
 function wp_get_current_user() { return (object) array( 'ID' => $GLOBALS['user'], 'display_name' => $GLOBALS['users'][ $GLOBALS['user'] ]['name'] ?? '' ); }
 function get_userdata( $id ) { return isset( $GLOBALS['users'][ $id ] ) ? (object) array( 'ID' => $id, 'display_name' => $GLOBALS['users'][ $id ]['name'], 'user_login' => $GLOBALS['users'][ $id ]['login'] ?? '', 'roles' => $GLOBALS['users'][ $id ]['roles'][1] ?? array() ) : false; }
 function wp_create_nonce( $a ) { return 'n' . md5( $a . '|' . $GLOBALS['user'] ); }
@@ -128,6 +128,7 @@ function sanitize_meta( $k, $v, $type, $sub = '' ) { if ( '' !== $sub ) $v = app
 function wp_delete_post( $id, $force = false ) { $p = $GLOBALS['posts'][ $id ] ?? null; unset( $GLOBALS['posts'][ $id ], $GLOBALS['meta'][ $id ] ); return $p; }
 function clean_post_cache( $id ) {}
 function get_posts( $a ) {
+	$GLOBALS['get_posts_args'][] = $a;
 	$types    = isset( $a['post_type'] ) ? (array) $a['post_type'] : array( 'post' );
 	$statuses = isset( $a['post_status'] ) ? (array) $a['post_status'] : null;
 	$out      = array_values( array_filter( $GLOBALS['posts'], function ( $p ) use ( $a, $types, $statuses ) { return ( in_array( 'any', $types, true ) ? 'digitalisimo_ai_chat' !== $p->post_type : in_array( $p->post_type, $types, true ) ) && ( ! isset( $a['author'] ) || (int) $p->post_author === (int) $a['author'] ) && ( null === $statuses || in_array( 'any', $statuses, true ) || in_array( $p->post_status, $statuses, true ) ) && ( ! isset( $a['name'] ) || ( $p->post_name ?? '' ) === $a['name'] ); } ) );
@@ -153,7 +154,7 @@ function get_post_type_object( $t ) { return in_array( $t, array( 'post', 'page'
 function is_post_type_viewable( $o ) { return is_object( $o ) && in_array( $o->name, array( 'post', 'page', 'product', 'attachment' ), true ); }
 // Como wp_kses_post() en lo que importa aquí: quita etiquetas no admitidas en una entrada (script, style, meta, base,
 // iframe…) y los atributos peligrosos, y los protocolos que no sean http(s), mailto o tel aunque vengan con entidades
-// o espacios; lo admitido queda tal cual. En el Playground se comprueba con el wp_kses_post() real.
+// o espacios; lo admitido queda con sus atributos por orden alfabético, como en WordPress 7.2. En el Playground se comprueba con el wp_kses_post() real.
 function wp_kses_post( $html ) {
 	$allowed = array( 'a', 'p', 'strong', 'em', 'b', 'i', 'u', 's', 'del', 'strike', 'small', 'sub', 'sup', 'code', 'mark', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li', 'img', 'span', 'div', 'br', 'hr', 'blockquote', 'figure', 'figcaption', 'table', 'thead', 'tbody', 'tr', 'td', 'th' );
 	return preg_replace_callback(
@@ -177,7 +178,16 @@ function wp_kses_post( $html ) {
 					return '<' . $m[1] . $m[2] . '>';
 				}
 			}
-			// Como kses: una etiqueta que se cierra sola sale como «<br />».
+			// Como el kses de WordPress 7.2: los atributos salen por orden alfabético y entre comillas dobles.
+			if ( $attrs ) {
+				$list = array();
+				foreach ( $attrs as $a ) {
+					$list[ strtolower( $a[1] ) ] = strtolower( $a[1] ) . '="' . ( isset( $a[5] ) ? $a[5] : ( isset( $a[4] ) && '' !== $a[4] ? $a[4] : $a[3] ) ) . '"';
+				}
+				ksort( $list );
+				return '<' . $m[2] . ' ' . implode( ' ', $list ) . ( preg_match( '#/\s*>$#', $m[0] ) ? ' />' : '>' );
+			}
+			// Una etiqueta que se cierra sola sale como «<br />».
 			return preg_match( '#\s*/\s*>$#', $m[0] ) ? preg_replace( '#\s*/\s*>$#', ' />', $m[0] ) : $m[0];
 		},
 		// Como kses: un & suelto pasa a &amp;.

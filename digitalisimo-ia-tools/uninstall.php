@@ -3,8 +3,9 @@
  * Al desinstalar DIGITALÍSIMO IA Tools (docs/IA_USAGE.md): se quitan siempre las tareas programadas del registro de
  * uso de IA; las tablas, los ajustes y los precios del registro sólo se borran en los sitios cuyo ajuste «Borrar el
  * registro de uso al desinstalar» está marcado (propio o heredado de la red). Desmarcado (de fábrica), el historial se
- * conserva: borrar y volver a instalar el plugin no pierde lo gastado. Se borran siempre la conexión al saldo de IA y los
- * registros de cambios de la administración por el Asistente; el resto de las opciones de IA Tools no se toca.
+ * conserva: borrar y volver a instalar el plugin no pierde lo gastado. Se borran siempre la conexión al saldo de IA, los
+ * registros de cambios de la administración y las copias de archivos e imágenes que el Asistente guarda para deshacer (30
+ * días) con sus registros: sin el plugin nadie las usaría ni las limpiaría. El resto de las opciones de IA Tools no se toca.
  */
 defined( 'WP_UNINSTALL_PLUGIN' ) || exit;
 
@@ -50,6 +51,34 @@ function digitalisimo_ai_admin_uninstall_site() {
 	}
 }
 
+/** Una carpeta propia con todo lo suyo. Un enlace a otra carpeta se quita, pero no se entra en él. */
+function digitalisimo_ai_undo_uninstall_dir( $dir ) {
+	foreach ( (array) scandir( $dir ) as $name ) {
+		if ( ! is_string( $name ) || '.' === $name || '..' === $name ) {
+			continue;
+		}
+		$path = $dir . '/' . $name;
+		if ( is_dir( $path ) && ! is_link( $path ) ) {
+			digitalisimo_ai_undo_uninstall_dir( $path );
+		} else {
+			wp_delete_file( $path );
+		}
+	}
+	@rmdir( $dir ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- carpeta propia; si no se deja, no estorba.
+}
+
+/** Las copias para deshacer cambios de contenido (Digitalisimo_AI_Content_Media::BACKUPS) y sus registros. */
+function digitalisimo_ai_undo_uninstall_site() {
+	foreach ( array( 'digitalisimo_ai_content_media_changes', 'digitalisimo_ai_content_edit_changes', 'digitalisimo_ai_content_blocks_changes' ) as $option ) {
+		delete_option( $option );
+	}
+	$up  = wp_upload_dir( null, false );
+	$dir = is_array( $up ) && ! empty( $up['basedir'] ) ? $up['basedir'] . '/digitalisimo-ai-undo' : '';
+	if ( '' !== $dir && is_dir( $dir ) && ! is_link( $dir ) ) {
+		digitalisimo_ai_undo_uninstall_dir( $dir );
+	}
+}
+
 $digitalisimo_ai_usage_network = is_multisite() ? get_site_option( 'digitalisimo_ai_usage_settings', array() ) : array();
 $digitalisimo_ai_usage_network = is_array( $digitalisimo_ai_usage_network ) ? $digitalisimo_ai_usage_network : array();
 if ( is_multisite() ) {
@@ -58,6 +87,7 @@ if ( is_multisite() ) {
 		digitalisimo_ai_usage_uninstall_site( $digitalisimo_ai_usage_network );
 		digitalisimo_ai_credits_uninstall_site();
 		digitalisimo_ai_admin_uninstall_site();
+		digitalisimo_ai_undo_uninstall_site();
 		restore_current_blog();
 	}
 	if ( ! empty( $digitalisimo_ai_usage_network['purge_on_uninstall'] ) ) {
@@ -69,4 +99,5 @@ if ( is_multisite() ) {
 	digitalisimo_ai_usage_uninstall_site( array() );
 	digitalisimo_ai_credits_uninstall_site();
 	digitalisimo_ai_admin_uninstall_site();
+	digitalisimo_ai_undo_uninstall_site();
 }

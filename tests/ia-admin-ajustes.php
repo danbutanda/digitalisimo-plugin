@@ -536,8 +536,19 @@ foreach ( Digitalisimo_AI_Assistant_Ability::ADMIN_TOOLS as $class ) {
 	check( ! class_exists( $class ) || 'digitalisimo_ai_admin_' . $name . '_changes' === $class::CHANGES, 'A19: el registro de ' . $name . ' se llama como lo borra la desinstalación' );
 }
 $GLOBALS['options']['otra_opcion'] = 'sigue';
+// Y las copias para deshacer cambios de contenido, en la carpeta de subidas.
+if ( ! function_exists( 'wp_upload_dir' ) ) { function wp_upload_dir( $time = null, $create = true ) { return array( 'basedir' => $GLOBALS['subidas'] ); } }
+if ( ! function_exists( 'wp_delete_file' ) ) { function wp_delete_file( $file ) { return @unlink( $file ); } }
+$GLOBALS['subidas'] = sys_get_temp_dir() . '/digi-desinstala-' . uniqid();
+mkdir( $GLOBALS['subidas'] . '/digitalisimo-ai-undo/abc', 0777, true );
+file_put_contents( $GLOBALS['subidas'] . '/digitalisimo-ai-undo/abc/foto.jpg', 'x' );
+file_put_contents( $GLOBALS['subidas'] . '/otra.jpg', 'x' );
+$GLOBALS['options']['digitalisimo_ai_content_media_changes'] = array( 1 );
 define( 'WP_UNINSTALL_PLUGIN', 'digitalisimo.chatbot/digitalisimo-chatbot.php' );
 require $root . '../uninstall.php';
 check( array() === preg_grep( '/^digitalisimo_ai_admin_/', array_keys( $GLOBALS['options'] ) ) && array() === $GLOBALS['cron'] && 'sigue' === $opt( 'otra_opcion' ), 'A19: al desinstalar se borran los registros y la tarea' );
+check( ! is_dir( $GLOBALS['subidas'] . '/digitalisimo-ai-undo' ) && is_file( $GLOBALS['subidas'] . '/otra.jpg' ) && ! isset( $GLOBALS['options']['digitalisimo_ai_content_media_changes'] ), 'A19: también las copias para deshacer y su registro, y nada más de las subidas' );
+@unlink( $GLOBALS['subidas'] . '/otra.jpg' );
+@rmdir( $GLOBALS['subidas'] );
 
 echo "Asistente IA, más ajustes de WordPress: $checks comprobaciones correctas.\n";
