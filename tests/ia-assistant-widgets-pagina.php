@@ -29,6 +29,10 @@
  *   W15 los que muestran lo de otro complemento, los globales y la prueba de pintado como visitante;
  *   W16 «el menú del encabezado en una sola línea» con 11 enlaces: en la plantilla del encabezado, con los ajustes del
  *       menú y nada de CSS; y un valor propio que un color, una tipografía o un dato del sitio taparían, se ve.
+ *   W17 lo que el constructor acomoda al guardar (el orden de las claves) no cuenta como un cambio al deshacer;
+ *   W18 las piezas de versiones anteriores: se leen y se cambian como las carga el constructor, y lo que él no
+ *       conservaría se dice antes de escribir;
+ *   W19 las opciones que un widget sólo arma en la administración, y lo que dice cuando no saca nada.
  * Falla con el código de main 3ea26843 (IA Tools 1.0.113): la herramienta no existe. Uso: php tests/ia-assistant-widgets-pagina.php
  */
 $tool = 'page-widgets';
@@ -696,5 +700,106 @@ $src = (string) file_get_contents( dirname( __DIR__ ) . '/digitalisimo-ia-tools/
 check( false !== strpos( $src, 'No inventes clases CSS' ) && false !== strpos( $src, 'sólo clases que de verdad salen en el HTML' ), 'W16: las instrucciones dicen que no se inventan clases de CSS' );
 $real = (string) file_get_contents( dirname( __DIR__ ) . '/digitalisimo-elements/modules/digitalisimo-navigation/widgets/class-nav-menu.php' );
 foreach ( array( "'menu_nowrap'", "'padding_horizontal_menu_item'", "'menu_space_between'", 'digi-nav__list' ) as $piece ) check( false !== strpos( $real, $piece ), 'W16: el menú real tiene ' . $piece );
+
+/* ---------------- W17: lo que el constructor acomoda al guardar no es un cambio ---------------- */
+// Un widget de antes traduce sus ajustes cada vez que se guarda la página y deja los mismos en otro orden (pasó en el barrido
+// real con los logotipos en cuadrícula). El orden de las claves no significa nada: no es «alguien cambió esa pieza».
+$turn = function ( array $els ) use ( &$turn ) {
+	foreach ( $els as $i => $el ) {
+		if ( 'widget' === ( $el['elType'] ?? '' ) && count( $el['settings'] ) > 1 ) {
+			$key = array_key_first( $el['settings'] );
+			$val = $el['settings'][ $key ];
+			unset( $els[ $i ]['settings'][ $key ] );
+			$els[ $i ]['settings'][ $key ] = $val;
+		}
+		$els[ $i ]['elements'] = $turn( $el['elements'] ?? array() );
+	}
+	return $els;
+};
+$same = function ( $value ) use ( &$same ) {
+	if ( ! is_array( $value ) ) return $value;
+	$value = array_map( $same, $value );
+	if ( $value && array_keys( $value ) !== range( 0, count( $value ) - 1 ) ) ksort( $value );
+	return $value;
+};
+$GLOBALS['pw_on_save'] = $turn;
+$v    = w_page( 'Con piezas de antes', array( $C( 'vc00001', array( $W( 'va00001', 'heading', array( 'title' => 'Uno', 'header_size' => 'h1', 'align' => 'left' ) ), $W( 'vb00001', 'heading', array( 'title' => 'Dos', 'header_size' => 'h3' ) ) ) ) ) );
+$orig = w_tree( $v );
+$one  = $raw( array( 'action' => 'configure', 'post_id' => $v, 'element_id' => 'va00001', 'settings' => array( 'align' => 'center' ) ) );
+$two  = $raw( array( 'action' => 'configure', 'post_id' => $v, 'element_id' => 'vb00001', 'settings' => array( 'title' => 'Dos y medio' ) ) );
+$back = array( $raw( array( 'action' => 'undo', 'change_id' => $one['change_id'] ?? '' ) ), $raw( array( 'action' => 'undo', 'change_id' => $two['change_id'] ?? '' ) ) );
+check( ! is_wp_error( $back[0] ) && ! is_wp_error( $back[1] ) && $same( $orig ) === $same( w_tree( $v ) ), 'W17: guardar otra pieza de la página no impide deshacer ésta: ' . w_msg( $back[0] ) . ' ' . w_msg( $back[1] ) );
+$add  = $raw( array( 'action' => 'add', 'post_id' => $v, 'widget_type' => 'heading', 'settings' => array( 'title' => 'Tres', 'align' => 'right' ), 'place' => array( 'after' => 'va00001' ) ) );
+$raw( array( 'action' => 'move', 'post_id' => $v, 'element_id' => 'vb00001', 'place' => array( 'before' => 'va00001' ) ) );
+$back = $raw( array( 'action' => 'undo', 'change_id' => $add['change_id'] ?? '' ) );
+check( ! is_wp_error( $back ) && null === w_find( w_tree( $v ), (string) ( $add['element_id'] ?? 'x' ) ), 'W17: tampoco impide quitar la que se agregó: ' . w_msg( $back ) );
+unset( $GLOBALS['pw_on_save'] );
+$one  = $raw( array( 'action' => 'configure', 'post_id' => $v, 'element_id' => 'va00001', 'settings' => array( 'align' => 'center' ) ) );
+$tree = w_tree( $v );
+$tree[0]['elements'][1]['settings']['title'] = 'Uno, cambiado a mano';
+$GLOBALS['meta'][ $v ]['_elementor_data'] = json_encode( $tree );
+check( 'digitalisimo_ia_page_widgets_changed_since' === w_code( $raw( array( 'action' => 'undo', 'change_id' => $one['change_id'] ?? '' ) ) ), 'W17: un cambio de verdad en esa pieza sí lo impide' );
+
+/* ---------------- W18: las piezas de versiones anteriores ---------------- */
+// Un widget que se fusionó en otro (o heredado de otro complemento) sigue registrado, oculto, y traduce sus ajustes de antes al
+// cargarse. Configurarlo sobre lo guardado sin traducir perdía el cambio al guardar.
+class W_Logos extends Digi_PW_Widget {}
+class W_Logos_Antes extends W_Logos {}
+$logos = $adv + array(
+	'section_l' => $c( 'section_l', 'section', 'content', array( 'label' => 'Logotipos' ) ),
+	'title'     => $c( 'title', 'text', 'content', array( 'label' => 'Título', 'section' => 'section_l' ) ),
+	'layout'    => $c( 'layout', 'select', 'content', array( 'label' => 'Disposición', 'options' => array( 'grid' => 'Cuadrícula', 'carousel' => 'Carrusel' ), 'default' => 'grid', 'section' => 'section_l' ) ),
+	'style'     => $c( 'style', 'select', 'content', array( 'label' => 'Marco', 'options' => array( 'box' => 'Caja', 'plain' => 'Sin caja' ), 'default' => 'plain', 'section' => 'section_l' ) ),
+);
+\Elementor\Plugin::$instance->widgets_manager->types['logos-nuevos'] = new W_Logos( 'logos-nuevos', 'Logotipos', $logos );
+\Elementor\Plugin::$instance->widgets_manager->types['logos-antes']  = new W_Logos_Antes( 'logos-antes', 'Logotipos en cuadrícula', $logos, array( 'panel' => false ) );
+$GLOBALS['pw_load'] = array( 'logos-antes' => function ( array $s ) {
+	if ( isset( $s['encabezado'] ) ) { $s['title'] = $s['encabezado']; }
+	if ( isset( $s['layout'] ) && ! isset( $s['style'] ) ) { $s['style'] = $s['layout']; }
+	unset( $s['encabezado'], $s['layout'] );
+	return $s + array( 'layout' => 'grid', 'style' => 'box' );
+} );
+$h    = w_page( 'Hecha hace años', array( $C( 'hc00001', array( $W( 'ha00001', 'logos-antes', array( 'encabezado' => 'Nuestras marcas', 'layout' => 'plain' ) ), $W( 'hb00001', 'heading', array( 'title' => 'Otra' ) ) ) ) ) );
+$got  = $raw( array( 'action' => 'get', 'post_id' => $h, 'element_id' => 'ha00001', 'tab' => 'content' ) );
+$vals = is_array( $got ) ? array_column( $got['controles'], 'value', 'key' ) : array();
+check( 'Nuestras marcas' === ( $vals['title'] ?? '' ) && 'plain' === ( $vals['style'] ?? '' ) && 'logos-nuevos' === ( $got['version_actual'] ?? '' ), 'W18: get da los valores como los carga el constructor y dice cuál es la versión actual: ' . w_msg( $got ) );
+$old  = w_raw( $h );
+$no   = $raw( array( 'action' => 'configure', 'post_id' => $h, 'element_id' => 'ha00001', 'settings' => array( 'layout' => 'carousel' ) ) );
+check( 'digitalisimo_ia_page_widgets_not_kept' === w_code( $no ) && 422 === w_status( $no ) && $old === w_raw( $h ) && false !== strpos( w_msg( $no ), '«Disposición» (layout)' ) && false !== strpos( w_msg( $no ), 'logos-nuevos' ), 'W18: lo que el constructor no va a conservar se dice antes, sin escribir: ' . w_msg( $no ) );
+$one  = $raw( array( 'action' => 'configure', 'post_id' => $h, 'element_id' => 'ha00001', 'settings' => array( 'title' => 'Marcas que vendemos' ) ) );
+$now  = w_find( w_tree( $h ), 'ha00001' )['settings'];
+check( ! is_wp_error( $one ) && 'Marcas que vendemos' === ( $now['title'] ?? '' ) && 'plain' === ( $now['style'] ?? '' ) && ! isset( $now['encabezado'] ) && empty( $one['avisos'] ), 'W18: un ajuste sobre una pieza de antes se guarda, y lo demás queda como se veía: ' . w_msg( $one ) . json_encode( $now ) );
+$back = $raw( array( 'action' => 'undo', 'change_id' => $one['change_id'] ?? '' ) );
+$now  = w_find( w_tree( $h ), 'ha00001' )['settings'];
+check( ! is_wp_error( $back ) && empty( $back['avisos'] ) && 'Nuestras marcas' === ( $now['title'] ?? '' ) && 'plain' === ( $now['style'] ?? '' ), 'W18: y se deshace: ' . w_msg( $back ) );
+$add  = $raw( array( 'action' => 'add', 'post_id' => $h, 'widget_type' => 'logos-antes', 'settings' => array( 'title' => 'Aliados' ), 'place' => array( 'after' => 'hb00001' ) ) );
+check( ! is_wp_error( $add ) && 'Aliados' === ( w_find( w_tree( $h ), $add['element_id'] )['settings']['title'] ?? '' ) && false !== strpos( w_msg( $add ), 'versión anterior de «logos-nuevos»' ), 'W18: al poner una, se dice cuál usar: ' . w_msg( $add ) );
+$list = $raw( array( 'action' => 'list', 'search' => 'logotipos' ) );
+check( false !== strpos( w_msg( $list ), 'versión anterior de logos-nuevos' ), 'W18: y el catálogo también: ' . w_msg( $list ) );
+unset( $GLOBALS['pw_load'] );
+$GLOBALS['pw_on_save'] = function ( $tree ) { $tree[0]['elements'][1]['settings']['title'] = 'Tocado al guardar'; return $tree; };
+$one  = $raw( array( 'action' => 'configure', 'post_id' => $v, 'element_id' => 'vb00001', 'settings' => array( 'title' => 'Ven a vernos' ) ) );
+unset( $GLOBALS['pw_on_save'] );
+check( ! is_wp_error( $one ) && false !== strpos( w_msg( $one ), 'acomodó también' ), 'W18: si al guardar cambió otra pieza, el resultado lo dice: ' . w_msg( $one ) );
+
+/* ---------------- W19: lo que sólo se sabe en la administración ---------------- */
+// El Asistente y el MCP llegan por REST: un widget que arma su lista de plantillas sólo con is_admin() la daba vacía, y la
+// herramienta contestaba «este sitio no tiene ninguna» con las plantillas ahí.
+class W_Panel extends Digi_PW_Widget {
+	public function get_controls() {
+		$controls = parent::get_controls();
+		if ( is_admin() ) $controls['template_id']['options'] = array( '77' => 'Menú lateral' );
+		return $controls;
+	}
+}
+\Elementor\Plugin::$instance->widgets_manager->types['panel'] = new W_Panel( 'panel', 'Panel lateral', $adv + array( 'section_p' => $c( 'section_p', 'section' ), 'template_id' => $c( 'template_id', 'select2', 'content', array( 'label' => 'Plantilla', 'options' => array(), 'section' => 'section_p' ) ) ) );
+$no  = $raw( array( 'action' => 'add', 'post_id' => $v, 'widget_type' => 'panel', 'settings' => array( 'template_id' => '78' ) ) );
+check( 'digitalisimo_ia_page_widgets_invalid_settings' === w_code( $no ) && false !== strpos( w_msg( $no ), '77' ), 'W19: las opciones son las del editor aunque la petición llegue por REST: ' . w_msg( $no ) );
+$add = $raw( array( 'action' => 'add', 'post_id' => $v, 'widget_type' => 'panel', 'settings' => array( 'template_id' => '77' ) ) );
+check( ! is_wp_error( $add ) && ! isset( $GLOBALS['current_screen'] ) && ! is_admin(), 'W19: con una que existe se pone, y la petición queda como estaba: ' . w_msg( $add ) );
+$GLOBALS['pw_render']['panel'] = function ( $s ) { return get_current_user_id() ? '<p>Elige un Place ID válido.</p>' : ''; };
+$add = $raw( array( 'action' => 'add', 'post_id' => $v, 'widget_type' => 'panel' ) );
+check( ! is_wp_error( $add ) && false !== strpos( w_msg( $add ), 'sale vacío' ) && false !== strpos( w_msg( $add ), 'Elige un Place ID válido.' ) && get_current_user_id() > 0, 'W19: si sale vacío, dice lo que el propio widget le explica a quien lo edita: ' . w_msg( $add ) );
+unset( $GLOBALS['pw_render']['panel'] );
 
 echo "OK: $checks comprobaciones\n";

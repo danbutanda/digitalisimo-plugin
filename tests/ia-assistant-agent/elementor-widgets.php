@@ -24,8 +24,19 @@ namespace Elementor\Core\Utils\Document {
 					return $tree;
 				}
 			}
-			$GLOBALS['meta'][ $doc->id ]['_elementor_data'] = json_encode( $tree );
+			$GLOBALS['meta'][ $doc->id ]['_elementor_data'] = json_encode( self::load( $tree ) );
 			return true;
+		}
+		/** Como el núcleo: guarda cada pieza como quedó al cargarla (las de antes traducen sus ajustes: `$GLOBALS['pw_load']`). */
+		private static function load( array $els ) {
+			foreach ( $els as $i => $el ) {
+				$fn = $GLOBALS['pw_load'][ $el['widgetType'] ?? '' ] ?? null;
+				if ( $fn ) {
+					$els[ $i ]['settings'] = call_user_func( $fn, (array) $el['settings'] );
+				}
+				$els[ $i ]['elements'] = self::load( $el['elements'] ?? array() );
+			}
+			return $els;
 		}
 	}
 }
@@ -71,7 +82,14 @@ namespace {
 	}
 	class Digi_PW_Element {
 		private $data;
-		public function __construct( array $data ) { $this->data = $data; }
+		public function __construct( array $data ) {
+			$fn = $GLOBALS['pw_load'][ $data['widgetType'] ?? '' ] ?? null;
+			if ( $fn ) {
+				$data['settings'] = call_user_func( $fn, (array) ( $data['settings'] ?? array() ) );
+			}
+			$this->data = $data;
+		}
+		public function get_data( $key = null ) { return null === $key ? $this->data : ( $this->data[ $key ] ?? null ); }
 		public function get_config() { return array(); }
 		public function print_element() {
 			$type = (string) ( $this->data['widgetType'] ?? '' );

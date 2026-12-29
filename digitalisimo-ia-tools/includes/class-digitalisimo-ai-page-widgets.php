@@ -413,7 +413,98 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		} catch ( \Throwable $e ) {
 			return self::error( 'no_document', 'No pude leer el diseño de ese documento.', 409 );
 		}
-		return is_array( $tree ) ? array_values( $tree ) : array();
+		return is_array( $tree ) ? self::loaded( array_values( $tree ) ) : array();
+	}
+
+	/**
+	 * El árbol como lo carga el constructor. Los widgets de versiones anteriores (alias de un widget fusionado, los
+	 * heredados de otro complemento) traducen sus ajustes guardados al abrirse y así los guardan: sin esto, `get` daba los
+	 * nombres de antes con el esquema de ahora, y un ajuste puesto sobre lo que aún no se traducía se perdía al guardar.
+	 */
+	private static function loaded( array $elements ) {
+		foreach ( $elements as $i => $el ) {
+			if ( ! is_array( $el ) ) {
+				continue;
+			}
+			if ( 'widget' === ( $el['elType'] ?? '' ) ) {
+				$elements[ $i ]['settings'] = self::loaded_settings( $el );
+			}
+			if ( ! empty( $el['elements'] ) && is_array( $el['elements'] ) ) {
+				$elements[ $i ]['elements'] = self::loaded( $el['elements'] );
+			}
+		}
+		return $elements;
+	}
+
+	/** Los ajustes de un widget como los deja el constructor al cargarlo; los mismos si no los traduce. */
+	private static function loaded_settings( array $node ) {
+		static $seen = array();
+		$was  = is_array( $node['settings'] ?? null ) ? $node['settings'] : array();
+		$type = (string) ( $node['widgetType'] ?? '' );
+		// Una copia enlazada carga los ajustes de su plantilla: no son suyos.
+		if ( in_array( $type, array( 'global', 'digitalisimo-global' ), true ) || ! self::widget( $type ) || self::is_atomic( self::widget( $type ) ) ) {
+			return $node['settings'] ?? array();
+		}
+		$memo = md5( $type . '|' . wp_json_encode( $was ) );
+		if ( ! isset( $seen[ $memo ] ) ) {
+			$now = $was;
+			try {
+				$element = self::plugin()->elements_manager->create_element_instance( array( 'settings' => $was, 'elements' => array() ) + $node );
+				$now     = $element && is_callable( array( $element, 'get_data' ) ) ? $element->get_data( 'settings' ) : $was;
+			} catch ( \Throwable $e ) {
+				$now = $was;
+			}
+			$seen          = array_slice( $seen, -200, null, true );
+			$seen[ $memo ] = is_array( $now ) && self::hash( $now ) !== self::hash( $was ) ? $now : null;
+		}
+		return null === ( $seen[ $memo ] ?? null ) ? ( $node['settings'] ?? array() ) : $seen[ $memo ];
+	}
+
+	/**
+	 * Unos ajustes que el constructor no va a conservar tal cual (una versión anterior los traduce a otra cosa al guardar):
+	 * el error que lo dice ANTES de escribir, o ''. Sin esto el cambio se confirmaba y quedaba otro ajuste, o ninguno.
+	 */
+	private static function not_kept( array $node, $widget, array $controls ) {
+		$want = (array) $node['settings'];
+		$back = (array) self::loaded_settings( $node );
+		$lost = array();
+		foreach ( array_unique( array_merge( array_keys( $want ), array_keys( $back ) ) ) as $key ) {
+			if ( array_key_exists( $key, $want ) !== array_key_exists( $key, $back ) || self::hash( $want[ $key ] ?? null ) !== self::hash( $back[ $key ] ?? null ) ) {
+				$label  = trim( wp_strip_all_tags( (string) ( $controls[ $key ]['label'] ?? '' ) ) );
+				$lost[] = '' !== $label ? '«' . self::clip( $label, 40 ) . '» (' . $key . ')' : (string) $key;
+			}
+		}
+		if ( ! $lost ) {
+			return '';
+		}
+		$now = self::current_version( $widget );
+		return 'Esa pieza es de una versión anterior y el constructor traduce sus ajustes al guardarla: no conservaría ' . self::join( array_slice( $lost, 0, 6 ) ) . '. No cambié nada. ' . ( '' !== $now ? 'Con la versión actual (' . $now . ') sí se puede: agrega una y quita ésta.' : 'Prueba sin ese ajuste.' );
+	}
+
+	/** El widget que hoy se ofrece en el panel en lugar de uno que se conserva sólo para páginas ya hechas, o ''. */
+	private static function current_version( $widget ) {
+		if ( ! is_object( $widget ) || ! method_exists( $widget, 'show_in_panel' ) || $widget->show_in_panel() ) {
+			return '';
+		}
+		static $shown = array(), $count = 0;
+		$types = (array) self::plugin()->widgets_manager->get_widget_types();
+		if ( count( $types ) !== $count ) {
+			$count = count( $types );
+			$shown = array();
+			foreach ( $types as $type => $one ) {
+				if ( is_object( $one ) && ( ! method_exists( $one, 'show_in_panel' ) || $one->show_in_panel() ) ) {
+					// Una clase que sirve a varios tipos no dice cuál.
+					$shown[ get_class( $one ) ] = isset( $shown[ get_class( $one ) ] ) ? '' : (string) $type;
+				}
+			}
+			$shown = array_filter( $shown, 'strlen' );
+		}
+		for ( $class = get_parent_class( $widget ); $class; $class = get_parent_class( $class ) ) {
+			if ( isset( $shown[ $class ] ) ) {
+				return (string) Digitalisimo_AI_Assistant_Tools::marca_out( $shown[ $class ] );
+			}
+		}
+		return '';
 	}
 
 	/**
@@ -736,9 +827,12 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		return $value;
 	}
 
-	/** La huella de un elemento (con lo que tiene dentro) o de unos ajustes. */
+	/**
+	 * La huella de un elemento (con lo que tiene dentro) o de unos ajustes, sin lo que el constructor acomoda (canon()): un
+	 * widget de antes traduce sus ajustes en cada guardado y los deja en otro orden, y eso no es que alguien lo cambiara.
+	 */
 	private static function hash( $value ) {
-		return md5( (string) wp_json_encode( $value ) );
+		return md5( (string) wp_json_encode( self::canon( $value ) ) );
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -918,6 +1012,10 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		if ( $route ) {
 			$out['mejor_con'] = $route[1];
 		}
+		$now = self::current_version( $widget );
+		if ( '' !== $now ) {
+			$out['version_actual'] = $now;
+		}
 		$fields = isset( $controls['wp'] ) ? self::wp_fields( $widget ) : null;
 		if ( $fields ) {
 			$out['campos_de_wp'] = $fields;
@@ -1039,7 +1137,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 				continue;
 			}
 			$counts[ $label ] = ( $counts[ $label ] ?? 0 ) + 1;
-			$rows[]           = array( $label, (string) Digitalisimo_AI_Assistant_Tools::marca_out( $type ) . ' · ' . self::clip( $title, 50 ) . ( $words ? ' · ' . self::clip( implode( ', ', $words ), 60 ) : '' ) . ( $shown ? '' : ' · (oculto en el panel)' ) . ( self::route( $type ) ? ' · para ponerlo: ' . self::route( $type )[0] : '' ) );
+			$rows[]           = array( $label, (string) Digitalisimo_AI_Assistant_Tools::marca_out( $type ) . ' · ' . self::clip( $title, 50 ) . ( $words ? ' · ' . self::clip( implode( ', ', $words ), 60 ) : '' ) . ( $shown ? '' : ( '' !== self::current_version( $widget ) ? ' · (versión anterior de ' . self::current_version( $widget ) . ')' : ' · (oculto en el panel)' ) ) . ( self::route( $type ) ? ' · para ponerlo: ' . self::route( $type )[0] : '' ) );
 		}
 		usort(
 			$rows,
@@ -1298,6 +1396,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			wp_set_current_user( 0 );
 			$element->print_element();
 			$html = (string) ob_get_clean();
+			$says = self::is_blank( $html ) ? self::own_words( $node, $user ) : '';
 		} catch ( \Throwable $e ) {
 			while ( ob_get_level() > $level ) {
 				ob_end_clean();
@@ -1309,13 +1408,49 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			}
 			$back();
 		}
-		// Sólo su contenido: la envoltura (`elementor-widget-container`) sale siempre.
-		$inner = (string) preg_replace( '#<(script|style)\b.*?</\1>#is', '', $html );
-		$text  = trim( wp_strip_all_tags( $inner ) );
-		if ( '' === $text && ! preg_match( '#<(img|svg|video|audio|iframe|canvas|form|input|select|textarea|button|picture|lottie-player|hr|i)\b#i', $inner ) && ! preg_match( '#<[a-z0-9-]+[^>]*\s(style|data-settings|data-[a-z-]+)=#i', (string) preg_replace( '#^\s*<div[^>]*>\s*(<div class="elementor-widget-container">)?#', '', $inner ) ) ) {
-			return 'Con estos ajustes sale vacío (nada que se vea): le falta contenido o depende de la página donde se muestra.';
+		if ( self::is_blank( $html ) ) {
+			return 'Con estos ajustes sale vacío (nada que se vea): le falta contenido o depende de la página donde se muestra.' . ( '' !== $says ? ' El widget le dice a quien lo edita: «' . $says . '».' : '' );
 		}
 		return '';
+	}
+
+	/** ¿Ese HTML no tiene nada que se vea? Sólo su contenido: la envoltura (`elementor-widget-container`) sale siempre. */
+	private static function is_blank( $html ) {
+		$inner = (string) preg_replace( '#<(script|style)\b.*?</\1>#is', '', (string) $html );
+		$text  = trim( wp_strip_all_tags( $inner ) );
+		return '' === $text && ! preg_match( '#<(img|svg|video|audio|iframe|canvas|form|input|select|textarea|button|picture|lottie-player|hr|i)\b#i', $inner ) && ! preg_match( '#<[a-z0-9-]+[^>]*\s(style|data-settings|data-[a-z-]+)=#i', (string) preg_replace( '#^\s*<div[^>]*>\s*(<div class="elementor-widget-container">)?#', '', $inner ) );
+	}
+
+	/**
+	 * Lo que el propio widget le explica a quien lo edita cuando no saca nada («Indica un Place ID válido…»), o ''. Se
+	 * pinta otra vez como la persona y en modo de edición, que es donde los widgets ponen ese aviso.
+	 */
+	private static function own_words( array $node, $user ) {
+		$plugin = self::plugin();
+		$editor = isset( $plugin->editor ) && method_exists( $plugin->editor, 'set_edit_mode' ) && method_exists( $plugin->editor, 'is_edit_mode' ) ? $plugin->editor : null;
+		$was    = $editor ? $editor->is_edit_mode() : false;
+		$level  = ob_get_level();
+		$text   = '';
+		try {
+			wp_set_current_user( (int) $user );
+			if ( $editor ) {
+				$editor->set_edit_mode( true );
+			}
+			ob_start();
+			$plugin->elements_manager->create_element_instance( $node )->print_element();
+			$text = (string) preg_replace( '#<(script|style)\b.*?</\1>#is', '', (string) ob_get_clean() );
+		} catch ( \Throwable $e ) {
+			$text = '';
+		} finally {
+			while ( ob_get_level() > $level ) {
+				ob_end_clean();
+			}
+			if ( $editor ) {
+				$editor->set_edit_mode( $was );
+			}
+			wp_set_current_user( 0 );
+		}
+		return self::clip( trim( (string) preg_replace( '/\s+/u', ' ', wp_strip_all_tags( $text ) ) ), 160 );
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -1573,8 +1708,10 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		if ( ! is_array( $wanted ) ) {
 			return self::error( 'settings', 'settings va como un objeto {clave: valor}.' );
 		}
-		$fonts   = self::own_fonts( $wanted, $controls, array() );
-		$checked = Digitalisimo_AI_Widget_Schema::validate( self::with_fonts( $wanted, $fonts ), $controls, array() ) + array( 'fonts' => $fonts );
+		// Lo que una versión anterior trae ya puesto al crearse (vacío en los demás): encima va lo pedido.
+		$base    = self::loaded_settings( array( 'id' => 'nuevo00', 'elType' => 'widget', 'widgetType' => (string) $widget->get_name(), 'settings' => array(), 'elements' => array(), 'isInner' => false ) );
+		$fonts   = self::own_fonts( $wanted, $controls, $base );
+		$checked = Digitalisimo_AI_Widget_Schema::validate( self::with_fonts( $wanted, $fonts ), $controls, $base ) + array( 'fonts' => $fonts );
 		if ( $checked['errors'] ) {
 			return self::error( 'invalid_settings', self::errors_text( $checked['errors'], (string) $widget->get_name() ) );
 		}
@@ -1594,6 +1731,10 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		$made[]   = $id;
 		$settings = self::with_item_ids( $checked['settings'], $controls );
 		$node     = array( 'id' => $id, 'elType' => 'widget', 'widgetType' => (string) $widget->get_name(), 'settings' => $settings, 'elements' => self::default_children( $widget, $plan['tree'], $made ), 'isInner' => false );
+		$lost = self::not_kept( $node, $widget, $controls );
+		if ( '' !== $lost ) {
+			return self::error( 'not_kept', $lost, 422 );
+		}
 		// Un widget con contenedores dentro (pestañas, acordeón): uno por cada elemento de su lista.
 		$kids = self::nested_children( $widget, $controls, array( 'settings' => array() ) + $node, $settings, $plan['tree'], $made, false );
 		if ( is_array( $kids ) ) {
@@ -1619,6 +1760,10 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		if ( $route && ! is_wp_error( $plan ) ) {
 			// Para el modelo (va en el resultado, no en la tarjeta de la persona).
 			$plan['notes'][] = $route[1];
+		}
+		$now = self::current_version( $widget );
+		if ( '' !== $now && ! is_wp_error( $plan ) ) {
+			$plan['notes'][] = 'Ésta es la versión anterior de «' . $now . '», que se conserva para páginas ya hechas: para una pieza nueva usa ésa.';
 		}
 		return $plan;
 	}
@@ -1657,6 +1802,10 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		}
 		$node             = $plan['node'];
 		$node['settings'] = $checked['settings'];
+		$lost             = self::not_kept( $node, $widget, $controls );
+		if ( '' !== $lost ) {
+			return self::error( 'not_kept', $lost, 422 );
+		}
 		$expect           = array( 'settings' => array( $plan['element'] => $checked['changed'] ) );
 		$made             = array();
 		$kids             = self::nested_children( $widget, $controls, $plan['node'], $checked['settings'], $plan['tree'], $made, true );
@@ -2053,6 +2202,12 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 				}
 				$out['ajustes'] = count( $plan['changed'] );
 			}
+			// Y el resto de la página: lo que el constructor haya acomodado en otras piezas también se dice.
+			$rest = self::diff( $plan['after'], $saved );
+			$rest = array_diff( array_unique( array_merge( $rest['added'], $rest['removed'], $rest['moved'], $rest['other'], array_map( 'strval', array_keys( $rest['settings'] ) ) ) ), array( (string) $plan['element'], (string) ( $plan['piece'] ?? '' ) ) );
+			if ( $rest ) {
+				$warn[] = 'Al guardar, el constructor acomodó también ' . self::count_words( count( $rest ), 'pieza', 'piezas' ) . ' de la página: revísala en la vista previa antes de publicar.';
+			}
 			self::update_entry( $id, $extra );
 			if ( 'add' === $action ) {
 				$out['widget_type'] = (string) Digitalisimo_AI_Assistant_Tools::marca_out( $plan['widget'] );
@@ -2218,7 +2373,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 				return $saved;
 			}
 			$out = array( 'ok' => true, 'donde' => (string) $entry['where'], 'nota' => 'Quedó como estaba antes de ese cambio.' );
-			if ( self::hash( self::canon( $saved ) ) !== self::hash( self::canon( $fresh['after'] ) ) ) {
+			if ( self::hash( $saved ) !== self::hash( $fresh['after'] ) ) {
 				$out['avisos'] = array( 'Al guardar, el constructor dejó algo distinto de como estaba: revísalo en la vista previa.' );
 			}
 			if ( in_array( (string) $post->post_status, array( 'publish', 'private' ), true ) ) {

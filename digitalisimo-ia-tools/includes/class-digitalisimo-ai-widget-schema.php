@@ -81,13 +81,54 @@ final class Digitalisimo_AI_Widget_Schema {
 		if ( ! is_object( $widget ) || ! method_exists( $widget, 'get_controls' ) ) {
 			return $out;
 		}
-		foreach ( (array) $widget->get_controls() as $name => $control ) {
+		foreach ( self::admin_controls( $widget ) as $name => $control ) {
 			if ( is_array( $control ) ) {
 				$key         = (string) ( $control['name'] ?? $name );
 				$out[ $key ] = self::normal( array( 'name' => $key ) + $control );
 			}
 		}
 		return self::with_devices( $out );
+	}
+
+	/**
+	 * Los controles como los registra el editor. El Asistente y el MCP llegan por REST, donde `is_admin()` es falso, y hay
+	 * widgets que sólo arman ahí la lista de sus opciones (las plantillas de un panel lateral): sin esto salía vacía y la
+	 * herramienta decía «este sitio no tiene ninguna». Si ya estaban registrados en esta petición, se registran otra vez.
+	 */
+	private static function admin_controls( $widget ) {
+		if ( ! function_exists( 'is_admin' ) || is_admin() ) {
+			return (array) $widget->get_controls();
+		}
+		$had    = array_key_exists( 'current_screen', $GLOBALS );
+		$screen = $GLOBALS['current_screen'] ?? null;
+		$plugin = class_exists( '\\Elementor\\Plugin' ) ? \Elementor\Plugin::$instance : null;
+		// phpcs:disable WordPress.WP.GlobalVariablesOverride.Prohibited -- se devuelve en cuanto se leen los controles.
+		$GLOBALS['current_screen'] = new class() {
+			public $id        = 'post';
+			public $base      = 'post';
+			public $action    = '';
+			public $post_type = 'page';
+			public $taxonomy  = '';
+			public function in_admin( $admin = null ) {
+				return empty( $admin ) || 'site' === $admin;
+			}
+			public function is_block_editor( $set = null ) {
+				return false;
+			}
+		};
+		try {
+			if ( $plugin && isset( $plugin->controls_manager ) && method_exists( $plugin->controls_manager, 'delete_stack' ) && method_exists( $widget, 'get_unique_name' ) ) {
+				$plugin->controls_manager->delete_stack( $widget );
+			}
+			return (array) $widget->get_controls();
+		} finally {
+			if ( $had ) {
+				$GLOBALS['current_screen'] = $screen;
+			} else {
+				unset( $GLOBALS['current_screen'] );
+			}
+		}
+		// phpcs:enable
 	}
 
 	/**

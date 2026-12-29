@@ -85,7 +85,7 @@ function get_transient( $k ) { return $GLOBALS['transients'][ $k ] ?? false; }
 function set_transient( $k, $v, $ttl = 0 ) { $GLOBALS['transients'][ $k ] = $v; return true; }
 function delete_transient( $k ) { unset( $GLOBALS['transients'][ $k ] ); return true; }
 function esc_attr( $t ) { return htmlspecialchars( (string) $t, ENT_QUOTES ); }
-function is_admin() { return ! empty( $GLOBALS['is_admin'] ); }
+function is_admin() { return isset( $GLOBALS['current_screen'] ) ? $GLOBALS['current_screen']->in_admin() : ! empty( $GLOBALS['is_admin'] ); }
 function esc_html( $t ) { return htmlspecialchars( (string) $t, ENT_QUOTES ); }
 function rest_authorization_required_code() { return is_user_logged_in() ? 403 : 401; }
 function rest_ensure_response( $d ) { return $d instanceof WP_REST_Response ? $d : new WP_REST_Response( $d ); }
