@@ -496,6 +496,42 @@ final class Digitalisimo_AI_Classic_Style {
 	}
 
 	/**
+	 * Lo mismo para quien manda los ajustes por su clave (`digitalisimo-ia/page-widgets`): si se pide un campo de una
+	 * tipografía que hoy es la del sitio, el constructor no lo aplicaría. Devuelve lo que hay que mandar además para que
+	 * cuente: el grupo en propio y sus demás campos como están en el sitio. Nada si el grupo ya es propio o si el mismo
+	 * cambio dice qué tipografía usar.
+	 *
+	 * @return array Clave => valor (con `__globals__` a null para la que se suelta).
+	 */
+	public static function own_fonts( array $wanted, array $controls, array $current ) {
+		$out = array();
+		foreach ( $wanted as $key => $value ) {
+			$control = $controls[ $key ] ?? null;
+			$prefix  = is_array( $control ) && 'typography' === ( $control['groupType'] ?? '' ) ? (string) ( $control['groupPrefix'] ?? '' ) : '';
+			$switch  = $prefix . 'typography';
+			if ( '' === $prefix || null === $value || $key === $switch || ! isset( $controls[ $switch ] ) || array_key_exists( $switch, $wanted ) || ! empty( $wanted['__globals__'][ $switch ] ) || isset( $out[ $switch ] ) ) {
+				continue;
+			}
+			$linked = ! empty( $current['__globals__'][ $switch ] );
+			if ( ! $linked && ! empty( $current[ $switch ] ) ) {
+				continue;
+			}
+			$after = $current;
+			self::own_font( $after, $prefix, $controls );
+			foreach ( $after as $name => $copied ) {
+				if ( '__globals__' !== $name && ! array_key_exists( $name, $current ) && ! array_key_exists( $name, $wanted ) ) {
+					$out[ $name ] = $copied;
+				}
+			}
+			$out[ $switch ] = 'custom';
+			if ( $linked ) {
+				$out['__globals__'][ $switch ] = null;
+			}
+		}
+		return $out;
+	}
+
+	/**
 	 * El valor en la forma que guarda el constructor, comprobado contra el control.
 	 *
 	 * @return array|WP_Error `value` (null: como de fábrica) y `global` (la referencia a un color del sitio, o '').

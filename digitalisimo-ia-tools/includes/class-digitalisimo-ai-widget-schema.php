@@ -487,15 +487,17 @@ final class Digitalisimo_AI_Widget_Schema {
 	 *
 	 * @param array $settings Lo que se pide: clave => valor (null quita la clave); `__globals__` y `__dynamic__`, por clave.
 	 * @param array $current  Los ajustes actuales del elemento.
-	 * @return array{settings: array, errors: string[], changed: string[], unknown: string[]} Los ajustes que quedarían
-	 *               (los actuales con lo pedido encima), los errores, las claves que cambian y los tipos de control que
-	 *               no se conocen (se guardan tal cual).
+	 * @return array{settings: array, errors: string[], changed: string[], unknown: string[], freed: string[]} Los ajustes
+	 *               que quedarían (los actuales con lo pedido encima), los errores, las claves que cambian, los tipos de
+	 *               control que no se conocen (se guardan tal cual) y las claves que dejan de seguir un color del sitio o
+	 *               un dato automático porque ahora llevan valor propio.
 	 */
 	public static function validate( array $settings, array $controls, array $current = array() ) {
 		$out     = $current;
 		$errors  = array();
 		$changed = array();
 		$unknown = array();
+		$freed   = array();
 		$keys    = array_keys( array_filter( $controls, function ( $c ) { return ! self::is_ui( $c ); } ) );
 		foreach ( $settings as $key => $value ) {
 			$key = (string) $key;
@@ -543,8 +545,20 @@ final class Digitalisimo_AI_Widget_Schema {
 				$changed[] = $key;
 			}
 			$out[ $key ] = $done['value'];
+			// Un color o una tipografía del sitio, o un dato automático, mandan sobre el valor propio: si se quedan, el
+			// cambio se guarda y no se ve. Se sueltan, salvo que el mismo cambio los pida.
+			foreach ( array( '__globals__', '__dynamic__' ) as $map ) {
+				if ( isset( $out[ $map ] ) && is_array( $out[ $map ] ) && ! empty( $out[ $map ][ $key ] ) && empty( $settings[ $map ][ $key ] ) ) {
+					unset( $out[ $map ][ $key ] );
+					if ( ! $out[ $map ] ) {
+						unset( $out[ $map ] );
+					}
+					$changed[] = $map;
+					$freed[]   = $key;
+				}
+			}
 		}
-		return array( 'settings' => $out, 'errors' => $errors, 'changed' => array_values( array_unique( $changed ) ), 'unknown' => array_keys( $unknown ) );
+		return array( 'settings' => $out, 'errors' => $errors, 'changed' => array_values( array_unique( $changed ) ), 'unknown' => array_keys( $unknown ), 'freed' => $freed );
 	}
 
 	/**

@@ -910,6 +910,10 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		if ( $needs['missing'] || $needs['notes'] ) {
 			$out['necesita'] = array_merge( $needs['missing'], $needs['notes'] );
 		}
+		$note = null === $values ? '' : self::menu_note( $at['node'], $values );
+		if ( '' !== $note ) {
+			$out['menu'] = $note;
+		}
 		$route = self::route( (string) $widget->get_name() );
 		if ( $route ) {
 			$out['mejor_con'] = $route[1];
@@ -1550,7 +1554,8 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		if ( ! is_array( $wanted ) ) {
 			return self::error( 'settings', 'settings va como un objeto {clave: valor}.' );
 		}
-		$checked = Digitalisimo_AI_Widget_Schema::validate( $wanted, $controls, array() );
+		$fonts   = self::own_fonts( $wanted, $controls, array() );
+		$checked = Digitalisimo_AI_Widget_Schema::validate( self::with_fonts( $wanted, $fonts ), $controls, array() ) + array( 'fonts' => $fonts );
 		if ( $checked['errors'] ) {
 			return self::error( 'invalid_settings', self::errors_text( $checked['errors'], (string) $widget->get_name() ) );
 		}
@@ -1617,7 +1622,8 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			// El formulario de un widget de WordPress es un solo ajuste: los campos que no se nombran se quedan como están.
 			$wanted['wp'] = array_merge( $current['wp'], $asked_wp );
 		}
-		$checked = Digitalisimo_AI_Widget_Schema::validate( self::keep_item_ids( $wanted, $controls, $current ), $controls, $current );
+		$fonts   = self::own_fonts( $wanted, $controls, $current );
+		$checked = Digitalisimo_AI_Widget_Schema::validate( self::with_fonts( self::keep_item_ids( $wanted, $controls, $current ), $fonts ), $controls, $current ) + array( 'fonts' => $fonts );
 		if ( $checked['errors'] ) {
 			return self::error( 'invalid_settings', self::errors_text( $checked['errors'], $plan['widget'] ) );
 		}
@@ -1654,6 +1660,27 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		return self::with_checks( $plan, $checked, $controls, $warns );
 	}
 
+	/** Lo que hay que mandar además para que un cambio de letra se vea (Digitalisimo_AI_Classic_Style::own_fonts()). */
+	private static function own_fonts( array $wanted, array $controls, array $current ) {
+		return class_exists( 'Digitalisimo_AI_Classic_Style' ) ? Digitalisimo_AI_Classic_Style::own_fonts( $wanted, $controls, $current ) : array();
+	}
+
+	private static function with_fonts( array $wanted, array $fonts ) {
+		if ( isset( $fonts['__globals__'] ) && is_array( $wanted['__globals__'] ?? null ) ) {
+			$wanted['__globals__'] += $fonts['__globals__'];
+		}
+		return $wanted + $fonts;
+	}
+
+	/** Cuánto ocupa un menú horizontal en una línea con esos ajustes (para el modelo), o ''. */
+	private static function menu_note( array $node, array $settings ) {
+		if ( ! class_exists( 'Digitalisimo_AI_Classic_Style' ) || 'nav-menu' !== Digitalisimo_AI_Classic_Style::type( $node ) ) {
+			return '';
+		}
+		$fields = Digitalisimo_AI_Classic_Style::fields( $node );
+		return is_wp_error( $fields ) ? '' : Digitalisimo_AI_Classic_Style::menu_note( $node, $settings, $fields );
+	}
+
 	/**
 	 * Lo que se avisa de unos ajustes ya validados. `warns` es para la persona (va en la tarjeta); `notes`, para quien
 	 * llama: los que su condición esconde y los tipos de control que no se pudieron validar.
@@ -1680,6 +1707,18 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 				$label   = trim( wp_strip_all_tags( (string) ( $controls[ $base[0] ]['label'] ?? $base[0] ) ) ) . ' (' . ( $screens[ $base[1] ] ?? $base[1] ) . ')';
 			}
 			$plan['labels'][ $key ] = $label;
+		}
+		$plan['fonts'] = array_diff( array_keys( (array) ( $checked['fonts'] ?? array() ) ), array( '__globals__' ) );
+		if ( $plan['fonts'] && ! empty( $plan['at'] ) ) {
+			$warns[] = 'Esa letra deja de seguir la tipografía de tu sitio: lo que no cambia queda como está hoy.';
+		}
+		if ( ! empty( $checked['freed'] ) ) {
+			$names   = array_map( function ( $key ) use ( $controls ) { return '«' . self::clip( trim( wp_strip_all_tags( (string) ( $controls[ $key ]['label'] ?? $key ) ) ), 40 ) . '»'; }, array_slice( array_values( array_unique( $checked['freed'] ) ), 0, 4 ) );
+			$warns[] = self::join( $names, ' y ' ) . ( count( $names ) > 1 ? ' dejan' : ' deja' ) . ' de tomar su valor del sitio y queda' . ( count( $names ) > 1 ? 'n' : '' ) . ' fijo.';
+		}
+		$note = self::menu_note( (array) $plan['node'], $checked['settings'] );
+		if ( '' !== $note ) {
+			$notes[] = $note;
 		}
 		$plan['notes'] = array_values( array_unique( $notes ) );
 		$plan['warns'] = array_values( array_unique( $warns ) );
@@ -2294,6 +2333,13 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 	/** «Título: «Hola», Columnas: «3»»: cada ajuste que cambia, con su nombre del panel. */
 	private static function settings_words( array $plan, array $keys ) {
 		$parts = array();
+		$keys  = array_diff( $keys, (array) ( $plan['fonts'] ?? array() ) );
+		if ( $plan['fonts'] ?? array() ) {
+			// Lo único que se soltó fue la tipografía del sitio: lo dice el aviso.
+			$had  = (array) ( $plan['node']['settings']['__globals__'] ?? array() );
+			$has  = (array) ( $plan['settings']['__globals__'] ?? array() );
+			$keys = array_diff_key( $had, $has ) && ! array_diff( array_diff( array_keys( $had ), array_keys( $has ) ), $plan['fonts'] ) && ! array_diff_assoc( $has, $had ) ? array_diff( $keys, array( '__globals__' ) ) : $keys;
+		}
 		foreach ( $keys as $key ) {
 			$key = (string) $key;
 			if ( '__globals__' === $key || '__dynamic__' === $key ) {

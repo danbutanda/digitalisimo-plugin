@@ -26,14 +26,16 @@
  *   W12 permisos: sin `edit_post`, sin permiso de diseño, página que no es del constructor; el prefijo de sus errores
  *       está en NOT_APPLIED_PREFIXES y ningún 4xx sale después de escribir.
  *   W13 un widget con su propia herramienta (dynamic-list); W14 los de WordPress puestos con el constructor (`wp`);
- *   W15 los que muestran lo de otro complemento, los globales y la prueba de pintado como visitante.
+ *   W15 los que muestran lo de otro complemento, los globales y la prueba de pintado como visitante;
+ *   W16 «el menú del encabezado en una sola línea» con 11 enlaces: en la plantilla del encabezado, con los ajustes del
+ *       menú y nada de CSS; y un valor propio que un color, una tipografía o un dato del sitio taparían, se ve.
  * Falla con el código de main 3ea26843 (IA Tools 1.0.113): la herramienta no existe. Uso: php tests/ia-assistant-widgets-pagina.php
  */
 $tool = 'page-widgets';
 require __DIR__ . '/ia-assistant-agent/cambios.php';
 require __DIR__ . '/ia-assistant-agent/elementor-clasico.php';
 require __DIR__ . '/ia-assistant-agent/elementor-widgets.php';
-foreach ( array( 'classic-content', 'confirm' ) as $part ) {
+foreach ( array( 'classic-content', 'classic-style', 'confirm' ) as $part ) {
 	$file = dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai-' . $part . '.php';
 	if ( file_exists( $file ) ) require_once $file;
 }
@@ -625,5 +627,65 @@ $ev = t_ask( $NAME, array( 'action' => 'add', 'post_id' => $inicio, 'widget_type
 check( false !== strpos( (string) ( t_card( $ev )['text'] ?? '' ), 'sale vacío' ), 'W15: lo que sólo ve quien administra no cuenta: se prueba como visitante: ' . ( t_card( $ev )['text'] ?? 'sin tarjeta' ) );
 check( $me === get_current_user_id() && 'el de antes' === $GLOBALS['product'], 'W15: y al terminar vuelven el usuario y el producto que había' );
 unset( $GLOBALS['product'] );
+
+/* ---------------- W16: «el menú del encabezado en una sola línea», con 11 enlaces ---------------- */
+// Los ajustes son los del menú propio (modules/digitalisimo-navigation/widgets/class-nav-menu.php); el HTML real lleva
+// `.digi-nav__list`, no `.menu`: una regla de CSS con clases supuestas no hace nada.
+$px  = array( 'size_units' => array( 'px', 'em', 'rem' ), 'is_responsive' => true, 'responsive' => array(), 'default' => array( 'unit' => 'px', 'size' => '', 'sizes' => array() ) );
+$tip = array( 'groupPrefix' => 'menu_typography_', 'groupType' => 'typography', 'section' => 'section_estilo', 'condition' => array( 'menu_typography_typography!' => '' ) );
+$nav = array(
+	'section_layout'               => $c( 'section_layout', 'section', 'content', array( 'label' => 'Diseño' ) ),
+	'menu'                         => $c( 'menu', 'select', 'content', array( 'label' => 'Menú', 'options' => array( 'principal' => 'Principal' ), 'default' => 'principal', 'section' => 'section_layout' ) ),
+	'layout'                       => $c( 'layout', 'select', 'content', array( 'label' => 'Disposición', 'options' => array( 'horizontal' => 'Horizontal', 'vertical' => 'Vertical' ), 'default' => 'horizontal', 'section' => 'section_layout' ) ),
+	'menu_nowrap'                  => $c( 'menu_nowrap', 'switcher', 'content', array( 'label' => 'Una sola línea', 'return_value' => 'nowrap', 'default' => '', 'condition' => array( 'layout' => 'horizontal' ), 'section' => 'section_layout' ) ),
+	'section_estilo'               => $c( 'section_estilo', 'section', 'style', array( 'label' => 'Menú principal' ) ),
+	'menu_typography_typography'   => $c( 'menu_typography_typography', 'popover_toggle', 'style', array( 'label' => 'Tipografía', 'return_value' => 'custom', 'global' => array( 'default' => 'globals/typography?id=primary' ), 'groupPrefix' => 'menu_typography_', 'groupType' => 'typography', 'section' => 'section_estilo' ) ),
+	'menu_typography_font_family'  => $c( 'menu_typography_font_family', 'font', 'style', $tip + array( 'label' => 'Familia' ) ),
+	'menu_typography_font_weight'  => $c( 'menu_typography_font_weight', 'select', 'style', $tip + array( 'label' => 'Grosor', 'options' => array( '' => 'x', '400' => 'x', '700' => 'x' ) ) ),
+	'menu_typography_font_size'    => $c( 'menu_typography_font_size', 'slider', 'style', $tip + $px + array( 'label' => 'Tamaño' ) ),
+	'color_menu_item'              => $c( 'color_menu_item', 'color', 'style', array( 'label' => 'Color del texto', 'section' => 'section_estilo', 'global' => array( 'default' => 'globals/colors?id=text' ) ) ),
+	'padding_horizontal_menu_item' => $c( 'padding_horizontal_menu_item', 'slider', 'style', $px + array( 'label' => 'Relleno horizontal', 'section' => 'section_estilo' ) ),
+	'menu_space_between'           => $c( 'menu_space_between', 'slider', 'style', $px + array( 'label' => 'Separación', 'section' => 'section_estilo' ) ),
+);
+foreach ( array( 'menu_typography_font_size', 'padding_horizontal_menu_item', 'menu_space_between' ) as $key ) {
+	foreach ( array( 'tablet', 'mobile' ) as $screen ) {
+		$nav[ $key . '_' . $screen ] = array( 'name' => $key . '_' . $screen, 'responsive' => array( 'max' => $screen ), 'default' => array( 'unit' => 'px', 'size' => '', 'sizes' => array() ) ) + $nav[ $key ];
+	}
+}
+digi_pw_widget( 'digitalisimo-nav-menu', 'Menú de navegación', $adv + $nav, array( 'categories' => array( 'theme-elements' ) ) );
+add_filter( 'digitalisimo_ai_classic_style_site', function () {
+	return array(
+		'colors' => array( 'text' => array( 'nombre' => 'Texto', 'color' => '#222222' ) ),
+		'fonts'  => array( 'primary' => array( '_id' => 'primary', 'typography_typography' => 'custom', 'typography_font_family' => 'Lato', 'typography_font_size' => array( 'unit' => 'px', 'size' => 18, 'sizes' => array() ), 'typography_font_weight' => '700' ) ),
+	);
+} );
+$GLOBALS['menu_items']['principal'] = array_map( function ( $t ) { return (object) array( 'title' => $t, 'menu_item_parent' => 0 ); }, array( 'Inicio', 'Tornillería', 'Pinturas', 'Herramientas', 'Plomería', 'Electricidad', 'Jardín', 'Ofertas', 'Sucursales', 'Nosotros', 'Contacto' ) );
+$head = w_page( 'Encabezado', array( $C( 'hdr0001', array( $W( 'log0001', 'heading', array( 'title' => 'Ferretería La Esquina' ) ), $W( 'nav0001', 'digitalisimo-nav-menu', array( 'menu' => 'principal', 'layout' => 'horizontal', '__globals__' => array( 'menu_typography_typography' => 'globals/typography?id=primary', 'color_menu_item' => 'globals/colors?id=text' ) ) ) ) ) ), 'publish', 'elementor_library' );
+$GLOBALS['meta'][ $head ]['_elementor_template_type'] = 'header';
+$got = $run( array( 'action' => 'get', 'post_id' => $head, 'element_id' => 'nav0001', 'section' => 'section_layout' ) );
+check( is_array( $got ) && false !== strpos( (string) ( $got['menu'] ?? '' ), 'los 11 enlaces' ) && false !== strpos( json_encode( $got['controles'] ), 'menu_nowrap' ) && false !== strpos( (string) $got['donde'], 'la cabecera' ), 'W16: al leer el menú del encabezado, su ajuste de una sola línea y cuánto ocupan los 11 enlaces: ' . w_msg( $got ) );
+$was  = w_raw( $head );
+$sets = array( 'menu_nowrap' => 'nowrap', 'menu_typography_font_size' => array( 'size' => 13, 'unit' => 'px' ), 'padding_horizontal_menu_item' => array( 'size' => 8, 'unit' => 'px' ), 'menu_space_between' => array( 'size' => 4, 'unit' => 'px' ), 'menu_typography_font_size_mobile' => array( 'size' => 16, 'unit' => 'px' ) );
+$ev   = t_ask( $NAME, array( 'action' => 'configure', 'post_id' => $head, 'element_id' => 'nav0001', 'settings' => $sets ), 'el menú de arriba en una sola línea' );
+$text = (string) ( t_card( $ev )['text'] ?? '' );
+check( false !== strpos( $text, 'la cabecera «Encabezado»' ) && false !== strpos( $text, 'Una sola línea' ) && false !== strpos( $text, 'todo tu sitio' ) && false !== strpos( $text, 'Tamaño (celular)' ), 'W16: la tarjeta dice qué cambia, por pantalla, y que es de todo el sitio: ' . $text );
+check( false !== strpos( $text, 'deja de seguir la tipografía' ) && false === strpos( $text, 'Lato' ) && false === strpos( $text, 'colores o tipografías' ) && $was === w_raw( $head ), 'W16: avisa que esa letra ya no sigue la del sitio, sin enumerar lo que se copia, y nada antes del sí: ' . $text );
+t_yes( $ev );
+$sent = t_sent();
+$now  = w_find( w_tree( $head ), 'nav0001' )['settings'];
+check( 'ok' === ( $sent['estado'] ?? '' ) && 'nowrap' === ( $now['menu_nowrap'] ?? '' ) && 13 === ( $now['menu_typography_font_size']['size'] ?? 0 ) && 8 === ( $now['padding_horizontal_menu_item']['size'] ?? 0 ) && 4 === ( $now['menu_space_between']['size'] ?? 0 ) && 16 === ( $now['menu_typography_font_size_mobile']['size'] ?? 0 ), 'W16: quedan los cinco ajustes, también el de celular: ' . t_json( $sent ) );
+check( 'custom' === ( $now['menu_typography_typography'] ?? '' ) && array( 'color_menu_item' => 'globals/colors?id=text' ) === ( $now['__globals__'] ?? null ) && 'Lato' === ( $now['menu_typography_font_family'] ?? '' ) && '700' === ( $now['menu_typography_font_weight'] ?? '' ), 'W16: el tamaño cuenta (la tipografía del sitio lo taparía), la familia y el grosor siguen iguales y el color sigue siendo el del sitio: ' . json_encode( $now ) );
+check( false === strpos( w_raw( $head ), 'custom_css' ) && false !== strpos( t_json( $sent ), 'los 11 enlaces' ) && false !== strpos( t_json( $sent ), 'se_ve_en_todo_el_sitio' ), 'W16: sin una línea de CSS, y el resultado dice cuánto ocupan ya los 11 enlaces: ' . t_json( $sent ) );
+t_yes( t_ask( $NAME, array( 'action' => 'undo', 'change_id' => (string) ( $sent['change_id'] ?? ( $sent['datos']['change_id'] ?? '' ) ) ), 'regrésalo' ) );
+check( $was === w_raw( $head ), 'W16: deshacer deja el encabezado idéntico' );
+$ev   = t_ask( $NAME, array( 'action' => 'configure', 'post_id' => $head, 'element_id' => 'nav0001', 'settings' => array( 'color_menu_item' => '#112233' ) ), 'el menú en azul oscuro' );
+$text = (string) ( t_card( $ev )['text'] ?? '' );
+t_yes( $ev );
+$now  = w_find( w_tree( $head ), 'nav0001' )['settings'];
+check( '#112233' === ( $now['color_menu_item'] ?? '' ) && array( 'menu_typography_typography' => 'globals/typography?id=primary' ) === ( $now['__globals__'] ?? null ) && false !== strpos( $text, '«Color del texto» deja de tomar su valor del sitio' ), 'W16: un color propio suelta el del sitio, que lo taparía, y se dice: ' . $text . ' ' . json_encode( $now ) );
+$src = (string) file_get_contents( dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai-assistant.php' );
+check( false !== strpos( $src, 'No inventes clases CSS' ) && false !== strpos( $src, 'sólo clases que de verdad salen en el HTML' ), 'W16: las instrucciones dicen que no se inventan clases de CSS' );
+$real = (string) file_get_contents( dirname( __DIR__ ) . '/digitalisimo-elements/modules/digitalisimo-navigation/widgets/class-nav-menu.php' );
+foreach ( array( "'menu_nowrap'", "'padding_horizontal_menu_item'", "'menu_space_between'", 'digi-nav__list' ) as $piece ) check( false !== strpos( $real, $piece ), 'W16: el menú real tiene ' . $piece );
 
 echo "OK: $checks comprobaciones\n";
