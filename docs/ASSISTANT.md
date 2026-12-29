@@ -1714,6 +1714,15 @@ WordPress de verdad: `tests/playground/ia-assistant-contenido.sh` (sin red ni pr
   `digitalisimo-ia/*` que cambian algo, antes de la tarjeta. Es el lugar para rechazar cualquier otro dato tapado (los
   correos), en vez de repetirlo en cada herramienta.
 
+### Tercera revisión (2026-12-29)
+
+- WordPress 7.2 devuelve los atributos de cada etiqueta por orden alfabético en `wp_kses_post()`. Toda comparación contra
+  esa salida pasa antes por `Digitalisimo_AI_Assistant_Tools::sort_attributes()`: sin eso, un enlace en otra pestaña o una
+  foto salían como «código» y `classic-content` no dejaba cambiar esos textos (también en lo ya publicado).
+- La casilla de código la decide `Digitalisimo_AI_Content_Parts::runs()` (lo que de verdad se ejecuta), no el aviso
+  general: si sale por todo, se acepta sin leer.
+- «Dónde se usa» también encuentra una dirección dentro de un JSON guardado dentro de otro JSON.
+
 ## Pendiente
 
 - «Crear mi sitio»: instalar WooCommerce desde la propia pantalla cuando se elige tienda (hoy se avisa y la tienda queda lista para cuando se active); deshacer la publicación con la copia guardada (`previous`); una página de ubicación con mapa (sin servicios de mapas externos); si PHP se corta justo después de que responde la IA de los textos, el reintento la vuelve a llamar (una consulta más); las tipografías del kit las carga el constructor como siempre (de Google Fonts, salvo que el sitio las tenga locales).

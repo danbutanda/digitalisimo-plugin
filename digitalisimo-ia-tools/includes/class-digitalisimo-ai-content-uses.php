@@ -540,7 +540,7 @@ final class Digitalisimo_AI_Content_Uses {
 		$forms = array();
 		foreach ( $roots as $root ) {
 			$json = trim( (string) wp_json_encode( $root ), '"' );
-			foreach ( array( $root, str_replace( '/', '\\/', $root ), implode( '/', array_map( 'rawurlencode', explode( '/', $root ) ) ), $json, addslashes( $json ), htmlspecialchars( $root, ENT_QUOTES, 'UTF-8' ) ) as $form ) {
+			foreach ( array( $root, str_replace( '/', '\\/', $root ), implode( '/', array_map( 'rawurlencode', explode( '/', $root ) ) ), $json, addslashes( $json ), trim( (string) wp_json_encode( $json ), '"' ), htmlspecialchars( $root, ENT_QUOTES, 'UTF-8' ) ) as $form ) {
 				$forms[ $form ] = ( '/' === $root[0] ? '' : '(?<![\w-])' ) . preg_quote( $form, '#' );
 			}
 			// Metida entera dentro de otra dirección o de una etiqueta del constructor (todo codificado, también las diagonales).

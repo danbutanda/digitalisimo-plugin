@@ -1041,12 +1041,33 @@ final class Digitalisimo_AI_Assistant_Tools {
 		return self::normalize_markup( wp_kses_post( $text ) ) !== $plain;
 	}
 
-	/** Texto comparable: entidades decodificadas, minúsculas, `<br/>` como `<br>`, comillas dobles y espacios simples. */
+	/**
+	 * Los atributos de cada etiqueta por orden alfabético: WordPress 7.2 los devuelve así, y el orden no cambia lo que hace
+	 * la etiqueta. Los repetidos se quedan todos y en su orden (manda el primero), y lo que no se entiende, tal cual.
+	 */
+	public static function sort_attributes( $text ) {
+		$one = '[^\s\/>"\'=<]++(?:\s*+=\s*+(?:"[^"]*+"|\'[^\']*+\'|[^\s"\'=<>`]++))?+';
+		$out = preg_replace_callback(
+			'#(<[a-z][a-z0-9:-]*+)((?:\s++' . $one . ')++)(\s*+/?+>)#i',
+			function ( $m ) use ( $one ) {
+				preg_match_all( '#' . $one . '#', $m[2], $found );
+				$list = $found[0];
+				$name = array_map( function ( $attr ) { return strtolower( (string) preg_replace( '/\s*=.*$/s', '', $attr ) ); }, $list );
+				array_multisort( $name, SORT_STRING, range( 0, count( $list ) - 1 ), $list );
+				return $m[1] . ' ' . implode( ' ', $list ) . $m[3];
+			},
+			(string) $text
+		);
+		return null === $out ? (string) $text : $out;
+	}
+
+	/** Texto comparable: atributos en orden, entidades decodificadas, minúsculas, `<br/>` como `<br>`, comillas dobles y espacios simples. */
 	private static function normalize_markup( $text ) {
-		$text = html_entity_decode( (string) $text, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		$text = html_entity_decode( self::sort_attributes( $text ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
 		$text = function_exists( 'mb_strtolower' ) ? mb_strtolower( $text, 'UTF-8' ) : strtolower( $text );
 		$text = (string) preg_replace( '#\s*/\s*>#', '>', $text );
 		$text = (string) preg_replace( "#=\s*'([^']*)'#", '="$1"', $text );
+		$text = (string) preg_replace( '#;\s*"#', '"', $text ); // El último «;» de un style: WordPress lo quita.
 		return trim( (string) preg_replace( '/\s+/u', ' ', $text ) );
 	}
 

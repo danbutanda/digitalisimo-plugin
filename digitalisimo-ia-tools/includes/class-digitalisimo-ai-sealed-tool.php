@@ -148,13 +148,13 @@ abstract class Digitalisimo_AI_Sealed_Tool extends Digitalisimo_AI_Change_Tool {
 	const CODE_LABEL = 'Sí, quiero poner este código en mi sitio.';
 
 	/**
-	 * Si lo que se va a guardar lleva algo que la tarjeta avisa como código (el mismo detector,
-	 * Digitalisimo_AI_Assistant_Tools::card_stats()), pide la casilla: el aviso solo no detiene a nadie, y por el MCP sin
-	 * casilla no hay segundo paso.
+	 * Si lo que se va a guardar lleva código de verdad (Digitalisimo_AI_Content_Parts::runs()), pide la casilla: el aviso
+	 * solo no detiene a nadie, y por el MCP sin casilla no hay segundo paso. No basta con que wp_kses_post() lo cambie:
+	 * también cambia fotos y enlaces normales, y una casilla que sale por todo se acepta sin leer.
 	 */
 	public static function code_card( array $card, array $input, $name ) {
 		unset( $input['action'], $input['seal'] );
-		if ( ! empty( $card['ack'] ) || empty( Digitalisimo_AI_Assistant_Tools::card_stats( $input, (string) $name )['code'] ) ) {
+		if ( ! empty( $card['ack'] ) || ! Digitalisimo_AI_Content_Parts::runs( $input ) ) {
 			return $card;
 		}
 		$card['text']      = (string) ( $card['text'] ?? '' ) . self::CODE_TEXT;

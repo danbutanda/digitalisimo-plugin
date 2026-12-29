@@ -144,4 +144,32 @@ check( $S::MASK === $S::filter( 'perrito', 'clave' ), 'C6: ante la duda, se tapa
 check( $S::masked( 'Clave: ******' ) && ! $S::masked( 'Fin ****** fin' ) && ! $S::masked( 'Clave: ******', false ), 'C6: reconoce una clave tapada con asteriscos dentro de un texto' );
 check( $S::whole( '{"api_key":"abc123def"}', 'json' ) && ! $S::whole( 'Horario. Clave: casa2020', 'text' ), 'C6: un JSON con una clave cuenta como clave; un texto que la menciona, no' );
 
+/* C7: la casilla de «código» sale por código y no por un enlace, una foto o un botón (WordPress 7.2 reordena los atributos). */
+$A = 'Digitalisimo_AI_Assistant_Tools';
+foreach ( array(
+	'un enlace en otra pestaña' => '<p>Mira el <a href="https://ejemplo.test/catalogo?a=1&b=2" target="_blank" rel="noopener">catálogo</a></p>',
+	'una foto'                  => "<img src='https://ejemplo.test/a.jpg' alt=\"Fachada\" class=\"wp-image-3\"/>",
+	'dos etiquetas'             => '<a title="uno" class="z" href="/x">m</a><br><a rel="nofollow" href="/y">n</a>',
+) as $que => $bien ) {
+	check( ! $X::runs( $bien ) && ! $A::string_needs_review( $bien ), 'C7: sin aviso ni casilla por ' . $que );
+}
+foreach ( array( '<iframe src="https://www.google.com/maps/embed?pb=1"></iframe>', '<form action="/x"><input name="a"></form>', '<style>.a{scroll-behavior:smooth}</style>', 'Mocha: $50', 'Data: 5 GB al mes', 'data:image/png;base64,xx', array( 'a' => array( 'color' => 'rojo', 'n' => 3, 'b' => true ) ) ) as $bien ) {
+	check( ! $X::runs( $bien ), 'C7: esto no es código: ' . t_json( $bien ) );
+}
+foreach ( array( '<script>a()</script>', '<!--><script>a()</script> -->', '<img alt="a>b" onerror=a()>', '<a onclick="x()" href="#" onclick="y()">v</a>', '<meta http-equiv="refresh" content="0;url=//malo.test">', '<link rel="stylesheet" href="https://malo.test/a.css">', '<style>@import url(//malo.test/a.css);</style>', 'java&#115;cript:a()', " java\tscript:a()", 'data:text/html,<b>x</b>', 'data:image/svg+xml,<svg/>', array( 'a' => array( 'url' => 'javascript:a()' ) ), array( '<script>a()</script>' => 1 ) ) as $malo ) {
+	check( $X::runs( $malo ), 'C7: esto sí pide casilla: ' . t_json( $malo ) );
+}
+foreach ( array( '<a href="/x" onclick="a()" class="b">v</a>', '<a class="b" href="javascript:a()">v</a>', '<img src="/a.jpg" src="/b.jpg" onerror="a()">', '<p class="a" class="b">x</p>' ) as $malo ) {
+	check( $A::string_needs_review( $malo ), 'C7: ordenar los atributos no esconde nada: ' . $malo );
+}
+$t0 = microtime( true );
+foreach ( array( str_repeat( '<p a="', 20000 ), '<p ' . str_repeat( 'a=b ', 60000 ), '<p ' . str_repeat( 'a = ', 60000 ) . '>' ) as $raro ) {
+	$A::string_needs_review( $raro );
+}
+check( microtime( true ) - $t0 < 6, 'C7: un HTML roto y largo no lo atora: ' . round( microtime( true ) - $t0, 1 ) );
+$carta = Digitalisimo_AI_Sealed_Tool::code_card( array( 'text' => 'Voy a poner un texto.' ), array( 'action' => 'add', 'content' => '<a href="/x" target="_blank" rel="noopener">Catálogo</a>' ), 'x' );
+check( array( 'text' => 'Voy a poner un texto.' ) === $carta, 'C7: la tarjeta de un enlace normal queda como estaba' );
+$carta = Digitalisimo_AI_Sealed_Tool::code_card( array( 'text' => 'Voy a poner un texto.' ), array( 'action' => 'add', 'content' => '<script>a()</script>' ), 'x' );
+check( ! empty( $carta['ack'] ) && false !== strpos( $carta['text'], 'código que se ejecutará' ), 'C7: la de un script sí pide la casilla' );
+
 echo "OK ia-assistant-contenido-claves: {$GLOBALS['checks']} comprobaciones\n";

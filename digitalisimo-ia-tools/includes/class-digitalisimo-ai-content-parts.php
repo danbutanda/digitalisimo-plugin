@@ -152,6 +152,32 @@ final class Digitalisimo_AI_Content_Parts {
 		return array_values( array_unique( $more ) );
 	}
 
+	/**
+	 * ¿Este dato lleva algo que se ejecuta (también si ya estaba)? Etiquetas con código, hojas de estilo de otro lado, CSS
+	 * que carga o ejecuta, o un enlace suelto que corre. Un enlace, una foto o un botón normales no.
+	 */
+	public static function runs( $value, $depth = 0 ) {
+		if ( is_array( $value ) ) {
+			if ( $depth > 32 ) {
+				return true;
+			}
+			foreach ( $value as $key => $one ) {
+				if ( ( is_string( $key ) && self::runs( $key, $depth + 1 ) ) || self::runs( $one, $depth + 1 ) ) {
+					return true;
+				}
+			}
+			return false;
+		}
+		if ( ! is_string( $value ) || '' === trim( $value ) ) {
+			return false;
+		}
+		$bare = (string) preg_replace( '/[\x00-\x20]+/', '', strtolower( html_entity_decode( $value, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) );
+		if ( preg_match( '#^(javascript:|vbscript:|data:(text/|application/|image/svg))#', $bare ) || preg_match( '#@import|expression\(|(?<![a-z-])behavior:|-moz-binding#', $bare ) || preg_match( '#<link\b[^>]*\bhref#i', $value ) ) {
+			return true;
+		}
+		return (bool) self::code( '', $value );
+	}
+
 	/** «Se quita la imagen «a.jpg» y el formulario de 3 datos. Se agrega el enlace…», o '' si nada de eso cambia. */
 	public static function words( $old, $new ) {
 		$a     = self::of( $old );

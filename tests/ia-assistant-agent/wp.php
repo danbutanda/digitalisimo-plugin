@@ -154,7 +154,7 @@ function get_post_type_object( $t ) { return in_array( $t, array( 'post', 'page'
 function is_post_type_viewable( $o ) { return is_object( $o ) && in_array( $o->name, array( 'post', 'page', 'product', 'attachment' ), true ); }
 // Como wp_kses_post() en lo que importa aquí: quita etiquetas no admitidas en una entrada (script, style, meta, base,
 // iframe…) y los atributos peligrosos, y los protocolos que no sean http(s), mailto o tel aunque vengan con entidades
-// o espacios; lo admitido queda tal cual. En el Playground se comprueba con el wp_kses_post() real.
+// o espacios; lo admitido queda con sus atributos por orden alfabético, como en WordPress 7.2. En el Playground se comprueba con el wp_kses_post() real.
 function wp_kses_post( $html ) {
 	$allowed = array( 'a', 'p', 'strong', 'em', 'b', 'i', 'u', 's', 'del', 'strike', 'small', 'sub', 'sup', 'code', 'mark', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li', 'img', 'span', 'div', 'br', 'hr', 'blockquote', 'figure', 'figcaption', 'table', 'thead', 'tbody', 'tr', 'td', 'th' );
 	return preg_replace_callback(
@@ -178,7 +178,16 @@ function wp_kses_post( $html ) {
 					return '<' . $m[1] . $m[2] . '>';
 				}
 			}
-			// Como kses: una etiqueta que se cierra sola sale como «<br />».
+			// Como el kses de WordPress 7.2: los atributos salen por orden alfabético y entre comillas dobles.
+			if ( $attrs ) {
+				$list = array();
+				foreach ( $attrs as $a ) {
+					$list[ strtolower( $a[1] ) ] = strtolower( $a[1] ) . '="' . ( isset( $a[5] ) ? $a[5] : ( isset( $a[4] ) && '' !== $a[4] ? $a[4] : $a[3] ) ) . '"';
+				}
+				ksort( $list );
+				return '<' . $m[2] . ' ' . implode( ' ', $list ) . ( preg_match( '#/\s*>$#', $m[0] ) ? ' />' : '>' );
+			}
+			// Una etiqueta que se cierra sola sale como «<br />».
 			return preg_match( '#\s*/\s*>$#', $m[0] ) ? preg_replace( '#\s*/\s*>$#', ' />', $m[0] ) : $m[0];
 		},
 		// Como kses: un & suelto pasa a &amp;.
