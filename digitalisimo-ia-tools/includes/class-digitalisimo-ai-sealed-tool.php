@@ -23,7 +23,7 @@ abstract class Digitalisimo_AI_Sealed_Tool extends Digitalisimo_AI_Change_Tool {
 	/** Lo más que dura un cambio con su candado, en segundos. */
 	const HOLD = 300;
 
-	/** Los objetos que toca un plan (`post|12`, `menu|3`…): uno por candado. @return string[] */
+	/** Los objetos que toca un plan (`post|12`, `option|sidebars_widgets`…): uno por candado. @return string[] */
 	protected static function locks( array $plan ) {
 		return array();
 	}
@@ -40,6 +40,8 @@ abstract class Digitalisimo_AI_Sealed_Tool extends Digitalisimo_AI_Change_Tool {
 			if ( 'post' === $kind && function_exists( 'wp_cache_delete' ) ) {
 				wp_cache_delete( (int) $id, 'posts' );
 				wp_cache_delete( (int) $id, 'post_meta' );
+			} elseif ( 'option' === $kind ) {
+				self::reread( $id );
 			}
 		}
 		self::reread( static::CHANGES );

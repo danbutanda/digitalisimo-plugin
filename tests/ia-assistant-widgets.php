@@ -52,11 +52,8 @@ Digitalisimo_AI_Assistant_Ability::register();
 $NAME = 'digitalisimo-ia-widgets';
 function area( $id ) { return $GLOBALS['options']['sidebars_widgets'][ $id ] ?? array(); }
 
-/* Widgets registrados en este sitio, cada uno con su update() como los de WordPress (sanea y deja sus claves). */
-class Fake_Widget { public $id_base; public $name; public function __construct( $base, $name ) { $this->id_base = $base; $this->name = $name; } }
-class Fake_Recent extends Fake_Widget { public function update( $new, $old ) { $i = $old; $i['title'] = sanitize_text_field( $new['title'] ); $i['number'] = max( 1, (int) $new['number'] ); $i['show_date'] = isset( $new['show_date'] ) ? (bool) $new['show_date'] : false; return $i; } }
-class Fake_Search extends Fake_Widget { public function update( $new, $old ) { $i = $old; $i['title'] = sanitize_text_field( $new['title'] ?? '' ); return $i; } }
-class Fake_Text extends Fake_Widget { public function update( $new, $old ) { $i = array_merge( array( 'title' => '', 'text' => '' ), $old ); $i['title'] = sanitize_text_field( $new['title'] ?? '' ); $i['text'] = wp_kses_post( $new['text'] ?? '' ); $i['filter'] = ! empty( $new['filter'] ); $i['visual'] = ! empty( $new['visual'] ); return $i; } }
+/* Widgets registrados en este sitio: los de WordPress y los de complementos, cada uno con su update(). */
+require_once __DIR__ . '/ia-assistant-agent/wp-includes/widgets/falsos.php';
 // Un widget de otro complemento que no dice qué ajustes tiene (devuelve lo que le manden).
 class Fake_Map extends Fake_Widget { public function update( $new, $old ) { return $new; } }
 // Uno que guarda una clave de un servicio.
@@ -65,6 +62,7 @@ class Fake_News extends Fake_Widget { public function update( $new, $old ) { ret
 class Fake_Stamp extends Fake_Widget { public function update( $new, $old ) { return array( 'title' => sanitize_text_field( $new['title'] ?? '' ), 'saved' => 'hoy mismo' ); } }
 $GLOBALS['wp_widget_factory'] = (object) array( 'widgets' => array(
 	'A' => new Fake_Recent( 'recent-posts', 'Entradas recientes' ), 'B' => new Fake_Search( 'search', 'Buscar' ), 'C' => new Fake_Text( 'text', 'Texto' ),
+	'G' => new Fake_Html( 'custom_html', 'HTML personalizado' ), 'H' => new Fake_Rss( 'rss', 'RSS' ),
 	'D' => new Fake_Map( 'mapa', 'Mapa de la tienda' ), 'E' => new Fake_News( 'boletin', 'Boletín' ), 'F' => new Fake_Stamp( 'sello', 'Sello' ),
 ) );
 /* El editor de bloques en lo que importa aquí: leer el marcado y volver a escribirlo en su forma de siempre. */
@@ -192,7 +190,7 @@ check( ! t_card( $ev ) && false !== strpos( (string) ( t_of( $ev, 'tool' )[0]['m
 $GLOBALS['wp_registered_sidebars'] = array( 'sidebar-1' => array( 'name' => 'Barra lateral' ), 'footer-1' => array( 'name' => 'Pie de página' ) );
 $ev   = t_ask( $NAME, array( 'action' => 'add', 'area' => 'Barra lateral', 'kind' => 'html', 'content' => '<p>Visita <a href="https://tienda.test/ofertas">nuestras ofertas</a> y <a href="https://otro.test/x">esto</a></p>' ), 'pon el enlace' );
 $card = t_card( $ev );
-check( $card && false !== strpos( $card['text'], 'Lleva enlaces a https://tienda.test/ofertas y https://otro.test/x.' ), 'W7: la tarjeta del bloque HTML dice a dónde llevan sus enlaces: ' . ( $card['text'] ?? '' ) );
+check( $card && false !== strpos( $card['text'], 'Se agrega: 2 enlaces («nuestras ofertas» a tienda.test/ofertas y «esto» a otro.test/x).' ), 'W7: la tarjeta del bloque HTML dice a dónde llevan sus enlaces: ' . ( $card['text'] ?? '' ) );
 t_yes( $ev );
 unset( $GLOBALS['autoload'] );
 $ev = t_ask( $NAME, array( 'action' => 'remove', 'widget' => 'nuestras ofertas' ), 'quita las ofertas' );
@@ -216,13 +214,13 @@ $snap = function () { $o = $GLOBALS['options']; unset( $o[ Digitalisimo_AI_Widge
 
 /* ---------------- W8: options y el presupuesto ---------------- */
 $def = $W::definition();
-check( strlen( $def['description'] ) <= 597 && strlen( wp_json_encode( $def['input_schema'] ) ) <= 579, 'W8: la descripción y el esquema no crecieron (' . strlen( $def['description'] ) . ' y ' . strlen( wp_json_encode( $def['input_schema'] ) ) . ' caracteres; antes 597 y 579)' );
+check( strlen( $def['description'] ) <= 597 && strlen( wp_json_encode( Digitalisimo_AI_Confirm::for_chat( $W::NAME, $def['input_schema'], '' )[0] ) ) <= 579, 'W8: la descripción y el esquema no crecieron (' . strlen( $def['description'] ) . ' y ' . strlen( wp_json_encode( $def['input_schema'] ) ) . ' caracteres; antes 597 y 579)' );
 check( in_array( 'options', $W::READS, true ) && in_array( 'edit', $W::ACTIONS, true ) && false !== strpos( $def['description'], 'options' ) && false !== strpos( $def['description'], 'edit' ) && false !== strpos( $def['description'], 'inactivos' ), 'W8: la descripción nombra options, edit y los inactivos' );
 $ev    = t_ask( $NAME, array( 'action' => 'options' ), '¿qué bloques puedo poner?' );
 $opts  = t_sent()['datos'] ?? array();
 $kinds = array_column( (array) ( $opts['se_puede_agregar'] ?? array() ), 'que', 'kind' );
 check( ! t_card( $ev ) && 'ok' === ( t_of( $ev, 'tool' )[0]['message']['status'] ?? '' ), 'W8: options sólo lee (sin tarjeta)' );
-check( array( 'text', 'html', 'block', 'recent-posts', 'search', 'mapa', 'boletin', 'sello' ) === array_keys( $kinds ) && 'Entradas recientes' === $kinds['recent-posts'] && 'Mapa de la tienda' === $kinds['mapa'], 'W8: dice lo que se puede agregar, con los widgets registrados en este sitio: ' . t_json( $kinds ) );
+check( array( 'text', 'html', 'block', 'recent-posts', 'search', 'custom_html', 'rss', 'mapa', 'boletin', 'sello' ) === array_keys( $kinds ) && 'Entradas recientes' === $kinds['recent-posts'] && 'Mapa de la tienda' === $kinds['mapa'], 'W8: dice lo que se puede agregar, con los widgets registrados en este sitio: ' . t_json( $kinds ) );
 check( array( 'Barra lateral', 'Pie de página', 'inactivos' ) === ( $opts['areas'] ?? null ), 'W8: y las áreas, con los inactivos' );
 t_ask( $NAME, array( 'action' => 'options', 'kind' => 'Entradas recientes' ), '¿qué ajustes tiene el de entradas recientes?' );
 $row = array_values( array_filter( t_sent()['datos']['se_puede_agregar'], function ( $r ) { return 'recent-posts' === $r['kind']; } ) )[0] ?? array();
@@ -232,7 +230,7 @@ $one = t_sent()['datos'] ?? array();
 check( 'recent-posts' === ( $one['kind'] ?? '' ) && 5 === ( $one['settings']['number'] ?? null ) && 'Barra lateral' === ( $one['area'] ?? '' ) && array( 'title', 'number', 'show_date' ) === ( $one['claves'] ?? null ), 'W8: de un bloque, cómo está y sus claves: ' . t_json( $one ) );
 t_ask( $NAME, array( 'action' => 'options', 'widget' => 'Boletín' ), '¿cómo está el boletín?' );
 $one = t_sent();
-check( in_array( $one['datos']['settings']['api_key'] ?? '', array( '******', '••••' ), true ) && false === strpos( t_json( $one ), 'CLAVE-DEL-SERVICIO' ) && ! in_array( 'api_key', (array) ( $one['datos']['claves'] ?? array() ), true ), 'W8: un ajuste que guarda una clave no se enseña ni se ofrece: ' . t_json( $one['datos'] ?? null ) );
+check( in_array( $one['datos']['settings']['api_key'] ?? '', array( '[clave oculta]', '••••' ), true ) && false === strpos( t_json( $one ), 'CLAVE-DEL-SERVICIO' ) && ! in_array( 'api_key', (array) ( $one['datos']['claves'] ?? array() ), true ), 'W8: un ajuste que guarda una clave no se enseña ni se ofrece: ' . t_json( $one['datos'] ?? null ) );
 t_ask( $NAME, array( 'action' => 'options', 'widget' => 'Horario' ), '¿cómo está el horario?' );
 check( false !== strpos( (string) ( t_sent()['datos']['content'] ?? '' ), '<!-- wp:paragraph -->' ), 'W8: de un bloque del editor, su marcado de hoy' );
 
@@ -279,7 +277,6 @@ check( $card && false !== strpos( $card['text'], 'cuántos muestra pasa de «5»
 foreach ( array(
 	'una clave que el bloque no tiene'  => array( array( 'action' => 'edit', 'widget' => 'Noticias', 'settings' => array( 'color' => 'rojo' ) ), 'Tiene: title, number, show_date' ),
 	'un ajuste que guarda una clave'    => array( array( 'action' => 'edit', 'widget' => 'Boletín', 'settings' => array( 'api_key' => 'otra' ) ), 'guarda una clave' ),
-	'un cambio que nadie pidió'         => array( array( 'action' => 'edit', 'widget' => 'Garantía', 'title' => 'Garantía total' ), 'cambiaría también el ajuste «saved»' ),
 	'content en un widget'              => array( array( 'action' => 'edit', 'widget' => 'Noticias', 'content' => 'Hola' ), 'se cambia con settings' ),
 	'el lugar con edit'                 => array( array( 'action' => 'edit', 'widget' => 'Noticias', 'title' => 'Otra', 'position' => 2 ), 'eso es move' ),
 	'edit sin nada que cambiar'         => array( array( 'action' => 'edit', 'widget' => 'Noticias' ), 'Falta qué cambiar' ),
@@ -325,7 +322,7 @@ foreach ( array(
 }
 $ev   = t_ask( $NAME, array( 'action' => 'edit', 'widget' => 'Horario', 'content' => "<!-- wp:html -->\n<p>Ven <a href=\"https://ejemplo.test/mapa\">aquí</a></p><script>alert(1)</script>\n<!-- /wp:html -->" ), 'pon el enlace' );
 $card = t_card( $ev );
-check( $card && false !== strpos( $card['text'], 'Lleva un enlace a https://ejemplo.test/mapa.' ), 'W11: la tarjeta dice a dónde llevan los enlaces: ' . ( $card['text'] ?? $detail( $ev ) ) );
+check( $card && false !== strpos( $card['text'], 'Se agrega: el enlace «aquí» a ejemplo.test/mapa.' ), 'W11: la tarjeta dice a dónde llevan los enlaces: ' . ( $card['text'] ?? $detail( $ev ) ) );
 t_yes( $ev );
 check( false === strpos( $GLOBALS['options']['widget_block'][9]['content'], '<script' ) && false !== strpos( $GLOBALS['options']['widget_block'][9]['content'], '<!-- wp:html -->' ), 'W11: sin scripts, con sus marcas de bloque intactas: ' . $GLOBALS['options']['widget_block'][9]['content'] );
 $ev = t_ask( $NAME, array( 'action' => 'edit', 'widget' => 'Ven aquí', 'settings' => array( 'content' => 'x' ) ), 'cámbialo' );
@@ -390,5 +387,99 @@ $done = t_yes( $ev );
 $sent = t_sent();
 unset( $GLOBALS['fail_option']['widget_search'] );
 check( 'ok' === ( $done['status'] ?? '' ) && false !== strpos( (string) ( $sent['datos']['aviso'] ?? '' ), 'distinto de lo pedido' ) && 'Busca aquí' === ( $sent['datos']['quedo']['titulo'] ?? '' ), 'W15: ya escrito, no es un «no se hizo»: dice cómo quedó de verdad: ' . t_json( $sent['datos'] ?? null ) );
+
+/* ================= Revisión del 2026-12-28 ================= */
+class Fake_Sync extends Fake_Widget { // De un complemento: al guardarse avisa a su servicio.
+	public function update( $new, $old ) { $GLOBALS['ran'][] = $new; return array( 'title' => sanitize_text_field( $new['title'] ?? '' ), 'lista' => strtolower( (string) ( $new['lista'] ?? '' ) ), 'alta' => 'hecha' ); }
+	public function form( $inst ) { echo '<input name="widget-avisos[__i__][title]"><input name="widget-avisos[__i__][lista]"><input name="widget-avisos[__i__][clave_api]">'; return ''; }
+}
+$GLOBALS['wp_widget_factory']->widgets['I'] = new Fake_Sync( 'avisos', 'Avisos' );
+$GLOBALS['options']['sidebars_widgets'] = array( 'wp_inactive_widgets' => array(), 'sidebar-1' => array( 'custom_html-2', 'recent-posts-2' ), 'footer-1' => array( 'sello-2', 'boletin-2' ), 'array_version' => 3 );
+$GLOBALS['options']['widget_custom_html'] = array( 2 => array( 'title' => 'Mapa', 'content' => '<p>Calle Uno <img src="https://ejemplo.test/plano.jpg"></p>' ), '_multiwidget' => 1 );
+$GLOBALS['options']['widget_recent-posts'] = array( 2 => array( 'title' => 'Noticias', 'number' => 5, 'show_date' => true ), '_multiwidget' => 1 );
+$GLOBALS['options']['widget_sello'] = array( 2 => array( 'title' => 'Garantía', 'saved' => 'ayer' ), '_multiwidget' => 1 );
+$run = function ( array $input ) use ( $W ) { return $W::execute( $input ); };
+$msg = function ( $r ) { return is_wp_error( $r ) ? $r->get_error_code() . ': ' . $r->get_error_message() : t_json( $r ); };
+
+/* ---------------- W16: las claves, por su nombre y por su valor, también adentro ---------------- */
+$llave = 'sk_' . 'live_' . str_repeat( 'a1B2', 6 );
+$GLOBALS['options']['widget_boletin'][2] = array( 'title' => 'Boletín', 'claveapi' => 'girasol', 'list' => 'clientes', 'servicio' => array( 'nombre' => 'Correo', 'acceso' => array( 'token' => 'margarita' ) ), 'nota' => 'usa ' . $llave );
+$GLOBALS['options']['widget_text'] = array( 6 => array( 'title' => 'Aviso', 'text' => '<p>' . str_repeat( 'hola ', 14 ) . $llave . '</p>', 'filter' => true, 'visual' => true ), '_multiwidget' => 1 );
+$GLOBALS['options']['sidebars_widgets']['footer-1'][] = 'text-6';
+$see = $msg( $run( array( 'action' => 'options', 'widget' => 'Boletín' ) ) ) . $msg( $run( array( 'action' => 'options', 'widget' => 'Aviso' ) ) ) . $msg( $run( array( 'action' => 'list' ) ) );
+check( false === strpos( $see, 'girasol' ) && false === strpos( $see, 'margarita' ) && false === strpos( $see, substr( $llave, 0, 12 ) ) && false !== strpos( $see, 'Correo' ) && false === strpos( $see, '"claveapi",' ), 'W16: ninguna clave a la vista, por nombre, por valor ni dentro de otro dato (también por el MCP): ' . $see );
+foreach ( array( 'claveapi' => 'otra', 'servicio' => array( 'token' => 'otra' ), 'list' => $llave ) as $k => $v ) {
+	$r = $W::plan( array( 'action' => 'edit', 'widget' => 'Boletín', 'settings' => array( $k => $v ) ) );
+	check( is_wp_error( $r ) && 'digitalisimo_ia_widgets_secret_setting' === $r->get_error_code(), 'W16: una clave en «' . $k . '» no se cambia desde aquí: ' . $msg( $r ) );
+}
+$r = $W::plan( array( 'action' => 'edit', 'widget' => 'Aviso', 'settings' => array( 'text' => '<p>Hola [clave oculta]</p>' ) ) );
+check( is_wp_error( $r ) && 'digitalisimo_ia_widgets_masked' === $r->get_error_code(), 'W16: no se guarda un texto con la clave tapada: ' . $msg( $r ) );
+$c = apply_filters( 'digitalisimo_ai_assistant_card', null, $W::NAME, array( 'action' => 'remove', 'widget' => 'Aviso' ) );
+check( false === strpos( t_json( $c ), substr( $llave, 0, 12 ) ), 'W16: ni en la tarjeta: ' . t_json( $c ) );
+
+/* ---------------- W17: el update() de un complemento espera al «Sí» ---------------- */
+$GLOBALS['ran'] = array();
+$before = $snap();
+$one    = $run( array( 'action' => 'options', 'kind' => 'avisos' ) );
+$keys   = array_column( $one['se_puede_agregar'], 'claves', 'kind' )['avisos'] ?? null;
+check( array( 'title', 'lista' ) === $keys, 'W17: sus ajustes salen de su formulario, sin los que guardan una clave: ' . t_json( $keys ) );
+$ev   = t_ask( $NAME, array( 'action' => 'add', 'area' => 'pie', 'kind' => 'avisos', 'title' => 'Avísame', 'settings' => array( 'lista' => 'vecinos' ) ), 'pon el de avisos' );
+$card = t_card( $ev );
+check( $card && array() === $GLOBALS['ran'] && $before === $snap(), 'W17: ver sus ajustes y la tarjeta no corre su update(): ' . t_json( $GLOBALS['ran'] ) );
+check( $card && false !== strpos( $card['text'], 'si los dejara distinto de esto, no guardo nada' ) && t_plain( $card['text'] ), 'W17: y la tarjeta lo dice: ' . ( $card['text'] ?? $detail( $ev ) ) );
+t_yes( $ev );
+check( 1 === count( $GLOBALS['ran'] ) && array( 'title' => 'Avísame', 'lista' => 'vecinos', 'alta' => 'hecha' ) === ( $GLOBALS['options']['widget_avisos'][2] ?? null ), 'W17: al confirmar corre una vez y queda como lo deja el propio widget: ' . t_json( $GLOBALS['options']['widget_avisos'] ?? null ) );
+$before = $snap();
+$ev     = t_ask( $NAME, array( 'action' => 'edit', 'widget' => 'Avísame', 'settings' => array( 'lista' => 'VECINOS NUEVOS' ) ), 'cambia la lista' );
+$done   = t_yes( $ev );
+check( 'ok' !== ( $done['status'] ?? '' ) && false !== strpos( t_json( t_sent() ), 'guardaría el ajuste «lista» como «vecinos nuevos»' ) && $before === $snap(), 'W17: si lo deja distinto de lo pedido, no se guarda nada: ' . t_json( t_sent() ) );
+$ev   = t_ask( $NAME, array( 'action' => 'edit', 'widget' => 'Garantía', 'title' => 'Garantía total' ), 'cambia el título' );
+$done = t_yes( $ev );
+check( 'ok' !== ( $done['status'] ?? '' ) && false !== strpos( t_json( t_sent() ), 'cambiaría también el ajuste «saved»' ) && $before === $snap(), 'W17: ni si cambia algo que nadie pidió: ' . t_json( t_sent() ) );
+$GLOBALS['fetched'] = array();
+$ev   = t_ask( $NAME, array( 'action' => 'add', 'area' => 'pie', 'kind' => 'rss', 'settings' => array( 'url' => 'https://roto.test/feed' ) ), 'pon las noticias' );
+$card = t_card( $ev );
+check( $card && array() === $GLOBALS['fetched'] && false !== strpos( $card['text'], 'irá a buscar las noticias' ), 'W17: el de noticias no busca la dirección antes de confirmar: ' . t_json( $GLOBALS['fetched'] ) . ( $card['text'] ?? $detail( $ev ) ) );
+$done = t_yes( $ev );
+check( 'ok' !== ( $done['status'] ?? '' ) && false !== strpos( t_json( t_sent() ), 'no respondió' ) && $before === $snap(), 'W17: y si no responde, no se guarda: ' . t_json( t_sent() ) );
+$ev = t_ask( $NAME, array( 'action' => 'add', 'area' => 'pie', 'kind' => 'rss', 'settings' => array( 'url' => 'https://ejemplo.test/feed' ) ), 'pon las noticias' );
+t_yes( $ev );
+check( 'https://ejemplo.test/feed' === ( $GLOBALS['options']['widget_rss'][2]['url'] ?? '' ), 'W17: si responde, queda' );
+
+/* ---------------- W18: código, imágenes y enlaces que el texto no enseña ---------------- */
+$ev   = t_ask( $NAME, array( 'action' => 'edit', 'widget' => 'Mapa', 'settings' => array( 'content' => '<p>Calle Uno</p><script>medir()</script>' ) ), 'agrega el medidor' );
+$card = t_card( $ev );
+check( $card && true === $card['ack'] && false !== strpos( $card['text'], 'Se quita: la imagen «plano.jpg»' ) && false !== strpos( $card['text'], 'Se agrega: el código escrito ahí' ), 'W18: lo dice y pide la casilla: ' . t_json( $card ) );
+$r = wp_get_ability( $W::NAME )->execute( array( 'action' => 'edit', 'widget' => 'Mapa', 'settings' => array( 'content' => '<img src=x onerror=a()>' ) ) );
+check( is_array( $r ) && ! empty( $r['confirm_code'] ) && false === strpos( $GLOBALS['options']['widget_custom_html'][2]['content'], 'onerror' ), 'W18: por el MCP va en dos pasos: ' . $msg( $r ) );
+
+/* ---------------- W19: el sello, en todas las acciones ---------------- */
+foreach ( array(
+	'move'   => array( array( 'action' => 'move', 'widget' => 'Noticias', 'area' => 'pie' ), function () { $GLOBALS['options']['sidebars_widgets']['footer-1'][] = 'search-9'; } ),
+	'remove' => array( array( 'action' => 'remove', 'widget' => 'Noticias' ), function () { $GLOBALS['options']['widget_recent-posts'][2]['number'] = 9; } ),
+	'edit'   => array( array( 'action' => 'edit', 'widget' => 'Noticias', 'title' => 'Otras' ), function () { $GLOBALS['options']['widget_recent-posts'][2]['number'] = 8; } ),
+	'add'    => array( array( 'action' => 'add', 'area' => 'Barra lateral', 'kind' => 'text', 'content' => 'Hola' ), function () { $GLOBALS['options']['sidebars_widgets']['sidebar-1'] = array( 'recent-posts-2' ); } ),
+) as $what => $case ) {
+	$ev = t_ask( $NAME, $case[0], 'hazlo' );
+	$ok = null !== t_card( $ev );
+	$case[1]();
+	$before = $snap();
+	$done   = t_yes( $ev );
+	check( $ok && 'ok' !== ( $done['status'] ?? '' ) && $before === $snap() && false !== strpos( t_json( t_sent() ), 'algo de lo que decía la tarjeta cambió' ), 'W19: ' . $what . ': si algo cambió después de la tarjeta, no se hace: ' . t_json( t_sent() ) );
+}
+$held = Digitalisimo_AI_Assistant_Guard::lock( 'obj_' . substr( md5( 'option|sidebars_widgets' ), 0, 16 ) );
+$r    = $run( array( 'action' => 'remove', 'widget' => 'Noticias' ) );
+Digitalisimo_AI_Assistant_Guard::unlock( $held );
+check( is_wp_error( $r ) && 'digitalisimo_ia_widgets_busy' === $r->get_error_code() && Digitalisimo_AI_Assistant_Tools::not_applied( $r ) && $before === $snap(), 'W19: dos cambios a la vez no se pisan: ' . $msg( $r ) );
+
+/* ---------------- W20: un deshacer a medias no cuenta como deshecho ---------------- */
+$before = $snap();
+$did    = $run( array( 'action' => 'remove', 'widget' => 'Noticias' ) );
+$GLOBALS['fail_option']['sidebars_widgets'] = true;
+$r = $run( array( 'action' => 'undo', 'change_id' => $did['change_id'] ?? '' ) );
+unset( $GLOBALS['fail_option']['sidebars_widgets'] );
+check( is_wp_error( $r ) && 'digitalisimo_ia_widgets_undo_partial' === $r->get_error_code() && empty( $W::get( $did['change_id'] ?? '' )['undone'] ), 'W20: a medias, se dice y no se marca: ' . $msg( $r ) );
+$r = $run( array( 'action' => 'undo', 'change_id' => $did['change_id'] ?? '' ) );
+check( is_array( $r ) && ! empty( $r['ok'] ) && $before == $snap() && ! empty( $W::get( $did['change_id'] )['undone'] ), 'W20: pedido otra vez, termina: ' . $msg( $r ) );
 
 echo "OK ia-assistant-widgets: {$checks} comprobaciones\n";

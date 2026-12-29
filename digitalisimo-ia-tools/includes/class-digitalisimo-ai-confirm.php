@@ -107,7 +107,8 @@ final class Digitalisimo_AI_Confirm {
 	 */
 	public static function for_chat( $name, array $schema, $description, array $meta = array() ) {
 		if ( self::covers( $name ) ) {
-			unset( $schema['properties'][ self::FIELD ] );
+			// `seal` (la huella de una tarjeta) la pone el servidor al confirmar: el modelo no la escribe.
+			unset( $schema['properties'][ self::FIELD ], $schema['properties']['seal'] );
 			$description = trim( str_replace( self::NOTE, '', (string) $description ) );
 			return array( $schema, (string) $description );
 		}

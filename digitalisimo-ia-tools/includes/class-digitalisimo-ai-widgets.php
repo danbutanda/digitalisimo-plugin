@@ -1,10 +1,11 @@
 <?php
 defined( 'ABSPATH' ) || exit;
+require_once __DIR__ . '/class-digitalisimo-ai-sealed-tool.php';
 
 /**
  * Las áreas de widgets del tema (barras laterales, pie) desde el Asistente y el MCP (pedido del dueño del 2026-12-04;
  * mandato del 2026-12-27: todo lo que la pantalla de Widgets deja hacer). La Ability `digitalisimo-ia/widgets`
- * (Digitalisimo_AI_Change_Tool):
+ * (Digitalisimo_AI_Sealed_Tool: la tarjeta va sellada y cada cambio, con su candado):
  *
  * - `list` (sólo lee): cada área con sus bloques, en llano (qué es y su título o el inicio de su texto), y los
  *   inactivos (guardados con sus ajustes, sin verse en el sitio).
@@ -24,10 +25,14 @@ defined( 'ABSPATH' ) || exit;
  * - `move`: a otro lugar de su área, a otra área o a los inactivos (y de vuelta).
  * - `undo`: deja las áreas y los bloques que tocó un cambio como estaban, si nadie los cambió después.
  *
+ * Antes de confirmar sólo corre el `update()` de los widgets de WordPress (sin conexiones y si nadie se metió en él): el
+ * de un complemento puede llamar a su servicio o guardar cosas suyas, así que corre hasta que la persona dice que sí; la
+ * tarjeta lo dice y, si no deja los ajustes como se pidieron, no se guarda nada. Un ajuste con código pide la casilla.
+ *
  * Capacidad: `edit_theme_options`, como la pantalla de Widgets. Se escriben `sidebars_widgets` y `widget_<tipo>` (lo
  * mismo que wp_set_sidebars_widgets()).
  */
-final class Digitalisimo_AI_Widgets extends Digitalisimo_AI_Change_Tool {
+final class Digitalisimo_AI_Widgets extends Digitalisimo_AI_Sealed_Tool {
 	const NAME        = 'digitalisimo-ia/widgets';
 	const CHANGES     = 'digitalisimo_ai_widgets_changes';
 	const ERR         = 'digitalisimo_ia_widgets_';
@@ -41,8 +46,6 @@ final class Digitalisimo_AI_Widgets extends Digitalisimo_AI_Change_Tool {
 	const PARAMS = array( 'action', 'area', 'widget', 'kind', 'title', 'content', 'position', 'settings', 'change_id' );
 	/** Cómo se puede pedir el área de los inactivos (sin acentos ni mayúsculas). */
 	const INACTIVE_WORDS = array( 'inactivos', 'inactivo', 'inactive', 'bloques inactivos', 'widgets inactivos', 'wp_inactive_widgets', 'wp inactive widgets', 'sin usar', 'guardados' );
-	/** Un ajuste con uno de estos nombres guarda una clave: ni se enseña ni se cambia desde aquí. */
-	const SECRET = '/pass|secret|token|api[_-]?key|apikey|clave|licen[cs]|private|credential/i';
 	/** Tope de lo que cabe en los ajustes de un widget (bytes de su JSON) y en el contenido que devuelve options. */
 	const MAX_SETTINGS = 20000;
 	const MAX_SHOWN    = 6000;
@@ -114,6 +117,7 @@ final class Digitalisimo_AI_Widgets extends Digitalisimo_AI_Change_Tool {
 					'position'  => array( 'type' => 'integer', 'minimum' => 1 ),
 					'settings'  => array( 'type' => 'object' ),
 					'change_id' => array( 'type' => 'string', 'maxLength' => 32 ),
+					'seal'      => array( 'type' => 'string', 'maxLength' => 64 ),
 				),
 				'additionalProperties' => false,
 			),
@@ -183,7 +187,7 @@ final class Digitalisimo_AI_Widgets extends Digitalisimo_AI_Change_Tool {
 			$inst               = self::instance( $wid );
 			$out                = array( 'bloque' => self::describe( $wid )['label'], 'area' => self::INACTIVE === $from ? 'inactivos' : (string) $areas[ $from ], 'kind' => $base );
 			if ( 'block' === $base ) {
-				$content        = (string) ( $inst['content'] ?? '' );
+				$content        = Digitalisimo_AI_Content_Secrets::text( $inst['content'] ?? '' );
 				$out['content'] = strlen( $content ) > self::MAX_SHOWN ? substr( $content, 0, self::MAX_SHOWN ) . ' […recortado: es más largo]' : $content;
 				$out['como']    = 'Se cambia con edit y content: el marcado de bloques completo como debe quedar (cada bloque abre y cierra; sólo bloques que este sitio tiene), o un texto simple (title opcional; kind html para HTML sin scripts). Si se recortó, no lo reemplaces a ciegas.';
 				return $out;
@@ -214,7 +218,7 @@ final class Digitalisimo_AI_Widgets extends Digitalisimo_AI_Change_Tool {
 			$row = array( 'kind' => $base, 'que' => trim( wp_strip_all_tags( (string) ( $widget->name ?? $base ) ) ) );
 			if ( '' !== $wanted && in_array( self::norm( $wanted ), array( self::norm( $base ), self::norm( $row['que'] ) ), true ) ) {
 				// Pedido un tipo: sus ajustes de fábrica y las claves que admite.
-				$row['settings'] = self::masked( self::probe( $widget, $base ) );
+				$row['settings'] = self::masked( self::core( $widget ) ? self::probe( $widget, $base ) : array() );
 				$row['claves']   = self::valid_keys( $widget, $base, array() );
 			}
 			$kinds[] = $row;
@@ -238,6 +242,9 @@ final class Digitalisimo_AI_Widgets extends Digitalisimo_AI_Change_Tool {
 		}
 		if ( isset( $input['settings'] ) && array() !== $input['settings'] && ! in_array( $action, array( 'add', 'edit' ), true ) ) {
 			return self::error( 'settings_where', 'settings sólo va con add y con edit.' );
+		}
+		if ( Digitalisimo_AI_Content_Secrets::masked( array( $input['title'] ?? '', $input['content'] ?? '', $input['settings'] ?? '' ) ) ) {
+			return self::error( 'masked', Digitalisimo_AI_Content_Secrets::MASKED );
 		}
 		$areas = self::areas();
 		if ( ! $areas ) {
@@ -341,6 +348,7 @@ final class Digitalisimo_AI_Widgets extends Digitalisimo_AI_Change_Tool {
 				return $instance;
 			}
 			$plan['altered'] = self::altered( $set, $instance );
+			$plan['pending'] = self::pending( $widget, $base, $set, array(), $set );
 		}
 		$id   = $base . '-' . self::next_number( $base );
 		$list = array_values( (array) ( $all[ $area ] ?? array() ) );
@@ -415,12 +423,14 @@ final class Digitalisimo_AI_Widgets extends Digitalisimo_AI_Change_Tool {
 			if ( ! $set ) {
 				return self::error( 'missing_settings', 'Falta qué cambiar: en settings, las claves que cambian (' . implode( ', ', self::valid_keys( $widget, $base, $old ) ) . ').' );
 			}
-			$new = self::updated( $widget, $base, array_merge( $old, $set ), $old, array_keys( $set ) );
+			$full = array_merge( $old, $set );
+			$new  = self::updated( $widget, $base, $full, $old, array_keys( $set ) );
 			if ( is_wp_error( $new ) ) {
 				return $new;
 			}
 			$asked           = array_keys( $set );
 			$plan['altered'] = self::altered( $set, $new );
+			$plan['pending'] = self::pending( $widget, $base, $full, $old, $set );
 		}
 		$diff = self::inst_diff( $old, $new );
 		if ( ! $diff ) {
@@ -430,14 +440,19 @@ final class Digitalisimo_AI_Widgets extends Digitalisimo_AI_Change_Tool {
 			}
 			return self::error( 'nothing', 'Ese bloque ya está así.' );
 		}
-		$stray = array_values( array_diff( array_map( 'strval', array_keys( $diff ) ), array_map( 'strval', $asked ) ) );
+		$stray = self::stray( $diff, $asked );
 		if ( $stray ) {
-			// Lo que el propio widget cambiaría al guardarse sin que nadie lo pidiera: no se escribe.
-			return self::error( 'unexpected', 'No lo hice: al guardarlo, ese bloque cambiaría también ' . self::join( array_map( array( __CLASS__, 'setting_name' ), $stray ) ) . ', que no se pidió. No cambié nada; se puede hacer en Apariencia, Widgets.' );
+			return $stray;
 		}
 		$plan['instances'][ $wid ] = array( $old, $new );
 		$plan['diff']              = $diff;
 		return $plan;
+	}
+
+	/** Lo que el propio widget cambiaría al guardarse sin que nadie lo pidiera: no se escribe. @return WP_Error|null */
+	private static function stray( array $diff, array $asked, array $fine = array() ) {
+		$stray = array_values( array_diff( array_map( 'strval', array_keys( $diff ) ), array_map( 'strval', $asked ), $fine ) );
+		return $stray ? self::error( 'unexpected', 'No lo hice: al guardarlo, ese bloque cambiaría también ' . self::join( array_map( array( __CLASS__, 'setting_name' ), $stray ) ) . ', que no se pidió. No cambié nada; se puede hacer en Apariencia, Widgets.' ) : null;
 	}
 
 	/** El tipo de widget y su contenido: bloque (editor de bloques de widgets) o el widget clásico. */
@@ -566,6 +581,69 @@ final class Digitalisimo_AI_Widgets extends Digitalisimo_AI_Change_Tool {
 	}
 
 	/**
+	 * ¿Es un widget de WordPress al que nadie le cambió cómo guarda? Sólo ésos se prueban antes de confirmar: revisan sus
+	 * datos y ya. El de un complemento puede avisar a su servicio, crear algo o guardar en otro lado con sólo probarlo.
+	 */
+	private static function core( $widget ) {
+		if ( function_exists( 'has_filter' ) && has_filter( 'widget_update_callback' ) ) {
+			return false;
+		}
+		try {
+			$file = (string) ( new \ReflectionClass( $widget ) )->getFileName();
+		} catch ( \Throwable $e ) {
+			return false;
+		}
+		$home = realpath( ABSPATH . ( defined( 'WPINC' ) ? WPINC : 'wp-includes' ) . '/widgets' );
+		$file = realpath( $file );
+		return is_string( $home ) && is_string( $file ) && dirname( $file ) === $home;
+	}
+
+	/** Lo que falta por pasar por el propio widget al confirmar, o null si ya se sabe cómo queda. */
+	private static function pending( $widget, $base, array $new, array $old, array $set ) {
+		// El de noticias va a buscar la dirección nueva: eso también espera a que la persona diga que sí.
+		$feed = 'rss' === $base && array_key_exists( 'url', $set ) && ( $old['url'] ?? null ) !== $set['url'];
+		return self::core( $widget ) && ! $feed ? null : array( 'base' => $base, 'new' => $new, 'old' => $old, 'set' => $set, 'feed' => self::core( $widget ) && $feed );
+	}
+
+	/** Corre algo sin dejarlo salir a internet. */
+	private static function offline( callable $run ) {
+		$stop = function () {
+			return new WP_Error( 'http_request_block', 'Sin conexiones antes de confirmar.' );
+		};
+		add_filter( 'pre_http_request', $stop, PHP_INT_MAX );
+		try {
+			return $run();
+		} finally {
+			if ( function_exists( 'remove_filter' ) ) {
+				remove_filter( 'pre_http_request', $stop, PHP_INT_MAX );
+			}
+		}
+	}
+
+	/** Las claves de los campos que ese widget enseña en su formulario (lo mismo que hace la pantalla de Widgets). */
+	private static function form_keys( $widget, $base, array $inst ) {
+		if ( ! is_callable( array( $widget, 'form' ) ) ) {
+			return array();
+		}
+		$level = error_reporting( 0 ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.prevent_path_disclosure_error_reporting, WordPress.PHP.DiscouragedPHPFunctions.runtime_configuration_error_reporting
+		$depth = ob_get_level();
+		ob_start();
+		try {
+			$copy = clone $widget;
+			self::offline( function () use ( $copy, $inst ) { return $copy->form( $inst ); } );
+			$html = (string) ob_get_contents();
+		} catch ( \Throwable $e ) {
+			$html = '';
+		}
+		while ( ob_get_level() > $depth ) {
+			ob_end_clean();
+		}
+		error_reporting( $level ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.prevent_path_disclosure_error_reporting, WordPress.PHP.DiscouragedPHPFunctions.runtime_configuration_error_reporting
+		preg_match_all( '/\bname\s*=\s*["\']widget-' . preg_quote( $base, '/' ) . '\[[^\]]*\]\[([A-Za-z0-9_\-]+)\]/', $html, $m );
+		return $m[1];
+	}
+
+	/**
 	 * Qué se agrega: `text`, `html`, `block` o el tipo de un widget registrado (por su nombre interno o como se llama en
 	 * la pantalla de Widgets).
 	 *
@@ -612,7 +690,7 @@ final class Digitalisimo_AI_Widgets extends Digitalisimo_AI_Change_Tool {
 			if ( ! is_string( $key ) || ! preg_match( '/^[A-Za-z0-9_\-]{1,60}$/', $key ) ) {
 				return self::error( 'settings', 'settings va como un objeto de clave y valor; «' . self::clip( (string) $key ) . '» no es una clave.' );
 			}
-			if ( preg_match( self::SECRET, $key ) ) {
+			if ( Digitalisimo_AI_Content_Secrets::name( $key ) || Digitalisimo_AI_Content_Secrets::holds( $value, $key ) ) {
 				return self::error( 'secret_setting', 'El ajuste «' . self::clip( $key ) . '» guarda una clave: no lo cambio desde aquí. Se pone en Apariencia, Widgets.' );
 			}
 			if ( null !== $value && ! is_scalar( $value ) && ! is_array( $value ) ) {
@@ -644,7 +722,7 @@ final class Digitalisimo_AI_Widgets extends Digitalisimo_AI_Change_Tool {
 	 * @return string[]
 	 */
 	private static function valid_keys( $widget, $base, array $old ) {
-		$keys = array_merge( array( 'title' ), array_keys( $old ), array_keys( self::probe( $widget, $base ) ) );
+		$keys = array_merge( array( 'title' ), array_keys( $old ), self::core( $widget ) ? array_keys( self::probe( $widget, $base ) ) : self::form_keys( $widget, $base, $old ) );
 		if ( is_callable( array( $widget, 'get_instance_schema' ) ) ) {
 			try {
 				$schema = $widget->get_instance_schema();
@@ -662,7 +740,7 @@ final class Digitalisimo_AI_Widgets extends Digitalisimo_AI_Change_Tool {
 		$keys = array_filter(
 			array_map( 'strval', $keys ),
 			function ( $key ) {
-				return '' !== $key && ! preg_match( self::SECRET, $key );
+				return '' !== $key && ! Digitalisimo_AI_Content_Secrets::name( $key );
 			}
 		);
 		return array_values( array_unique( $keys ) );
@@ -671,7 +749,7 @@ final class Digitalisimo_AI_Widgets extends Digitalisimo_AI_Change_Tool {
 	/** Lo que el widget devuelve al guardarlo vacío: sus claves, con sus valores de fábrica. */
 	private static function probe( $widget, $base ) {
 		if ( ! isset( self::$probes[ $base ] ) ) {
-			$made                   = self::call_update( $widget, array(), array() );
+			$made                  = self::offline( function () use ( $widget ) { return self::call_update( $widget, array(), array() ); } );
 			self::$probes[ $base ] = is_array( $made ) ? $made : array();
 		}
 		return self::$probes[ $base ];
@@ -697,7 +775,8 @@ final class Digitalisimo_AI_Widgets extends Digitalisimo_AI_Change_Tool {
 
 	/**
 	 * Los ajustes como los deja el propio widget. Una clave que el widget no tiene ni declara se rechaza diciendo las que
-	 * sí; lo que el widget no acepta al guardar, también.
+	 * sí; lo que el widget no acepta al guardar, también. Del widget de un complemento, los pedidos tal cual: su update()
+	 * corre al confirmar (settle()).
 	 *
 	 * @param array      $new   Los ajustes completos que se le pasan (los de hoy más lo pedido).
 	 * @param array      $old   Los de hoy (vacío al agregar).
@@ -711,7 +790,13 @@ final class Digitalisimo_AI_Widgets extends Digitalisimo_AI_Change_Tool {
 				return self::error( 'unknown_setting', 'Ese bloque no tiene el ajuste «' . self::clip( (string) $key ) . '». ' . ( array( 'title' ) === $valid ? 'No dice qué ajustes tiene: sólo le puedo poner título (title); lo demás, en Apariencia, Widgets.' : 'Tiene: ' . implode( ', ', $valid ) . '.' ) );
 			}
 		}
-		$made = self::call_update( $widget, $new, $old );
+		if ( ! self::core( $widget ) ) {
+			return $new;
+		}
+		if ( 'rss' === $base && isset( $new['url'] ) ) {
+			$old['url'] = $new['url']; // Así no va a buscar la dirección todavía.
+		}
+		$made = self::offline( function () use ( $widget, $new, $old ) { return self::call_update( $widget, $new, $old ); } );
 		if ( is_wp_error( $made ) ) {
 			return $made;
 		}
@@ -719,6 +804,45 @@ final class Digitalisimo_AI_Widgets extends Digitalisimo_AI_Change_Tool {
 			return self::error( 'rejected', 'El propio bloque no aceptó esos ajustes. No cambié nada.' );
 		}
 		return $made;
+	}
+
+	/**
+	 * Ya confirmado: el update() de verdad del widget que no se pudo probar antes. Si no deja los ajustes como decía la
+	 * tarjeta, no hay cambio.
+	 *
+	 * @return array|WP_Error El plan con el bloque como lo deja el widget.
+	 */
+	private static function settle( array $plan ) {
+		$wait = $plan['pending'] ?? null;
+		if ( ! $wait ) {
+			return $plan;
+		}
+		$wid    = $plan['widget'];
+		$widget = self::factory()[ $wait['base'] ] ?? null;
+		$made   = $widget ? self::call_update( $widget, $wait['new'], $wait['old'] ) : false;
+		if ( is_wp_error( $made ) ) {
+			return $made;
+		}
+		if ( ! is_array( $made ) ) {
+			return self::error( 'rejected', 'El propio bloque no aceptó esos ajustes. No cambié nada.' );
+		}
+		if ( $wait['feed'] && ! empty( $made['error'] ) ) {
+			return self::error( 'rejected', 'Esa dirección no respondió con noticias que se puedan mostrar. No cambié nada.' );
+		}
+		$ours = $plan['altered'] ?? array();
+		foreach ( self::altered( $wait['set'], $made ) as $key => $value ) {
+			if ( ! array_key_exists( $key, $ours ) || ! self::same( $ours[ $key ], $value ) ) {
+				return self::error( 'rejected', 'No lo hice: el propio bloque guardaría ' . self::setting_name( $key ) . ' como «' . self::value_words( $key, $value ) . '», no como se pidió. No cambié nada.' );
+			}
+		}
+		if ( 'edit' === $plan['action'] ) {
+			$stray = self::stray( self::inst_diff( $wait['old'], $made ), array_keys( $wait['set'] ), $wait['feed'] ? array( 'link', 'error' ) : array() );
+			if ( $stray ) {
+				return $stray;
+			}
+		}
+		$plan['instances'][ $wid ][1] = $made;
+		return $plan;
 	}
 
 	/** De lo pedido, lo que el widget guardaría distinto: clave => cómo lo deja. */
@@ -759,16 +883,15 @@ final class Digitalisimo_AI_Widgets extends Digitalisimo_AI_Change_Tool {
 
 	/** Los ajustes de un bloque para el modelo: sin los que guardan una clave y con los textos largos recortados. */
 	private static function masked( array $inst ) {
-		$out = array();
-		foreach ( $inst as $key => $value ) {
-			if ( preg_match( self::SECRET, (string) $key ) ) {
-				$out[ $key ] = '' === (string) ( is_scalar( $value ) ? $value : 'x' ) ? '' : '******';
-			} elseif ( is_string( $value ) && strlen( $value ) > self::MAX_SHOWN ) {
-				$out[ $key ] = substr( $value, 0, self::MAX_SHOWN ) . ' […recortado: es más largo]';
-			} else {
-				$out[ $key ] = $value;
+		$out = (array) Digitalisimo_AI_Content_Secrets::filter( $inst );
+		array_walk_recursive(
+			$out,
+			function ( &$value ) {
+				if ( is_string( $value ) && strlen( $value ) > self::MAX_SHOWN ) {
+					$value = substr( $value, 0, self::MAX_SHOWN ) . ' […recortado: es más largo]';
+				}
 			}
-		}
+		);
 		return $out;
 	}
 
@@ -779,6 +902,8 @@ final class Digitalisimo_AI_Widgets extends Digitalisimo_AI_Change_Tool {
 
 	/** Un valor en llano: sí o no, el nombre del menú, el texto sin marcas, o la lista tal cual. */
 	private static function value_words( $key, $value, $max = 120 ) {
+		// Antes de recortar: media clave ya no se reconoce, pero sigue siendo media clave.
+		$value = Digitalisimo_AI_Content_Secrets::filter( $value, (string) $key );
 		if ( is_bool( $value ) ) {
 			return $value ? 'sí' : 'no';
 		}
@@ -818,7 +943,21 @@ final class Digitalisimo_AI_Widgets extends Digitalisimo_AI_Change_Tool {
 	/* Aplicar y deshacer.                                                  */
 	/* ------------------------------------------------------------------ */
 
+	/** Las áreas son un solo dato del sitio, y los bloques de un mismo tipo, otro: un candado por cada uno. */
+	protected static function locks( array $plan ) {
+		$what = $plan['entry'] ?? $plan;
+		$out  = array( 'option|sidebars_widgets' );
+		foreach ( array_keys( (array) ( $what['instances'] ?? array() ) ) as $wid ) {
+			$out[] = 'option|widget_' . self::split( $wid )[0];
+		}
+		return $out;
+	}
+
 	protected static function apply( array $plan ) {
+		$plan = self::settle( $plan );
+		if ( is_wp_error( $plan ) ) {
+			return $plan;
+		}
 		$wid = $plan['widget'];
 		// La copia para deshacer (el bloque que se quita o se cambia, con su contenido), ANTES de escribir.
 		$id = self::add( array( 'action' => $plan['action'], 'areas' => $plan['areas'], 'instances' => $plan['instances'], 'label' => self::describe_instance( $wid, $plan['instances'][ $wid ][1] ?? $plan['instances'][ $wid ][0] ?? self::instance( $wid ) )['label'] ) );
@@ -865,22 +1004,44 @@ final class Digitalisimo_AI_Widgets extends Digitalisimo_AI_Change_Tool {
 		if ( ! current_user_can( self::CAP ) ) {
 			return self::forbidden( 'Tu usuario no puede cambiar los widgets del sitio.' );
 		}
-		$all = self::sidebars();
-		foreach ( (array) $entry['areas'] as $area => $pair ) {
-			if ( array_values( (array) ( $all[ $area ] ?? array() ) ) !== array_values( (array) $pair[1] ) ) {
-				return self::error( 'changed_since', 'Después de ese cambio alguien cambió ' . self::area_words( $area ) . ': no lo deshago para no borrar ese cambio.', 409 );
+		// Lo que ya está como antes (un deshacer que se quedó a medias) no estorba.
+		foreach ( self::off( $entry, 1 ) as $id => $kind ) {
+			if ( ! array_key_exists( $id, self::off( $entry, 0 ) ) ) {
+				continue;
 			}
-		}
-		foreach ( (array) $entry['instances'] as $wid => $pair ) {
-			if ( wp_json_encode( self::instance( $wid ) ) !== wp_json_encode( $pair[1] ) ) {
-				return self::error( 'changed_since', 'Después de ese cambio alguien cambió ese bloque: no lo deshago para no borrar ese cambio.', 409 );
-			}
+			return self::error( 'changed_since', 'Después de ese cambio alguien cambió ' . ( 'area' === $kind ? self::area_words( $id ) : 'ese bloque' ) . ': no lo deshago para no borrar ese cambio.', 412 );
 		}
 		return array();
 	}
 
+	/** Lo que hoy NO está como en ese lado del cambio (0 antes, 1 después): id => 'area' o 'widget'. */
+	private static function off( array $entry, $side ) {
+		$out = array();
+		$all = self::sidebars();
+		foreach ( (array) $entry['areas'] as $area => $pair ) {
+			if ( array_values( (array) ( $all[ $area ] ?? array() ) ) !== array_values( (array) $pair[ $side ] ) ) {
+				$out[ $area ] = 'area';
+			}
+		}
+		foreach ( (array) $entry['instances'] as $wid => $pair ) {
+			if ( wp_json_encode( self::instance( $wid ) ) !== wp_json_encode( $pair[ $side ] ) ) {
+				$out[ $wid ] = 'widget';
+			}
+		}
+		return $out;
+	}
+
+	/** Un cambio que no llegó a escribir nada (el proceso murió antes) no es «lo último». */
+	protected static function took_effect( array $entry ) {
+		return (bool) self::off( $entry, 0 );
+	}
+
 	protected static function apply_undo( array $plan ) {
-		self::write( (array) $plan['entry']['areas'], (array) $plan['entry']['instances'], 0 );
+		$entry = $plan['entry'];
+		self::write( (array) $entry['areas'], (array) $entry['instances'], 0 );
+		if ( self::off( $entry, 0 ) ) {
+			return self::error( 'undo_partial', 'No pude dejar los bloques como estaban. Lo de antes sigue guardado: puedes pedir otra vez que lo deshaga.', 500 );
+		}
 		return array( 'ok' => true );
 	}
 
@@ -901,31 +1062,28 @@ final class Digitalisimo_AI_Widgets extends Digitalisimo_AI_Change_Tool {
 			if ( 'text' === $plan['kind'] || 'html' === $plan['kind'] ) {
 				$what  = 'html' === $plan['kind'] ? 'un bloque de HTML' : 'un bloque de texto';
 				$what .= '' !== $plan['title'] ? ' con el título «' . self::clip( $plan['title'] ) . '»' : '';
-				$text  = 'Voy a agregar ' . $what . ' a ' . self::area_words( $plan['area'] ) . $place . ': «' . self::clip( self::plain_text( $plan['content'] ), 160 ) . '».';
+				$text  = 'Voy a agregar ' . $what . ' a ' . self::area_words( $plan['area'] ) . $place . ': «' . self::clip( self::plain_text( Digitalisimo_AI_Content_Secrets::text( $plan['content'] ) ), 160 ) . '».';
 				// Lo que el texto no deja ver: a dónde llevan sus enlaces.
-				return array( 'text' => $text . self::links_words( 'html' === $plan['kind'] ? $plan['content'] : '' ) . $seen, 'undo' => true );
+				return self::with_parts( $text, array(), $plan['instances'][ $plan['widget'] ][1], $seen );
 			}
 			$inst = $plan['instances'][ $plan['widget'] ][1];
 			$d    = self::describe_instance( $plan['widget'], $inst );
 			if ( 'block' === $plan['kind'] ) {
 				$text = 'Voy a agregar un bloque de ' . $d['type'] . ( '' !== $d['title'] ? ' con el título «' . self::clip( $d['title'] ) . '»' : '' ) . ' a ' . self::area_words( $plan['area'] ) . $place . ( '' !== $d['full'] ? ': «' . self::clip( $d['full'], 160 ) . '»' : '' ) . '.';
-				return array( 'text' => $text . self::links_words( $plan['content'] ) . $seen, 'undo' => true );
+				return self::with_parts( $text, array(), $inst, $seen );
 			}
 			// Un widget del sitio: sus ajustes, de la diferencia entre no estar y como lo deja el propio widget.
 			$diff = self::inst_diff( array(), $inst );
 			unset( $diff['title'] );
 			$more = self::diff_words( $diff );
 			$text = 'Voy a agregar un bloque de ' . $d['type'] . ( '' !== $d['title'] ? ' con el título «' . self::clip( $d['title'] ) . '»' : '' ) . ' a ' . self::area_words( $plan['area'] ) . $place . '.' . ( $more ? ' Sus ajustes: ' . self::join( $more ) . '.' : '' );
-			return array( 'text' => $text . self::altered_words( $plan ) . self::links_words( self::html_of( $inst ) ) . $seen, 'undo' => true );
+			return self::with_parts( $text . self::altered_words( $plan ), array(), $inst, self::pending_words( $plan ) . $seen );
 		}
 		$label = self::describe( $plan['widget'] )['label'];
 		if ( 'edit' === $action ) {
-			$html = '';
-			foreach ( $plan['diff'] as $pair ) {
-				$html .= is_string( $pair[1] ) ? ' ' . $pair[1] : '';
-			}
 			$seen = self::INACTIVE === $plan['from'] ? '' : ' Se verá enseguida en tu sitio.';
-			return array( 'text' => 'Voy a cambiar ' . $label . ' de ' . self::area_words( $plan['from'] ) . ': ' . self::join( self::diff_words( $plan['diff'] ) ) . '.' . self::altered_words( $plan ) . self::links_words( $html ) . $seen, 'undo' => true );
+			$text = 'Voy a cambiar ' . $label . ' de ' . self::area_words( $plan['from'] ) . ': ' . self::join( self::diff_words( $plan['diff'] ) ) . '.' . self::altered_words( $plan );
+			return self::with_parts( $text, $plan['instances'][ $plan['widget'] ][0], $plan['instances'][ $plan['widget'] ][1], self::pending_words( $plan ) . $seen );
 		}
 		if ( 'remove' === $action ) {
 			return array( 'text' => 'Voy a quitar ' . $label . ' de ' . self::area_words( $plan['from'] ) . '.' . ( self::INACTIVE === $plan['from'] ? '' : ' Dejará de verse en tu sitio.' ), 'undo' => true );
@@ -962,21 +1120,33 @@ final class Digitalisimo_AI_Widgets extends Digitalisimo_AI_Change_Tool {
 		return $parts ? ' Ojo: el propio bloque guarda ' . self::join( $parts ) . ', no como se pidió.' : '';
 	}
 
-	/** « Lleva un enlace a …» (lo que el texto de un HTML no deja ver). */
-	private static function links_words( $html ) {
-		$links = self::links( $html );
-		if ( ! $links ) {
+	/** Lo que se sabrá hasta guardar, dicho antes. */
+	private static function pending_words( array $plan ) {
+		$wait = $plan['pending'] ?? null;
+		if ( ! $wait ) {
 			return '';
 		}
-		return ' ' . ( 1 === count( $links ) ? 'Lleva un enlace a ' : 'Lleva enlaces a ' ) . self::join( array_map( function ( $u ) { return self::clip( $u, 120 ); }, array_slice( $links, 0, 6 ) ) ) . ( count( $links ) > 6 ? ' y otros más' : '' ) . '.';
+		return $wait['feed'] ? ' Al guardarlo, tu sitio irá a buscar las noticias a esa dirección: si no responde, no guardo nada.' : ' Es un bloque de un complemento, que revisa sus ajustes hasta que se guardan (ahí puede conectarse con su propio servicio): si los dejara distinto de esto, no guardo nada y te lo digo.';
 	}
 
-	/** Todo el HTML de los ajustes de un bloque (para buscar sus enlaces). */
-	private static function html_of( $inst ) {
-		$out = '';
-		foreach ( is_array( $inst ) ? $inst : array() as $value ) {
-			$out .= is_string( $value ) ? ' ' . $value : '';
+	/** La tarjeta con lo que el texto no deja ver (enlaces, imágenes, código…); agregar código pide la casilla. */
+	private static function with_parts( $text, $old, $new, $tail ) {
+		$old  = self::html_of( $old );
+		$new  = self::html_of( $new );
+		$card = array( 'text' => $text . Digitalisimo_AI_Content_Parts::words( $old, $new ) . $tail, 'undo' => true );
+		if ( Digitalisimo_AI_Content_Parts::code( $old, $new ) ) {
+			$card['text']     .= ' Ese código se ejecutará en el equipo de quien vea esa parte de tu sitio: acéptalo sólo si sabes de dónde viene.';
+			$card['ack']       = true;
+			$card['ack_label'] = 'Sí, quiero poner este código en mi sitio.';
 		}
+		return $card;
+	}
+
+	/** Todo el HTML de los ajustes de un bloque, también el de listas dentro de listas. */
+	private static function html_of( $inst ) {
+		$out  = '';
+		$inst = is_array( $inst ) ? $inst : array();
+		array_walk_recursive( $inst, function ( $value ) use ( &$out ) { $out .= is_string( $value ) ? "\n" . $value : ''; } );
 		return $out;
 	}
 
@@ -1098,6 +1268,12 @@ final class Digitalisimo_AI_Widgets extends Digitalisimo_AI_Change_Tool {
 	private static function describe_instance( $wid, $inst ) {
 		list( $base ) = self::split( $wid );
 		$inst  = is_array( $inst ) ? $inst : array();
+		// Antes de recortar, para no dejar a la vista media clave.
+		foreach ( array( 'title', 'text', 'content' ) as $key ) {
+			if ( isset( $inst[ $key ] ) && is_string( $inst[ $key ] ) ) {
+				$inst[ $key ] = Digitalisimo_AI_Content_Secrets::text( $inst[ $key ] );
+			}
+		}
 		$type  = self::WORDS[ $base ] ?? '';
 		$title = trim( wp_strip_all_tags( (string) ( is_scalar( $inst['title'] ?? '' ) ? ( $inst['title'] ?? '' ) : '' ) ) );
 		$html  = $inst['text'] ?? ( $inst['content'] ?? '' );
@@ -1119,12 +1295,6 @@ final class Digitalisimo_AI_Widgets extends Digitalisimo_AI_Change_Tool {
 		$short = '' !== $title ? $title : ( '' !== $text ? self::clip( $full, 40 ) : $type );
 		$label = 'el bloque de ' . $type . ( '' !== $title ? ' «' . self::clip( $title ) . '»' : ( '' !== $text ? ' que dice «' . self::clip( $full, 60 ) . '»' : '' ) );
 		return array( 'type' => $type, 'title' => $title, 'text' => $text, 'full' => $full, 'short' => $short, 'label' => $label );
-	}
-
-	/** Las direcciones de los enlaces (y fuentes de imágenes) de un HTML, sin repetir. */
-	private static function links( $html ) {
-		preg_match_all( '/\b(?:href|src)\s*=\s*(["\'])(.*?)\1/i', (string) $html, $m );
-		return array_values( array_unique( array_filter( array_map( 'trim', $m[2] ?? array() ), 'strlen' ) ) );
 	}
 
 	private static function plain_text( $html ) {
