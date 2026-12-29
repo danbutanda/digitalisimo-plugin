@@ -455,7 +455,7 @@ w_section(
 		$text = array();
 		foreach ( array( 'jorge.prueba@example.test', 'julia.prueba@example.test' ) as $mail ) {
 			$id = (int) wp_insert_user( array( 'user_login' => $mail, 'user_email' => $mail, 'user_pass' => wp_generate_password(), 'role' => 'editor' ) );
-			foreach ( array( 'digitalisimo-ia/users' => array( 'action' => 'set_role', 'role' => 'administrator' ), 'digitalisimo-ia/admin-profile' => array( 'action' => 'app_password_create', 'name' => 'Prueba' ) ) as $name => $input ) {
+			foreach ( array( 'digitalisimo-ia/users' => array( 'action' => 'set_role', 'role' => 'administrator' ), 'digitalisimo-ia/admin-profile' => array( 'action' => 'update', 'set' => array( 'bio' => 'Hola.' ) ) ) as $name => $input ) {
 				$input += array( 'user' => $mail );
 				$desk->setValue( null, $me );
 				$card = Digitalisimo_AI_Assistant_Card::build( array( 'name' => $name ), $input, 'destructive' );
@@ -463,7 +463,8 @@ w_section(
 				$said = Digitalisimo_AI_Assistant_Card::said( $card );
 				w_check( false !== strpos( $card['text'], '(su usuario es ' . $mail . ' y su correo, ' . $mail . ')' ), 'Tarjeta del chat: la persona ve nombre, usuario y correo completos (' . $name . '): ' . $card['text'] );
 				w_check( false === strpos( $said, $mail ) && false !== strpos( $said, 'cuenta ' . $id ), 'Tarjeta del chat: lo que vuelve al modelo va tapado y con su número de cuenta (' . $name . '): ' . $said );
-				$out = Digitalisimo_AI_Assistant_Card::build( array( 'name' => $name ), $input, 'destructive' );
+				// Pedida por su número: el aviso de «Lleva una dirección de correo» sólo repite el que vino en la llamada.
+				$out = Digitalisimo_AI_Assistant_Card::build( array( 'name' => $name ), array( 'user' => 'cuenta ' . $id ) + $input, 'destructive' );
 				w_check( false === strpos( (string) wp_json_encode( $out, JSON_UNESCAPED_SLASHES ), $mail ), 'Tarjeta del chat: fuera del chat, ni en los detalles (' . $name . ')' );
 				$text[ $name ][] = $card['text'];
 			}
