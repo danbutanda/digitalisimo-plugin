@@ -30,6 +30,8 @@
   const lum = (x) => { const f = (v) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4); }; return 0.2126 * f(x.r) + 0.7152 * f(x.g) + 0.0722 * f(x.b); };
   const ratio = (a, b) => { const x = lum(a); const y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
   const bgOf = (node) => { for (let n = node; n && n.nodeType === 1; n = n.parentElement) { const col = rgb(getComputedStyle(n).backgroundColor); if (col && col.a > 0.5) return col; } return { r: 255, g: 255, b: 255, a: 1 }; };
+  /** ¿Hay una imagen o un degradado detrás? Entonces el color liso que se alcanza a leer no es el fondo real. */
+  const overImage = (node) => { for (let n = node; n && n.nodeType === 1; n = n.parentElement) if (getComputedStyle(n).backgroundImage !== 'none') return true; return false; };
   const best = (bg, list) => list.find((h) => ratio(hex(h), bg) >= 4.5) || (lum(bg) > 0.18 ? '#000000' : '#ffffff');
   /** Texto sobre el acento (claro u oscuro, el de más contraste) y grises y estados con 4.5:1 sobre el fondo real. */
   function tune(scope, accentEl) {
@@ -37,9 +39,11 @@
     if (acc) scope.style.setProperty('--dhf-on-accent', ratio(acc, hex('#111111')) >= ratio(acc, hex('#ffffff')) ? '#111111' : '#ffffff');
     const bg = bgOf(scope);
     const light = lum(bg) > 0.18;
-    // El color de texto del sitio se respeta; sólo si no llega a 4.5:1 (el gris de fábrica del kit da 4.29) se oscurece.
+    // El color de texto del sitio se respeta; sólo si no llega a 4.5:1 (el gris de fábrica del kit da 4.29) se oscurece. Con
+    // una imagen detrás, o si casi no se vería (menos de 2:1: hay un vídeo u otra capa), el fondo real es otro y no se toca.
     const own = rgb(getComputedStyle(scope).color);
-    if (own && ratio(own, bg) < 4.5) scope.style.setProperty('--dhf-text', best(bg, light ? ['#595959', '#404040'] : ['#d9d9d9']));
+    const seen = own ? ratio(own, bg) : 21;
+    if (seen < 4.5 && seen >= 2 && !overImage(scope)) scope.style.setProperty('--dhf-text', best(bg, light ? ['#595959', '#404040'] : ['#d9d9d9']));
     scope.style.setProperty('--dhf-muted', best(bg, light ? ['#595959', '#404040'] : ['#b3b3b3', '#d9d9d9']));
     scope.style.setProperty('--dhf-ok', best(bg, light ? ['#1a7f37', '#0f5a26'] : ['#4ade80', '#86efac']));
     scope.style.setProperty('--dhf-no', best(bg, light ? ['#b42318', '#8a1a12'] : ['#f87171', '#fca5a5']));

@@ -48,6 +48,11 @@ class Digitalisimo_Hosting_Whois_Lookup {
 	 * errorCode 404 y el nombre del dominio en el texto, pero sin rdapConformance o sin el tipo de RDAP.
 	 */
 	const LOOSE_404 = array( 'rdap.registro.br' => 'empty', 'rdap.nominet.uk' => 'named', 'rdap.gmoregistry.net' => 'named' );
+	/**
+	 * Extensiones institucionales donde «no existe» vale: su registro contestó por un dominio registrado en ellas
+	 * (2026-12-29: salud.gob.mx y udem.edu.mx en whois.mx). En las demás puede administrarlas otra entidad.
+	 */
+	const INSTITUTIONAL_OK = array( '.gob.mx', '.edu.mx' );
 	const RDAP_TYPE = '~^application/rdap\+json\s*(;|$)~i';
 
 	/**
@@ -107,11 +112,14 @@ class Digitalisimo_Hosting_Whois_Lookup {
 		elseif ( isset( self::WHOIS[ $tld ] ) ) $rec = self::whois( self::WHOIS[ $tld ], $domain );
 		// Sin el directorio no se sabe si la extensión tiene consulta: es un fallo nuestro, no una afirmación.
 		else return self::blank( $loaded || isset( self::WEB[ $tld ] ) ? 'unsupported' : 'error', $loaded ? '' : 'network' );
-		// El registro no contesta (por ejemplo, el hosting bloquea la salida por el puerto 43): el DNS sólo puede confirmar
-		// que SÍ está registrado. Sin DNS no se deduce nada: hay dominios registrados que no lo tienen.
-		if ( 'error' === $rec['status'] ) {
+		// El registro no contesta (por ejemplo, el hosting bloquea la salida por el puerto 43) o dice que no existe: el DNS sólo
+		// puede confirmar que SÍ está registrado. Hay registros que niegan nombres que no administran (Nominet, los .ac.uk).
+		// Sin DNS, o si falla, no se deduce nada: hay dominios registrados que no lo tienen, y uno libre sigue libre.
+		if ( 'registered' !== $rec['status'] ) {
 			$ns = self::delegation( $domain );
 			if ( $ns ) return array( 'status' => 'registered', 'via' => 'dns', 'ns' => $ns, 'partial' => true ) + self::blank();
+			$ext = strstr( $domain, '.' );
+			if ( 'available' === $rec['status'] && preg_match( Digitalisimo_Hosting_Whois::INSTITUTIONAL, $ext ) && ! in_array( $ext, self::INSTITUTIONAL_OK, true ) ) return self::blank( 'error', 'unclear' );
 		}
 		return $rec;
 	}

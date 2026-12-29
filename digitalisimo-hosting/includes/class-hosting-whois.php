@@ -47,8 +47,10 @@ class Digitalisimo_Hosting_Whois {
 		'ae' => 'co net org sch ac gov mil', 'au' => 'com net org edu gov asn id', 'cn' => 'com net org gov edu ac mil', 'eg' => 'com net org edu gov', 'gr' => 'com net org edu gov', 'hk' => 'com net org edu gov idv', 'id' => 'co or ac go web sch net my biz', 'il' => 'co org net ac gov muni',
 		'in' => 'co net org gen firm ind ac edu res gov mil', 'it' => 'gov edu', 'jp' => 'co or ne ac ad ed go gr lg', 'ke' => 'co or ne go ac sc', 'kr' => 'co or ne re pe go ac', 'my' => 'com net org edu gov mil name biz', 'ng' => 'com net org edu gov mil name sch', 'nz' => 'co net org govt ac geek gen school',
 		'ph' => 'com net org edu gov mil', 'pk' => 'com net org edu gov', 'pt' => 'com org edu gov', 'sa' => 'com net org edu gov med sch', 'sg' => 'com net org edu gov per', 'th' => 'co or ac go in net mi', 'tr' => 'com net org gov edu gen web info biz name tel bel pol k12 av dr bbs tv', 'tw' => 'com net org edu gov idv mil',
-		'ua' => 'com net org edu gov in', 'uk' => 'co org me ltd plc net sch ac gov nhs', 'vn' => 'com net org edu gov int ac biz info name', 'za' => 'co net org gov ac web nom law edu',
+		'ua' => 'com net org edu gov in', 'uk' => 'co org me ltd plc net sch', 'vn' => 'com net org edu gov int ac biz info name', 'za' => 'co net org gov ac web nom law edu',
 	);
+	/** Las que administra una entidad distinta del registro del país, que las niega: ni se consultan ni son un dominio. */
+	const ELSEWHERE = array( 'ac.uk', 'gov.uk', 'nhs.uk' );
 	/** Extensiones reservadas a instituciones: nunca se ofrece registrarlas ni transferirlas. */
 	const INSTITUTIONAL = '/^\.(gob|gov|gub|go|govt|edu|ed|ac|mil|sch|k12)\.[a-z]{2}$/';
 	const MONTHS = array( 1 => 'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre' );
@@ -101,10 +103,12 @@ class Digitalisimo_Hosting_Whois {
 		if ( '' === trim( $raw ) ) return $fail( $ask );
 		$suffixes = self::suffixes();
 		$p = Digitalisimo_Hosting_Finder::parse( $raw, $suffixes );
+		$ext = ! empty( $p['subdomain'] ) && preg_match( '/^[^.]+\.([^.]+\.[^.]+)$/', Digitalisimo_Hosting_Checkout::clean_domain( $raw ), $m ) ? $m[1] : '';
+		if ( in_array( $ext, self::ELSEWHERE, true ) ) return $fail( 'Todavía no podemos consultar dominios .' . $ext . '. No sabemos si está registrado.' );
 		if ( '' !== $p['error'] ) return $fail( ! empty( $p['subdomain'] ) ? 'Escribe sólo el dominio principal, sin lo que va antes: ejemplo.com en lugar de tienda.ejemplo.com.' : ( strlen( $raw ) <= 300 && false === strpos( $raw, '.' ) ? $ask : $p['error'] ) );
 		if ( '' === $p['ext'] || ! preg_match( '/^(\.[a-z0-9][a-z0-9-]*)?\.(?!\d+$)[a-z0-9][a-z0-9-]*[a-z0-9]$/', $p['ext'] ) ) return $fail( $ask );
 		$domain = $p['label'] . $p['ext'];
-		if ( in_array( $domain, $suffixes, true ) ) return $fail( '«' . $domain . '» es una extensión, no un dominio. ' . $ask );
+		if ( in_array( $domain, $suffixes, true ) || in_array( $domain, self::ELSEWHERE, true ) ) return $fail( '«' . $domain . '» es una extensión, no un dominio. ' . $ask );
 		return array( 'domain' => $domain, 'ext' => $p['ext'], 'display' => '' !== $p['display'] ? $p['display'] . $p['ext'] : $domain, 'error' => '' );
 	}
 
@@ -250,7 +254,7 @@ class Digitalisimo_Hosting_Whois {
 		);
 		if ( $registered ) {
 			$out['headline'] = 'Este dominio ya está registrado';
-			if ( $rec['partial'] ) $out['message'] = 'El registro no contestó, así que faltan el registrador y las fechas. Sabemos que está registrado porque tiene servidores DNS funcionando.';
+			if ( $rec['partial'] ) $out['message'] = 'El registro no nos dio sus datos, así que faltan el registrador y las fechas. Sabemos que está registrado porque tiene servidores DNS funcionando.';
 			else {
 				$sec = array( true => array( 'on', 'Activo', 'Las respuestas de su DNS van firmadas y es más difícil suplantarlo.' ), false => array( 'off', 'Sin activar', 'Es una protección opcional contra la suplantación del dominio.' ) );
 				$is = null === $rec['dnssec'] ? array( 'unknown', 'El registro no lo informa', '' ) : $sec[ $rec['dnssec'] ];
@@ -272,7 +276,7 @@ class Digitalisimo_Hosting_Whois {
 		$tech = array();
 		if ( $registered || 'available' === $rec['status'] ) {
 			$tech[] = array( 'Dominio consultado', $p['domain'] );
-			$tech[] = array( 'Fuente', 'dns' === $rec['via'] ? 'DNS (el registro no contestó)' : ( 'rdap' === $rec['via'] ? 'RDAP' : 'WHOIS' ) . ' de ' . $rec['server'] );
+			$tech[] = array( 'Fuente', 'dns' === $rec['via'] ? 'DNS (el registro no dio datos)' : ( 'rdap' === $rec['via'] ? 'RDAP' : 'WHOIS' ) . ' de ' . $rec['server'] );
 			foreach ( array( 'created' => 'Alta', 'expires' => 'Vencimiento', 'updated' => 'Última modificación' ) as $k => $label ) if ( '' !== $rec[ $k ] ) $tech[] = array( $label, $rec[ $k ] );
 			if ( $rec['codes'] ) $tech[] = array( 'Estados', implode( ', ', $rec['codes'] ) );
 			foreach ( $rec['ds'] as $ds ) $tech[] = array( 'Registro DS', $ds );

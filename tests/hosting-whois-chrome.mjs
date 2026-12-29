@@ -2,7 +2,7 @@
 // (el marcado de [digitalisimo_whois], sus hojas y sus scripts, con el servidor simulado): resultado sin recargar, las
 // cuatro respuestas distintas, un fallo jamás se ve como libre, «Intentar de nuevo», el buscador que se abre ahí mismo,
 // ?dominio= en la dirección, lo recibido se pinta como texto, contraste de 4.5:1 en claro (con el gris de fábrica del kit,
-// #7A7A7A) y en oscuro, sin desbordar; el foco del teclado pasa al resultado y el buscador abierto aquí carga el carrito.
+// #7A7A7A) y en oscuro, sin tocar el texto sobre una foto, un degradado o un vídeo, sin desbordar; el foco del teclado pasa al resultado y el buscador abierto aquí carga el carrito.
 // Sin Chrome o sin puppeteer-core (CI), se salta con un aviso. CHROME_PATH y PUPPETEER_PATH cambian las rutas.
 // Uso: timeout 180 node tests/hosting-whois-chrome.mjs
 import assert from 'node:assert/strict';
@@ -99,7 +99,7 @@ try {
   await ask(page, 'libre.es', 'Todavía no podemos consultar');
   ok((await page.$(`${C}card.is-unsupported`)) && (await page.$eval('a.digitalisimo-whois__action', (a) => a.href + a.rel)) === 'https://www.dominios.es/noopener nofollow', 'Extensión que no se puede consultar: respuesta propia');
   await ask(page, 'parcial.mx', 'ya está registrado');
-  ok((await text(page, `${C}message`)).includes('no contestó') && !(await text(page, `${C}facts`)).includes('Vence'), 'Confirmado sólo por DNS: no inventa fechas ni registrador');
+  ok((await text(page, `${C}message`)).includes('no nos dio sus datos') && !(await text(page, `${C}facts`)).includes('Vence'), 'Confirmado sólo por DNS: no inventa fechas ni registrador');
   for (const [q, t] of [['malo', 'Escribe el dominio completo'], ['muchas.com', 'Espera un minuto'], ['roto.com', 'No pudimos consultar'], ['sinred.com', 'Revisa tu conexión']]) {
     await ask(page, 'libre.com', 'no está registrado'); await ask(page, q, t);
     ok((await text(page, `${C}results`)) === '' && !(await page.$eval(`${C}submit`, (b) => b.disabled)), `${q}: sólo el aviso, sin dejar el resultado anterior`);
@@ -149,6 +149,20 @@ try {
   ok(!bad.length, `Contraste de 4.5:1 en una página oscura ${bad}`);
   ok((await dark.$eval(`${C}bar`, (b) => getComputedStyle(b).flexDirection)) === 'row' && (await dark.evaluate(() => document.documentElement.scrollWidth)) <= 1200, 'En computadora el campo y el botón van en una fila');
   for (const q of ['libre.com', 'caido.mx']) { await ask(dark, q, q); bad = await low(dark); ok(!bad.length, `Contraste en oscuro con ${q} ${bad}`); }
+  // Con una foto, un degradado o un vídeo detrás no se sabe el color del fondo: el texto del sitio no se toca.
+  const color = (p, sel) => p.$eval(sel, (e) => getComputedStyle(e).color);
+  for (const fondo of ['foto', 'degradado', 'liso', 'video']) {
+    const p = await open(`?fondo=${fondo}`);
+    ok((await color(p, `${C}label`)) === 'rgb(255, 255, 255)', `Fondo oscuro (${fondo}): el texto blanco de la consulta sigue blanco ${await color(p, `${C}label`)}`);
+    await ask(p, 'libre.com', 'no está registrado');
+    const dim = []; for (const x of ['headline', 'hint']) { const v = await color(p, `${C}${x}`); if (contrast(v, 'rgb(17, 24, 39)') < 4.5) dim.push(`${x} ${v}`); }
+    ok(!dim.length, `Fondo oscuro (${fondo}): el aviso y los textos secundarios se leen ${dim}`);
+    await p.click(`${C}action`); await waitText(p, '.digitalisimo-finder__status', 'libre.com está disponible');
+    ok((await color(p, '.digitalisimo-finder__main-domain')) === 'rgb(255, 255, 255)', `Fondo oscuro (${fondo}): el buscador tampoco lo oscurece ${await color(p, '.digitalisimo-finder__main-domain')}`);
+    await p.close();
+  }
+  const grey = await open('?fondo=degradado gris');
+  ok((await color(grey, `${C}label`)) === 'rgb(122, 122, 122)', `Con degradado, el gris del sitio también se queda como está ${await color(grey, `${C}label`)}`);
   ok(!errors.length, `Sin errores de JavaScript${errors.length ? ': ' + errors.join(' | ') : ''}`);
 } finally {
   await browser.close();

@@ -375,7 +375,8 @@ check( empty( ask( 'salud.gob.mx' )['offers']['transfer'] ), 'W16.5 .gob.mx nunc
 // 6. Consultas al mismo tiempo.
 fresh(); $slot = new ReflectionMethod( $W, 'slot' ); if ( PHP_VERSION_ID < 80100 ) $slot->setAccessible( true );
 $held = array(); for ( $i = 0; $i < $W::SLOTS; $i++ ) $held[] = $slot->invoke( null );
-if ( false === $slot->invoke( null ) ) {
+$locks = false === $slot->invoke( null );
+if ( $locks ) {
 	rdap( 'ocupado.com', answer( 404, '' ) ); $x = $W::search( 'ocupado.com' );
 	check( is_wp_error( $x ) && 'digitalisimo_whois_busy' === $x->code && false !== strpos( $x->message, 'segundos' ) && ! preg_grep( '#ocupado#', $GLOBALS['asked'] ), 'W16.6 con ' . $W::SLOTS . ' consultas en curso, la siguiente dice «ocupado» y no sale a la red' );
 	fclose( array_pop( $held ) ); check( 'available' === status( 'ocupado.com' ), 'W16.6 al terminar una, se atiende' );
@@ -435,5 +436,29 @@ $at = $srv ? (string) stream_socket_get_name( $srv, false ) : '';
 $slow = $srv && ':0' !== substr( $at, -2 ) ? @stream_socket_client( 'tcp://' . $at, $en, $es, 2 ) : false;
 if ( $slow ) { $t = microtime( true ); $x = $L::read( $slow, $t + 1 ); check( array( 'error' => 'network' ) === $x && microtime( true ) - $t < 2.5, 'W15 un socket mudo se suelta al llegar al tope de tiempo' ); }
 else echo "AVISO: sin sockets locales en este PHP, se salta el socket mudo real.\n";
+
+// 15. Un registro puede decir «no existe» de un nombre que no administra (Nominet, de ox.ac.uk).
+$uk = 'https://rdap.nominet.uk/uk/domain/'; $none = function ( $d ) { return answer( 404, '{"errorCode":404,"title":"Domain ' . $d . ' not found"}', 'application/json;charset=utf-8' ); };
+$GLOBALS['ns'] = array(); $GLOBALS['w43'] = array();
+fresh(); $d = get_site_option( $L::DIRECTORY ); $d['map']['uk'] = 'https://rdap.nominet.uk/uk/'; update_site_option( $L::DIRECTORY, $d );
+foreach ( array( 'ox.ac.uk', 'service.gov.uk', 'england.nhs.uk' ) as $q ) { $GLOBALS['net'][ $uk . $q ] = $none( $q ); $r = ask( $q ); $e = strstr( $q, '.' ); check( is_wp_error( $r ) && false !== strpos( $r->message, "consultar dominios $e" ), "W16.15 $q: Nominet no administra $e, no se consulta y se dice · " . json_encode( $r, JSON_UNESCAPED_UNICODE ) ); }
+check( is_wp_error( ask( 'ac.uk' ) ) && false !== strpos( ask( 'ac.uk' )->message, 'es una extensión' ), 'W16.15 ac.uk solo es una extensión' );
+$GLOBALS['net'][ $uk . 'escuela.sch.uk' ] = $none( 'escuela.sch.uk' ); $GLOBALS['net'][ $uk . 'libre.co.uk' ] = $none( 'libre.co.uk' );
+check( 'error' === status( 'escuela.sch.uk' ) && 'available' === status( 'libre.co.uk' ), 'W16.15 un «libre» en una extensión institucional es «no pudimos consultar»; en .co.uk vale' );
+$GLOBALS['w43'] = array( 'libre.gob.pe' => "Domain Name: libre.gob.pe\nDomain Status: No Object Found\n", 'libre.gob.mx' => sample( 'whois-mx-404.txt' ), 'libre.edu.mx' => sample( 'whois-mx-404.txt' ) );
+check( 'error' === status( 'libre.gob.pe' ) && 'available' === status( 'libre.gob.mx' ) && 'available' === status( 'libre.edu.mx' ), 'W16.15 salvo .gob.mx y .edu.mx, comprobados: NIC México contesta por ellos' );
+// En cualquier extensión, un nombre con servidores DNS no está libre.
+fresh(); rdap( 'delegado.com', answer( 404, '' ) ); $GLOBALS['w43']['delegado.com.mx'] = sample( 'whois-mx-404.txt' ); $GLOBALS['ns'] = array( 'delegado.com' => array( 'ns1.dns-ejemplo.net', 'ns2.dns-ejemplo.net' ), 'delegado.com.mx' => array( 'ns1.dns-ejemplo.net' ), 'escuela.sch.uk' => array( 'ns1.dns-ejemplo.net' ) );
+foreach ( array( 'delegado.com', 'delegado.com.mx', 'escuela.sch.uk' ) as $q ) { $r = ask( $q ); check( 'registered' === $r['status'] && $r['partial'] && $r['nameservers'] && empty( $r['offers']['register'] ) && false === strpos( json_encode( $r, JSON_UNESCAPED_UNICODE ), 'no contestó' ), "W16.15 $q tiene DNS: no es libre, y no se dice que el registro no contestó · " . json_encode( $r, JSON_UNESCAPED_UNICODE ) ); }
+fresh(); rdap( 'libre-dns.com', answer( 404, '' ) ); $GLOBALS['ns'] = array( 'libre-dns.com' => array( null, false, '' ) );
+check( 'available' === status( 'libre-dns.com' ) && in_array( 'dns://libre-dns.com', $GLOBALS['asked'], true ), 'W16.15 si el DNS falla o no trae nada, sigue libre: lo dijo el registro' );
+// La consulta de DNS ocupa el mismo lugar que la del registro.
+if ( $locks ) {
+	fresh(); rdap( 'con-lugar.com', answer( 404, '' ) ); $one = function () { return 1; }; $during = null;
+	$spy = function ( $pre, $domain ) use ( &$during, $slot ) { if ( 'con-lugar.com' === $domain ) $during = $slot->invoke( null, true ); return $pre; };
+	add_filter( 'digitalisimo_hosting_whois_slots', $one ); add_filter( 'digitalisimo_hosting_whois_pre_dns', $spy, 10, 2 );
+	check( 'available' === status( 'con-lugar.com' ) && false === $during, 'W16.15 la consulta de DNS queda dentro del tope de simultáneas' );
+	drop_filter( 'digitalisimo_hosting_whois_slots', $one ); drop_filter( 'digitalisimo_hosting_whois_pre_dns', $spy );
+}
 
 echo "Consulta WHOIS: {$GLOBALS['checks']} comprobaciones correctas.\n";
