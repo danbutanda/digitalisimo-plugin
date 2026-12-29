@@ -1270,7 +1270,11 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		$user    = get_current_user_id();
 		$product = $GLOBALS['product'] ?? null;
 		unset( $GLOBALS['product'] );
-		$back = function () use ( $user, $product ) {
+		// Y la entrada actual es la página donde va: sin esto contaría la que dejó puesta otro widget de la misma petición.
+		$current         = $GLOBALS['post'] ?? null;
+		$GLOBALS['post'] = get_post( (int) $post_id ); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+		$back = function () use ( $user, $product, $current ) {
+			$GLOBALS['post'] = $current; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
 			if ( get_current_user_id() !== $user ) {
 				wp_set_current_user( $user );
 			}

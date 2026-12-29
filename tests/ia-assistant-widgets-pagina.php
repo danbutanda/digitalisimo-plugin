@@ -630,11 +630,14 @@ check( 'digitalisimo_ia_page_widgets_not_widget' === w_code( $r ) && false !== s
 digi_pw_widget( 'resenas', 'Reseñas', $adv );
 $GLOBALS['pw_render']['resenas'] = function () { return get_current_user_id() ? '<p>Configura tu clave</p>' : ''; };
 $GLOBALS['product'] = 'el de antes';
+$GLOBALS['post']    = 'la de antes';
+$GLOBALS['pw_render']['resenas'] = function () { $GLOBALS['w_post'] = $GLOBALS['post']->ID ?? 0; return get_current_user_id() ? '<p>Configura tu clave</p>' : ''; };
 $me = get_current_user_id();
 $ev = t_ask( $NAME, array( 'action' => 'add', 'post_id' => $inicio, 'widget_type' => 'resenas' ), 'pon las reseñas' );
 check( false !== strpos( (string) ( t_card( $ev )['text'] ?? '' ), 'sale vacío' ), 'W15: lo que sólo ve quien administra no cuenta: se prueba como visitante: ' . ( t_card( $ev )['text'] ?? 'sin tarjeta' ) );
 check( $me === get_current_user_id() && 'el de antes' === $GLOBALS['product'], 'W15: y al terminar vuelven el usuario y el producto que había' );
-unset( $GLOBALS['product'] );
+check( $inicio === (int) ( $GLOBALS['w_post'] ?? 0 ) && 'la de antes' === $GLOBALS['post'], 'W15: se prueba con la página donde va como entrada actual, y luego vuelve la que había' );
+unset( $GLOBALS['product'], $GLOBALS['post'] );
 
 /* ---------------- W16: «el menú del encabezado en una sola línea», con 11 enlaces ---------------- */
 // Los ajustes son los del menú propio (modules/digitalisimo-navigation/widgets/class-nav-menu.php); el HTML real lleva
