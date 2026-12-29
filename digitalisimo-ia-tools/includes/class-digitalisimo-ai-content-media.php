@@ -36,7 +36,6 @@ final class Digitalisimo_AI_Content_Media extends Digitalisimo_AI_Content_Tool {
 	const MAX         = 30;
 	const MAX_DELETE  = 20;
 	const SCAN        = 300;
-	const SCAN_USES   = 30;
 	const MAX_BYTES   = 67108864;
 	const BACKUPS     = 'digitalisimo-ai-undo';
 	const TYPES       = array( 'image' => 'image', 'video' => 'video', 'audio' => 'audio', 'document' => array( 'application', 'text' ) );
@@ -44,6 +43,7 @@ final class Digitalisimo_AI_Content_Media extends Digitalisimo_AI_Content_Tool {
 	const FILTERS     = array( 'search', 'type', 'after', 'before', 'unused', 'min_kb', 'order', 'page', 'limit' );
 	const HALF        = 'a medias';
 	const PARTIAL     = ' Tu sitio tiene tanto contenido que no lo revisé todo.';
+	const UNFINISHED  = 'Tu sitio tiene mucho contenido y todavía no termino de buscar dónde se usan estos archivos. Aún no digo cuáles están sin usar, para no equivocarme. Pide lo mismo otra vez y sigo donde me quedé.';
 	const UNSEEN      = 'Puede usarse en lugares que no puedo ver (hojas de estilo, otros complementos, otros sitios).';
 
 	public static function definition() {
@@ -238,7 +238,7 @@ final class Digitalisimo_AI_Content_Media extends Digitalisimo_AI_Content_Tool {
 	protected static function read( $action, array $input ) {
 		if ( 'options' === $action ) {
 			return array(
-				'list'       => 'search (nombre o título), type (' . self::join( array_keys( self::TYPES ), ' o ' ) . '), after y before (AAAA-MM-DD, fecha de subida), unused true, min_kb, order (date: lo más nuevo primero; size: lo más pesado primero; name), page y limit (hasta 50). Con unused, min_kb u order size se revisan los ' . self::SCAN . ' más nuevos que coinciden (con unused, ' . self::SCAN_USES . ' por página).',
+				'list'       => 'search (nombre o título), type (' . self::join( array_keys( self::TYPES ), ' o ' ) . '), after y before (AAAA-MM-DD, fecha de subida), unused true, min_kb, order (date: lo más nuevo primero; size: lo más pesado primero; name), page y limit (hasta 50). Con unused, min_kb u order size se revisan los ' . self::SCAN . ' más nuevos que coinciden. Con unused, si el sitio es muy grande puede contestar «incompleto»: repite la misma llamada y sigue donde iba.',
 				'update'     => 'set con caption (la leyenda que se ve bajo la imagen) o description; vacío lo quita.',
 				'delete'     => 'media, media_id o ids (hasta ' . self::MAX_DELETE . '). Borra para siempre el archivo y sus tamaños; no se puede deshacer' . ( self::trash_on() ? ' (en este sitio van a la papelera de medios y sí se puede).' : '.' ),
 				'replace'    => 'media (el que se queda, con su dirección) y with o with_id (el archivo nuevo, que ya está en la biblioteca y es del mismo tipo: jpg con jpg, png con png, pdf con pdf). El nuevo se queda también en la biblioteca.',
@@ -305,7 +305,6 @@ final class Digitalisimo_AI_Content_Media extends Digitalisimo_AI_Content_Tool {
 			$more = count( $rows ) > $limit;
 			$rows = array_slice( $rows, 0, $limit );
 		} else {
-			$limit = $unused ? min( $limit, self::SCAN_USES ) : $limit;
 			$all   = array_values( array_filter( (array) get_posts( $args + array( 'posts_per_page' => self::SCAN ) ), array( __CLASS__, 'is_media' ) ) );
 			if ( $min ) {
 				$all = array_values( array_filter( $all, function ( $att ) use ( $min ) { return (int) ceil( self::bytes( (int) $att->ID ) / 1024 ) >= $min; } ) ); // Como el «kb» que se muestra.
@@ -314,12 +313,18 @@ final class Digitalisimo_AI_Content_Media extends Digitalisimo_AI_Content_Tool {
 				usort( $all, function ( $a, $b ) { return self::bytes( (int) $b->ID ) <=> self::bytes( (int) $a->ID ); } );
 			}
 			if ( $unused ) {
-				// Cada página revisa un tramo: buscar dónde se usa cada archivo cuesta varias consultas.
-				$slice = array_slice( $all, ( $page - 1 ) * self::SCAN_USES, self::SCAN_USES );
-				$more  = count( $all ) > $page * self::SCAN_USES;
-				$rows  = array_slice( array_values( array_filter( $slice, function ( $att ) { return ! self::uses( $att ); } ) ), 0, $limit );
-				$out['revisados'] = count( $slice );
-				$out['nota']      = 'Son los que no encontré en uso entre los ' . count( $slice ) . ' revisados' . ( $more ? ' (hay más: pide la página siguiente)' : '' ) . '. ' . self::UNSEEN;
+				// Todos a la vez, recorriendo el contenido una sola vez; la página siguiente usa la misma respuesta.
+				$seen = Digitalisimo_AI_Content_Uses::unused( $all, $page > 1 );
+				if ( ! $seen['done'] ) {
+					return array( 'pagina' => $page, 'archivos' => array(), 'incompleto' => true, 'nota' => self::UNFINISHED );
+				}
+				$free = array_flip( $seen['unused'] );
+				$left = array_values( array_filter( $all, function ( $att ) use ( $free ) { return isset( $free[ (int) $att->ID ] ); } ) );
+				$more = count( $left ) > $page * $limit;
+				$rows = array_slice( $left, ( $page - 1 ) * $limit, $limit );
+				$out['revisados'] = count( $all );
+				$out['sin_usar']  = count( $left );
+				$out['nota']      = 'Son los que no encontré en uso entre los ' . count( $all ) . ' revisados' . ( count( $all ) >= self::SCAN ? ' (los más nuevos; para los de antes, pide otra vez con before)' : '' ) . '. ' . self::UNSEEN;
 			} else {
 				$more = count( $all ) > $page * $limit;
 				$rows = array_slice( $all, ( $page - 1 ) * $limit, $limit );
@@ -1163,13 +1168,8 @@ final class Digitalisimo_AI_Content_Media extends Digitalisimo_AI_Content_Tool {
 	/* La tarjeta, en llano.                                                */
 	/* ------------------------------------------------------------------ */
 
-	private static function places( array $uses, $max ) {
-		$rest = count( $uses ) - $max;
-		return self::join( $rest > 0 ? array_merge( array_slice( $uses, 0, $max ), array( 1 === $rest ? 'otro lugar' : 'otros ' . self::count_words( $rest ) . ' lugares' ) ) : $uses );
-	}
-
 	private static function where( array $uses, $then ) {
-		return $uses ? ' Hoy se usa en ' . self::places( $uses, 6 ) . ': ' . $then : ' No encontré dónde se use; puede usarse en lugares que no puedo ver.';
+		return $uses ? ' Hoy ' . Digitalisimo_AI_Content_Uses::said( $uses ) . ': ' . $then : ' No encontré dónde se use; puede usarse en lugares que no puedo ver.';
 	}
 
 	private static function twin_words( array $twins ) {
@@ -1188,7 +1188,7 @@ final class Digitalisimo_AI_Content_Media extends Digitalisimo_AI_Content_Tool {
 					$what    = 'caption' === $key ? 'su leyenda' : 'su descripción';
 					$parts[] = '' === $pair[1] ? 'se queda sin ' . substr( $what, 3 ) . ' (hoy: «' . self::summary( $pair[0], 100 ) . '»)' : $what . ' dirá «' . self::summary( $pair[1], 140 ) . '»' . ( '' !== $pair[0] ? ' (hoy: «' . self::summary( $pair[0], 100 ) . '»)' : '' );
 				}
-				return array( 'text' => 'Voy a cambiar ' . self::named( $plan['media'], false ) . ': ' . self::join( $parts ) . '.', 'undo' => true );
+				return self::with_parts( array( 'text' => 'Voy a cambiar ' . self::named( $plan['media'], false ) . ': ' . self::join( $parts ) . '.', 'undo' => true ), implode( "\n", array_column( $plan['changes'], 0 ) ), implode( "\n", array_column( $plan['changes'], 1 ) ) );
 			case 'delete':
 				$items = $plan['items'];
 				$verb  = $plan['trash'] ? 'mandar a la papelera de medios ' : 'borrar para siempre ';
@@ -1198,7 +1198,7 @@ final class Digitalisimo_AI_Content_Media extends Digitalisimo_AI_Content_Tool {
 					$text = 'Voy a ' . $verb . self::count_words( count( $items ), 'archivo', 'archivos' ) . ' de tu biblioteca: ' . self::join( array_map( function ( $item ) { return $item['name']; }, $items ) ) . '.';
 					$used = array_values( array_filter( $items, function ( $item ) { return (bool) $item['uses']; } ) );
 					foreach ( $used as $item ) {
-						$text .= ' ' . self::ucfirst( $item['name'] ) . ' se usa en ' . self::places( $item['uses'], 4 ) . ': ahí quedará un hueco.';
+						$text .= ' ' . self::ucfirst( $item['name'] ) . ' ' . Digitalisimo_AI_Content_Uses::said( $item['uses'], 4 ) . ': ahí quedará un hueco.';
 					}
 					$none  = count( $items ) - count( $used );
 					$text .= ! $used ? ' No encontré dónde se usen, pero la búsqueda no puede asegurar que nadie los use.' : ( $none ? ' De ' . ( 1 === $none ? 'otro' : 'los otros ' . self::count_words( $none ) ) . ' no encontré uso.' : '' ) . ' La búsqueda no puede asegurar que nadie más los use.';
@@ -1216,7 +1216,7 @@ final class Digitalisimo_AI_Content_Media extends Digitalisimo_AI_Content_Tool {
 		if ( ! empty( $plan['over'] ) ) {
 			return array( 'text' => 'Voy a ' . $plan['words'] . ' ' . self::named( $plan['media'], false ) . '. Este sitio escribe encima de la imagen al editarla: donde se usa se verá la nueva. No se puede deshacer.', 'undo' => false, 'final' => 'No se puede deshacer.', 'ack' => true, 'ack_label' => 'Sí, quiero cambiar esta imagen sin poder regresarla.' );
 		}
-		return array( 'text' => 'Voy a ' . $plan['words'] . ' ' . self::named( $plan['media'], false ) . '. WordPress guarda la imagen cambiada con otra dirección y conserva la original.' . ( $plan['uses'] ? ' Donde ya está puesta (' . self::places( $plan['uses'], 4 ) . ') puede seguir viéndose la de antes hasta que se vuelva a elegir.' : '' ), 'undo' => true );
+		return array( 'text' => 'Voy a ' . $plan['words'] . ' ' . self::named( $plan['media'], false ) . '. WordPress guarda la imagen cambiada con otra dirección y conserva la original.' . ( $plan['uses'] ? ' Donde ya está puesta (' . Digitalisimo_AI_Content_Uses::said( $plan['uses'], 4 ) . ') puede seguir viéndose la de antes hasta que se vuelva a elegir.' : '' ), 'undo' => true );
 	}
 
 	protected static function undo_card( array $plan ) {

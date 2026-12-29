@@ -434,6 +434,17 @@ $formas = array(
 	'un bloque de portada'            => function ( $id ) use ( $mk ) { return $mk( array( 'post_title' => 'Lugar', 'post_content' => '<!-- wp:cover {"id":' . $id . '} --><div></div><!-- /wp:cover -->' ) ); },
 	'un bloque de otro complemento'   => function ( $id ) use ( $mk ) { return $mk( array( 'post_title' => 'Lugar', 'post_content' => '<!-- wp:tienda/fotos {"ids":[4,' . $id . ']} /-->' ) ); },
 	'la clase de la imagen'           => function ( $id ) use ( $mk ) { return $mk( array( 'post_title' => 'Lugar', 'post_content' => '<img class="alignnone wp-image-' . $id . '" src="https://cdn.ejemplo.test/x.jpg">' ) ); },
+	'un campo de ACF con «edad»'      => function ( $id ) use ( $mk ) { $p = $mk( array( 'post_title' => 'Lugar' ) ); $GLOBALS['meta'][ $p ]['imagen_propiedad'] = (string) $id; $GLOBALS['meta'][ $p ]['_imagen_propiedad'] = 'field_1'; return $p; },
+	'un campo de ACF con «venta»'     => function ( $id ) use ( $mk ) { $p = $mk( array( 'post_title' => 'Lugar' ) ); $GLOBALS['meta'][ $p ]['imagen_venta'] = (string) $id; $GLOBALS['meta'][ $p ]['_imagen_venta'] = 'field_1'; return $p; },
+	'una galería de ACF con «edad»'   => function ( $id ) use ( $mk ) { $p = $mk( array( 'post_title' => 'Lugar' ) ); $GLOBALS['meta'][ $p ]['galeria_propiedad'] = array( (string) $id ); $GLOBALS['meta'][ $p ]['_galeria_propiedad'] = 'field_2'; return $p; },
+	'un campo suelto «imagen_hotel»'  => function ( $id ) use ( $mk ) { $p = $mk( array( 'post_title' => 'Lugar' ) ); $GLOBALS['meta'][ $p ]['imagen_hotel'] = (string) $id; return $p; },
+	'un campo «imagen_preview»'       => function ( $id ) use ( $mk ) { $p = $mk( array( 'post_title' => 'Lugar' ) ); $GLOBALS['meta'][ $p ]['imagen_preview'] = (string) $id; return $p; },
+	'un bloque de ACF'                => function ( $id ) use ( $mk ) { return $mk( array( 'post_title' => 'Lugar', 'post_content' => '<!-- wp:acf/ficha {"name":"acf/ficha","data":{"imagen_propiedad":' . $id . ',"_imagen_propiedad":"field_3"},"mode":"preview"} /-->' ) ); },
+	'un bloque de ACF sin nombre'     => function ( $id ) use ( $mk ) { return $mk( array( 'post_title' => 'Lugar', 'post_content' => '<!-- wp:acf/ficha {"data":{"trabajos":["4","' . $id . '"],"_trabajos":"field_3"}} /-->' ) ); },
+	'un código corto con corchetes'   => function ( $id ) use ( $mk ) { return $mk( array( 'post_title' => 'Lugar', 'post_content' => '[vc_single_image image="' . $id . '" css=".vc_custom_1{a:b}[x]"]' ) ); },
+	'la página del archivo'           => function ( $id ) use ( $mk ) { return $mk( array( 'post_title' => 'Lugar', 'post_content' => '<a href="https://sitio.test/?attachment_id=' . $id . '">ver</a>' ) ); },
+	'el respaldo de un dato dinámico' => function ( $id ) use ( $mk ) { $p = $mk( array( 'post_title' => 'Lugar' ) ); $GLOBALS['meta'][ $p ]['_elementor_data'] = json_encode( array( array( 'id' => 'aa', 'elType' => 'widget', 'settings' => array( '__dynamic__' => array( 'image' => '[elementor-tag id="1" name="post-featured-image" settings="' . rawurlencode( json_encode( array( 'fallback' => array( 'url' => '', 'id' => $id ) ) ) ) . '"]' ) ) ) ) ); return $p; },
+	'ese respaldo por su dirección'   => function ( $id ) use ( $mk, $afile ) { $p = $mk( array( 'post_title' => 'Lugar' ) ); $GLOBALS['meta'][ $p ]['_elementor_data'] = json_encode( array( array( 'id' => 'aa', 'elType' => 'widget', 'settings' => array( '__dynamic__' => array( 'image' => '[elementor-tag id="1" name="x" settings="' . rawurlencode( json_encode( array( 'fallback' => array( 'url' => 'https://sitio.test/wp-content/uploads/' . $afile( $id ) ) ) ) ) . '"]' ) ) ) ) ); return $p; },
 	'la dirección escapada'           => function ( $id ) use ( $mk, $afile ) { $p = $mk( array( 'post_title' => 'Lugar' ) ); $GLOBALS['meta'][ $p ]['datos'] = json_encode( array( 'img' => 'https://sitio.test/wp-content/uploads/' . $afile( $id ) ) ); return $p; },
 );
 foreach ( $formas as $forma => $poner ) {
@@ -461,6 +472,61 @@ foreach ( array(
 	unset( $GLOBALS['options'][ $caso[0] ] );
 	wp_delete_attachment( $pieza, true );
 }
+// Lo que no queda claro se dice como «quizá» y no sale como «sin usar»: también en un perfil y en los ajustes de un campo.
+foreach ( array(
+	'un nombre de imagen con una cantidad' => array( function ( $id, $p ) { $GLOBALS['meta'][ $p ]['foto_precio'] = (string) $id; }, 'quizá la página «Lugar»' ),
+	'un campo sin nombre claro'            => array( function ( $id, $p ) { $GLOBALS['meta'][ $p ]['firma'] = (string) $id; }, 'quizá la página «Lugar»' ),
+	'un campo de ACF que parece cantidad'  => array( function ( $id, $p ) { $GLOBALS['meta'][ $p ]['total'] = (string) $id; $GLOBALS['meta'][ $p ]['_total'] = 'field_7'; }, 'quizá la página «Lugar»' ),
+	'un campo de ACF de una persona'       => array( function ( $id ) { $GLOBALS['usermeta'][1]['firma'] = (string) $id; $GLOBALS['usermeta'][1]['_firma'] = 'field_8'; }, 'el perfil de una persona' ),
+	'una página de opciones de ACF'        => array( function ( $id ) { $GLOBALS['options']['options_firma'] = (string) $id; $GLOBALS['options']['_options_firma'] = 'field_9'; }, 'un ajuste de tu sitio (la cabecera, el pie o un bloque lateral)' ),
+) as $forma => $caso ) {
+	$pieza = adjunto( 'pieza.jpg', 'Pieza', 200, 160 );
+	$lugar = $mk( array( 'post_title' => 'Lugar' ) );
+	$antes = array( $GLOBALS['usermeta'] ?? array(), $GLOBALS['options'] );
+	$caso[0]( $pieza, $lugar );
+	$fresh();
+	t_ask( $NAME, array( 'action' => 'get', 'media_id' => $pieza ) );
+	$ve = t_sent()['datos']['se_usa_en'] ?? null;
+	t_ask( $NAME, array( 'action' => 'list', 'unused' => true ) );
+	check( array( $caso[1] ) === $ve && isset( t_sent()['datos']['revisados'] ) && ! in_array( $pieza, array_column( t_sent()['datos']['archivos'], 'media_id' ), true ), 'R1: ' . $forma . ': ' . t_json( $ve ) );
+	list( $GLOBALS['usermeta'], $GLOBALS['options'] ) = $antes;
+	unset( $GLOBALS['posts'][ $lugar ], $GLOBALS['meta'][ $lugar ] );
+	wp_delete_attachment( $pieza, true );
+}
+// «Sin usar» recorre el contenido una sola vez, no una por archivo; si se corta, no dice nada de más y sigue donde iba.
+$db    = $GLOBALS['wpdb'];
+$lista = array();
+for ( $i = 0; $i < 40; $i++ ) $lista[] = adjunto( "lote-$i.png", "Lote $i", 20, 10 );
+$lugar = $mk( array( 'post_title' => 'Lugar', 'post_content' => '<img src="' . $url . 'lote-7.png">' ) );
+$db->queries = 0;
+t_ask( $NAME, array( 'action' => 'list', 'unused' => true, 'search' => 'Lote', 'limit' => 50 ) );
+$sent = t_sent()['datos'] ?? array();
+$ids  = array_column( $sent['archivos'] ?? array(), 'media_id' );
+check( in_array( $lista[3], $ids, true ) && ! in_array( $lista[7], $ids, true ) && $db->queries <= 25, 'R1: una pasada para todos los archivos (' . $db->queries . ' consultas): ' . t_json( array( $ids, $sent['nota'] ?? '' ) ) );
+$nada = function () { return 0; };
+add_filter( 'digitalisimo_ai_unused_seconds', $nada );
+$pide = array( 'action' => 'list', 'unused' => true, 'limit' => 50 );
+t_ask( $NAME, $pide );
+$sent = t_sent()['datos'] ?? array();
+check( true === ( $sent['incompleto'] ?? null ) && array() === $sent['archivos'] && false !== strpos( $sent['nota'], 'sigo donde me quedé' ), 'R1: si no alcanza el tiempo lo dice y no nombra ninguno: ' . t_json( $sent ) );
+for ( $veces = 1; $veces < 60 && ! empty( $sent['incompleto'] ); $veces++ ) { t_ask( $NAME, $pide ); $sent = t_sent()['datos'] ?? array(); }
+$poco = $sent;
+remove_filter( 'digitalisimo_ai_unused_seconds', $nada );
+t_ask( $NAME, $pide );
+check( $veces > 2 && empty( $poco['incompleto'] ) && ( t_sent()['datos']['sin_usar'] ?? -1 ) === $poco['sin_usar'] && $poco['sin_usar'] > 30, 'R1: repetir la llamada sigue y termina igual que de una vez (' . $veces . ' veces): ' . t_json( array( $poco['sin_usar'] ?? null, t_sent()['datos']['sin_usar'] ?? null ) ) );
+$db->db_down = true;
+t_ask( $NAME, $pide );
+$sent = t_sent()['datos'] ?? array();
+$db->db_down = false;
+check( true === ( $sent['incompleto'] ?? null ) && array() === $sent['archivos'], 'R1: si la base no contesta, no se da por revisado: ' . t_json( $sent ) );
+foreach ( $lista as $id ) wp_delete_attachment( $id, true );
+unset( $GLOBALS['posts'][ $lugar ], $GLOBALS['meta'][ $lugar ] );
+// Lo tapado no se guarda, y el código en una descripción pide casilla.
+$ev = t_ask( $NAME, array( 'action' => 'update', 'media_id' => $mostrador, 'set' => array( 'description' => 'Plano. password: [clave oculta]' ) ) );
+check( ! t_card( $ev ) && false !== strpos( $said(), 'la clave de verdad se pierde' ), 'R1: una descripción con la clave tapada no llega ni a tarjeta: ' . $said() );
+$ev = t_ask( $NAME, array( 'action' => 'update', 'media_id' => $mostrador, 'set' => array( 'description' => 'Plano <img src="x" alt="a>b" onerror="a()">' ) ) );
+check( ! empty( t_card( $ev )['ack'] ), 'R1: una descripción con código pide casilla: ' . t_json( t_card( $ev ) ) );
+
 // Un número igual que no es la imagen: un precio, una cantidad, un ancho o la pieza de otro.
 $pieza = adjunto( 'pieza.jpg', 'Pieza', 200, 160 );
 $lugar = $mk( array( 'post_title' => 'Lugar', 'post_content' => '<!-- wp:block {"ref":' . $pieza . '} /--><!-- wp:columns {"columns":' . $pieza . '} --><div></div><!-- /wp:columns --><p>Vendimos ' . $pieza . ', y más.</p>[contact-form-7 id="' . $pieza . '"]' ) );

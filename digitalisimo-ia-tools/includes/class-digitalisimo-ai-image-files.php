@@ -311,7 +311,7 @@ final class Digitalisimo_AI_Image_Files {
 	public static function drop_copy( $copy ) {
 		$uses = self::uses( $copy, true );
 		if ( $uses ) {
-			return self::error( 'copy_in_use', 'La copia ya se usa en ' . self::join( $uses ) . ': la conservo en tu biblioteca para no dejar ahí un hueco.', 409 );
+			return self::error( 'copy_in_use', 'La copia ya ' . Digitalisimo_AI_Content_Uses::said( $uses ) . ': la conservo en tu biblioteca para no dejar ahí un hueco.', 409 );
 		}
 		self::forget();
 		return wp_delete_attachment( (int) $copy->ID, true ) ? true : self::error( 'delete', 'No pude borrar la copia. Sigue en tu biblioteca.', 500 );
