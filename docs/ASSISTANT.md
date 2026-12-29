@@ -1546,12 +1546,28 @@ todo idéntico o se niega, y pasa por el mismo plan que el cambio directo, con s
 dos pasos todo lo que es «cambio importante» (`second_step()`), lleve o no casilla en el chat, y también los cambios de
 correo con los que se recupera una cuenta; al deshacer se decide por lo que haría de verdad.
 
-**Correos de personas.** Al modelo le llegan tapados (`j***@dominio.com`): en estas herramientas y en
-`digitalisimo-ia/users`, en lo que leen, en la frase de la tarjeta y en los resultados. La excepción es el correo que se
-pidió en esa misma llamada, que la tarjeta dice entero para que la persona vea a cuál va. Completos sólo salen en «Ver
-detalles» y en la casilla, que van al navegador de la persona (por el MCP, también tapados). Buscar por el correo
-completo sigue sirviendo; uno tapado se rechaza y se pide el usuario. Los textos largos de la red (correos de bienvenida,
-primera entrada) se leen como están.
+**Correos de personas.** Hay dos lectores y cada uno recibe lo suyo. La persona, en su tarjeta, ve nombre, usuario y
+correo completos: el nombre visible lo pone cada quien y puede repetirse o ser un correo, así que sin eso confirmaría a
+ciegas. Al modelo todo le llega tapado (`j***@dominio.com`): lo que lee, los resultados, los errores y la frase de la
+tarjeta que queda en la conversación.
+
+- `Digitalisimo_AI_Assistant_Card::build()` arma la tarjeta dentro de `Digitalisimo_AI_Users::for_person()`, que sólo
+  se abre en una petición del Asistente. Si ahí se nombró a alguien, la vuelve a armar tapada y la guarda en `say`; lo que
+  vuelve al modelo sale de `Digitalisimo_AI_Assistant_Card::said()`, nunca de `text`.
+- Una herramienta nombra a alguien con `Digitalisimo_AI_Users::person()` y dice un correo o un texto guardado con
+  `shown_email()` o `shown_text()`. Un plan no lleva frases con esos datos: su huella se compara al ejecutar.
+- Por el MCP externo la primera respuesta la lee otro modelo: va tapada, también en los detalles (`for_model()`).
+- Quien tiene un correo por usuario se nombra ante el modelo como «cuenta 12», y así se le encuentra. Si el usuario o el
+  nombre ya dicen lo que va antes de la arroba, también se tapa el dominio (`j***@***`).
+- Un correo tapado no es un correo, aunque `is_email()` lo acepte: `Digitalisimo_AI_Confirm::wrap()`, por donde pasan
+  todas las herramientas de escritura de IA Tools, rechaza el dato que sea una dirección tapada o una lista con alguna;
+  en el chat, `precheck()` hace lo mismo con las de otros plugins. Un
+  texto o un CSS que sólo la menciona pasa; pero un texto que se leyó tapado no se guarda así encima del de verdad.
+- El correo que se pidió en esa misma llamada va entero, porque ya venía del modelo. Buscar por el correo completo sigue
+  sirviendo. Los textos largos de la red (correos de bienvenida, primera entrada) se leen como están.
+- **Excepción a propósito:** `contact-forms` entrega completo el correo de destino de un formulario. Es un dato de
+  contacto del negocio, no de una persona que visita el sitio, y es justo lo que se pregunta («¿a dónde me llegan los
+  mensajes?»).
 
 **Registros de cambios.** Guardan sólo lo que hace falta para deshacer; nunca el código de un correo pendiente ni una
 contraseña. Una tarea diaria (`digitalisimo_ai_admin_purge`) quita lo vencido aunque nadie use la herramienta, y al
@@ -1563,7 +1579,8 @@ desinstalar IA Tools se borran todos.
   nueva contesta como este mismo sitio: se pregunta después del «Sí» y antes de escribir, nunca a direcciones internas; si
   no contesta o está fijada en `wp-config.php`, se dice. La respuesta va atada al dominio, a cuál de las dos direcciones
   es y a la carpeta del archivo que corrió: la de WordPress sólo la contesta su propio `wp-login.php`, y además tiene que
-  dar un archivo de `wp-includes` idéntico al de aquí. Cambiar el servidor o el usuario del buzón para publicar por correo
+  dar un archivo de `wp-includes` idéntico al de aquí. Vale que el servidor mande la raíz del dominio a la carpeta de
+  WordPress; no vale una carpeta que no existe. Si algo falla, el error dice qué comprobación fue y qué revisar. Cambiar el servidor o el usuario del buzón para publicar por correo
   borra su contraseña guardada, con aviso y casilla. Cancelar un correo pendiente no revive el pedido que había antes. Administrador y editor no se ofrecen como rol de las cuentas
   nuevas, igual que en la pantalla. De las listas de moderación y bloqueo no salen correos ni direcciones IP.
 - **Perfil y contraseñas de aplicación** (`digitalisimo-ia/admin-profile`): nombre, apellido, alias, nombre a mostrar,

@@ -444,6 +444,40 @@ w_section(
 	}
 );
 
+/* ================= La tarjeta de la persona y lo que vuelve al modelo ================= */
+w_section(
+	'Tarjeta del chat',
+	function () use ( &$w_info ) {
+		// Dos cuentas cuyo usuario, alias y nombre visible son su correo (así las deja WordPress al registrarse con él).
+		$me   = get_current_user_id();
+		$desk = new ReflectionProperty( 'Digitalisimo_AI_Assistant_Context', 'desk' );
+		$desk->setAccessible( true );
+		$text = array();
+		foreach ( array( 'jorge.prueba@example.test', 'julia.prueba@example.test' ) as $mail ) {
+			$id = (int) wp_insert_user( array( 'user_login' => $mail, 'user_email' => $mail, 'user_pass' => wp_generate_password(), 'role' => 'editor' ) );
+			foreach ( array( 'digitalisimo-ia/users' => array( 'action' => 'set_role', 'role' => 'administrator' ), 'digitalisimo-ia/admin-profile' => array( 'action' => 'app_password_create', 'name' => 'Prueba' ) ) as $name => $input ) {
+				$input += array( 'user' => $mail );
+				$desk->setValue( null, $me );
+				$card = Digitalisimo_AI_Assistant_Card::build( array( 'name' => $name ), $input, 'destructive' );
+				$desk->setValue( null, 0 );
+				$said = Digitalisimo_AI_Assistant_Card::said( $card );
+				w_check( false !== strpos( $card['text'], '(su usuario es ' . $mail . ' y su correo, ' . $mail . ')' ), 'Tarjeta del chat: la persona ve nombre, usuario y correo completos (' . $name . '): ' . $card['text'] );
+				w_check( false === strpos( $said, $mail ) && false !== strpos( $said, 'cuenta ' . $id ), 'Tarjeta del chat: lo que vuelve al modelo va tapado y con su número de cuenta (' . $name . '): ' . $said );
+				$out = Digitalisimo_AI_Assistant_Card::build( array( 'name' => $name ), $input, 'destructive' );
+				w_check( false === strpos( (string) wp_json_encode( $out, JSON_UNESCAPED_SLASHES ), $mail ), 'Tarjeta del chat: fuera del chat, ni en los detalles (' . $name . ')' );
+				$text[ $name ][] = $card['text'];
+			}
+			foreach ( array( 'get', 'options' ) as $do ) {
+				$r = w_do( 'profile', array( 'action' => $do, 'user' => 'cuenta ' . $id ) );
+				w_check( is_array( $r ) && false === strpos( (string) wp_json_encode( $r, JSON_UNESCAPED_SLASHES ), $mail ), 'Perfil: ' . $do . ' no le da al modelo el correo de quien lo tiene por usuario: ' . w_say( $r ) );
+			}
+		}
+		foreach ( $text as $name => $pair ) {
+			w_check( $pair[0] !== $pair[1], 'Tarjeta del chat: dos personas distintas, dos tarjetas distintas (' . $name . ')' );
+		}
+	}
+);
+
 /* ================= Nadie puede más que en el escritorio ================= */
 w_section(
 	'Permisos',
