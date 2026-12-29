@@ -364,7 +364,7 @@ $row     = function ( $id ) { $p = $GLOBALS['posts'][ $id ]; return array( $p->t
 
 /* ---------------- M13: options y el presupuesto ---------------- */
 $def = $M::definition();
-check( strlen( $def['description'] ) <= 953 && strlen( wp_json_encode( $def['input_schema'] ) ) <= 842, 'M13: la descripción y el esquema no crecieron (' . strlen( $def['description'] ) . ' y ' . strlen( wp_json_encode( $def['input_schema'] ) ) . ' caracteres; antes 953 y 842)' );
+check( strlen( $def['description'] ) <= 953 && strlen( wp_json_encode( Digitalisimo_AI_Confirm::for_chat( $M::NAME, $def['input_schema'], '' )[0] ) ) <= 842, 'M13: la descripción y el esquema no crecieron (' . strlen( $def['description'] ) . ' y ' . strlen( wp_json_encode( Digitalisimo_AI_Confirm::for_chat( $M::NAME, $def['input_schema'], '' )[0] ) ) . ' caracteres; antes 953 y 842)' );
 check( in_array( 'options', $M::READS, true ) && in_array( 'edit', $M::ACTIONS, true ) && false !== strpos( $def['description'], 'options' ) && false !== strpos( $def['description'], 'edit' ), 'M13: la descripción nombra options y edit' );
 $ev   = t_ask( $NAME, array( 'action' => 'options' ), '¿qué le puedo poner al menú?' );
 $opts = t_sent()['datos'] ?? array();
@@ -537,5 +537,47 @@ check( 'ok' === ( $done['status'] ?? '' ) && false !== strpos( (string) ( $sent[
 $ev = t_ask( $NAME, array( 'action' => 'undo' ), 'regrésalo' );
 t_yes( $ev );
 check( array() === array_values( (array) menu_item( $PIE, 'Casa Roble' )->classes ), 'M22: y se puede deshacer' );
+
+/* ================= Revisión del 2026-12-28 ================= */
+$msg  = function ( $r ) { return is_wp_error( $r ) ? $r->get_error_code() . ': ' . $r->get_error_message() : t_json( $r ); };
+$look = function () { return serialize( array( $GLOBALS['menus_nav'], array_filter( $GLOBALS['posts'], function ( $p ) { return 'nav_menu_item' === $p->post_type; } ), $GLOBALS['theme_mods'], $GLOBALS['options']['nav_menu_options'] ?? null ) ); };
+
+/* ---------------- M23: el sello, en todas las acciones ---------------- */
+$otro = wp_create_nav_menu( 'Otro' );
+foreach ( array(
+	'assign' => array( array( 'action' => 'assign', 'menu' => 'Otro', 'location' => 'footer' ), function () use ( $pie ) { $locs = get_nav_menu_locations(); $locs['footer'] = (int) ( $locs['footer'] ?? 0 ) === $pie ? 0 : $pie; set_theme_mod( 'nav_menu_locations', $locs ); } ),
+	'add'    => array( array( 'action' => 'add', 'menu' => 'Pie', 'type' => 'link', 'title' => 'Mapa', 'url' => 'https://ejemplo.test/mapa' ) ),
+	'edit'   => array( array( 'action' => 'edit', 'menu' => 'Pie', 'item' => 'Centro', 'settings' => array( 'new_tab' => true ) ) ),
+	'rename' => array( array( 'action' => 'rename', 'menu' => 'Pie', 'item' => 'Centro', 'name' => 'El centro' ) ),
+	'move'   => array( array( 'action' => 'move', 'menu' => 'Pie', 'item' => 'Centro', 'position' => 3 ) ),
+	'remove' => array( array( 'action' => 'remove', 'menu' => 'Pie', 'item' => 'Centro' ) ),
+	'delete' => array( array( 'action' => 'delete', 'menu' => 'Pie' ) ),
+) as $what => $case ) {
+	$ev   = t_ask( $NAME, $case[0], 'hazlo' );
+	$ok   = null !== t_card( $ev );
+	foreach ( $GLOBALS['posts'] as $p ) { if ( 'nav_menu_item' === $p->post_type && $pie === (int) $p->menu_id ) { $p->attr_title = 'alguien ' . $what; break; } }
+	if ( 'assign' === $what ) $case[1]();
+	$was  = $look();
+	$done = t_yes( $ev );
+	check( $ok && 'ok' !== ( $done['status'] ?? '' ) && $was === $look() && false !== strpos( t_json( t_sent() ), 'la tarjeta' ), 'M23: ' . $what . ': si algo cambió después de la tarjeta, no se hace: ' . t_json( t_sent() ) . t_json( $done ) );
+}
+$held = Digitalisimo_AI_Assistant_Guard::lock( 'obj_' . substr( md5( 'menus|todos' ), 0, 16 ) );
+$was  = $look();
+$r    = $M::execute( array( 'action' => 'create', 'name' => 'Dos a la vez' ) );
+Digitalisimo_AI_Assistant_Guard::unlock( $held );
+check( is_wp_error( $r ) && 'digitalisimo_ia_menus_busy' === $r->get_error_code() && Digitalisimo_AI_Assistant_Tools::not_applied( $r ) && $was === $look(), 'M23: dos cambios a la vez no se pisan: ' . $msg( $r ) );
+
+/* ---------------- M24: un deshacer a medias no cuenta como deshecho ---------------- */
+$did = $M::execute( array( 'action' => 'edit', 'menu' => 'Pie', 'item' => 'Casa Roble', 'settings' => array( 'new_tab' => true ) ) );
+$GLOBALS['mangle_classes'] = true;
+$r   = $M::execute( array( 'action' => 'undo', 'change_id' => $did['change_id'] ?? '' ) );
+$GLOBALS['mangle_classes'] = false;
+check( is_wp_error( $r ) && 'digitalisimo_ia_menus_undo_partial' === $r->get_error_code() && empty( $M::get( $did['change_id'] ?? '' )['undone'] ), 'M24: a medias, se dice y no se marca: ' . $msg( $r ) );
+$r = $M::execute( array( 'action' => 'undo', 'change_id' => $did['change_id'] ?? '' ) );
+check( is_array( $r ) && ! empty( $r['ok'] ) && '' === (string) menu_item( $PIE, 'Casa Roble' )->target && array() === array_values( (array) menu_item( $PIE, 'Casa Roble' )->classes ), 'M24: pedido otra vez, termina: ' . $msg( $r ) );
+$did = $M::execute( array( 'action' => 'create', 'name' => 'Nuevo' ) );
+$GLOBALS['options']['nav_menu_options'] = array( 'auto_add' => array( (int) end( $GLOBALS['menus_nav'] )->term_id ) );
+$r = $M::execute( array( 'action' => 'undo', 'change_id' => $did['change_id'] ?? '' ) );
+check( is_wp_error( $r ) && 'Nuevo' === end( $GLOBALS['menus_nav'] )->name, 'M24: un menú creado que alguien ya usó no se borra al deshacer: ' . $msg( $r ) );
 
 echo "OK ia-assistant-menus: {$checks} comprobaciones\n";
