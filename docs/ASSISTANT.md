@@ -1608,13 +1608,26 @@ poner ni configurar. Diseño (esta sección se escribió antes de programar; lo 
   instrucciones dicen que no se inventan clases: los ajustes de la pieza y, si ninguno sirve, sólo las que salen en el
   HTML. Prueba W16 y, en Chrome con el constructor real, `MODE=menu` del arnés: 11 enlaces, de 2 filas a 1 y de vuelta a 2
   al deshacer.
+- **Las piezas de versiones anteriores** (2026-12-29, lo encontró el barrido): unos 200 widgets siguen registrados, ocultos,
+  sólo para pintar páginas ya hechas (los alias de los que se fusionaron y los heredados de otro complemento), y traducen
+  sus ajustes de antes cada vez que el constructor los carga. La herramienta trabajaba sobre lo guardado sin traducir:
+  `get` daba valores que no eran y un cambio podía perderse al guardar. Ahora lee el árbol como lo carga el constructor
+  (`loaded()`); si un ajuste no se va a conservar, lo dice antes de escribir (`not_kept`, 422); y el catálogo, `get`
+  (`version_actual`) y el resultado dicen cuál es la versión actual, que es la que se pone en una pieza nueva
+  (`current_version()`, por la clase de la que hereda). El orden de las claves no cuenta como un cambio (`hash()`).
+- **Las opciones, como las ve el editor** (2026-12-29): el Asistente y el MCP llegan por REST, donde `is_admin()` es falso,
+  y hay widgets que sólo ahí arman su lista (las plantillas de un panel lateral): decía «este sitio no tiene ninguna» y no
+  se podían poner. Los controles se piden ahora en contexto de administración (`Widget_Schema::admin_controls()`).
+- **Por qué sale vacío**: si el pintado en seco no saca nada, se dice lo que el propio widget le explica a quien lo edita
+  («Elige el Loop Grid que filtra este widget»), no sólo que está vacío (`own_words()`).
+- **Se compara la página entera**: si al guardar el constructor acomodó otra pieza además de la pedida, el resultado lo dice.
 - **Sin tocar Elements**: todo está en IA Tools (`class-digitalisimo-ai-page-widgets.php` y
   `class-digitalisimo-ai-widget-schema.php`); el núcleo vendorizado se usa por sus funciones públicas.
 - **Fuera de esta tanda**: los 22 widgets atómicos siguen por las herramientas del constructor; contenedores y
   secciones como piezas (se crean sólo como envoltorio de un widget); insertar un widget global existente en otra
   página; el grupo `seo` a pedido (liberaría otros 21 000 caracteres en todos los sitios).
 
-Pruebas: `tests/ia-assistant-widgets-pagina.php` (W1–W16, con un constructor simulado en
+Pruebas: `tests/ia-assistant-widgets-pagina.php` (W1–W19, con un constructor simulado en
 `tests/ia-assistant-agent/elementor-widgets.php`; el nombre `ia-assistant-widgets.php` ya era de las barras laterales
 del tema) y, con WordPress, el constructor y WooCommerce de verdad, `tests/playground/ia-page-widgets.sh`.
 
