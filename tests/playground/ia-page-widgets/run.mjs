@@ -1,8 +1,9 @@
 // Conductor del barrido de «cualquier widget» (ia-page-widgets.sh): node run.mjs <puerto> <host> <carpeta de resultados>
 import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
 const [ , , port, host, out ] = process.argv;
 const token = fs.readFileSync( `${ out }/probe/token.txt`, 'utf8' ).trim();
-const modes = ( process.env.MODE || 'medir barrido' ).split( /\s+/ );
+const modes = ( process.env.MODE || 'medir menu barrido' ).split( /\s+/ );
 const base = `http://127.0.0.1:${ port }`;
 const sleep = ( ms ) => new Promise( ( done ) => setTimeout( done, ms ) );
 // Una petición a la sonda. Si el servidor no contesta (el guardián de recursos de la máquina puede pausar el sitio o
@@ -89,6 +90,67 @@ if ( modes.includes( 'medir' ) ) {
 		console.log( `medir: ${ w.widgets.length } widgets registrados (${ classic.length } no atómicos, ${ w.widgets.length - classic.length } atómicos); WooCommerce ${ w.woocommerce ? 'sí' : 'no' }; contenedores ${ w.container ? 'sí' : 'no' }; editor atómico ${ w.atomic ? 'sí' : 'no' }` );
 		console.log( '  tipos de control: ' + Object.entries( types ).sort( ( a, b ) => b[ 1 ] - a[ 1 ] ).map( ( [ k, n ] ) => `${ k }×${ n }` ).join( ' ' ) );
 	}
+}
+// «El menú del encabezado en una sola línea»: 11 enlaces en la plantilla del encabezado, con los ajustes del widget y sin
+// CSS a mano; en Chrome (CHROME_PATH), cuántas filas ocupa antes, después y al deshacer.
+if ( modes.includes( 'menu' ) ) {
+	const bad = [];
+	const expect = ( ok, what ) => {
+		console.log( `  ${ ok ? 'ok' : 'FALLA' }: ${ what }` );
+		if ( ! ok ) {
+			bad.push( what );
+		}
+	};
+	const put = await api( '/encabezado', {} );
+	const measure = ( width ) => {
+		if ( ! process.env.CHROME_PATH ) {
+			return null;
+		}
+		const dir = fs.mkdtempSync( `${ out }/chrome-` );
+		try {
+			const html = execFileSync( process.env.CHROME_PATH, [ '--headless=new', '--no-sandbox', '--disable-gpu', '--hide-scrollbars', `--user-data-dir=${ dir }`, `--window-size=${ width },900`, '--virtual-time-budget=20000', '--dump-dom', `${ base }/?page_id=${ put.page }&digi_pw_medir=1` ], { encoding: 'utf8', timeout: 180000, maxBuffer: 5e7, stdio: [ 'ignore', 'pipe', 'ignore' ] } );
+			fs.writeFileSync( `${ out }/menu-${ width }.html`, html );
+			const got = html.match( /data-digi-pw="([^"]*)"/ );
+			return got ? JSON.parse( got[ 1 ].replaceAll( '&quot;', '"' ).replaceAll( '&amp;', '&' ) ) : { sin_medida: html.length };
+		} finally {
+			fs.rmSync( dir, { recursive: true, force: true } );
+		}
+	};
+	const call = ( input ) => api( '/call', { input, tree: put.post } );
+	if ( ! put.post ) {
+		expect( false, 'no se armó el encabezado: ' + JSON.stringify( put ).slice( 0, 300 ) );
+	} else {
+		const size = ( n ) => ( { size: n, unit: 'px' } );
+		const before = measure( 1280 );
+		const read = await call( { action: 'get', post_id: put.post, element_id: put.el, control: 'menu_nowrap' } );
+		expect( /los 11 enlaces/.test( read.result?.menu || '' ), 'get en el encabezado dice cuánto ocupan los 11 enlaces: ' + ( read.result?.menu || JSON.stringify( read ).slice( 0, 300 ) ) );
+		const done = await call( { action: 'configure', post_id: put.post, element_id: put.el, settings: { menu_nowrap: 'nowrap', menu_typography_font_size: size( 13 ), padding_horizontal_menu_item: size( 8 ), menu_space_between: size( 4 ), menu_typography_font_size_mobile: size( 16 ) } } );
+		expect( done.result?.ok && done.result.se_ve_en_todo_el_sitio && ! /custom_css/.test( JSON.stringify( done.tree ) ), 'configure en la plantilla del encabezado, sin CSS a mano: ' + JSON.stringify( done.result || done ).slice( 0, 700 ) );
+		// En una plantilla publicada el cambio queda en su borrador: los visitantes lo ven al publicarla.
+		const publish = async () => {
+			const got = await api( '/call', { ability: 'elementor/publish-document', input: { post_id: put.post }, confirm: 1 } );
+			expect( ! got.error, 'publicar el encabezado' + ( got.error ? ': ' + JSON.stringify( got ).slice( 0, 300 ) : '' ) );
+		};
+		await publish();
+		const after = measure( 1280 );
+		const phone = measure( 500 );
+		const undo = await call( { action: 'undo', change_id: done.result?.change_id } );
+		await publish();
+		const back = measure( 1280 );
+		console.log( '  medidas:', JSON.stringify( { antes: before, despues: after, celular: phone, deshecho: back } ) );
+		if ( before ) {
+			expect( before.enlaces === 11 && before.filas > 1, `antes, los 11 enlaces ocupan ${ before.filas } filas` );
+			expect( before.clase_menu === 0, 'el HTML del encabezado no tiene ninguna clase «menu»: una regla para .menu no haría nada' );
+			expect( after.enlaces === 11 && after.filas === 1 && after.letra === '13px' && ! after.se_sale, 'después, una sola fila, con letra de 13 px y sin salirse' );
+			expect( after.familia === before.familia, 'con la misma familia de letra que tenía' );
+			expect( back.filas === before.filas && back.letra === before.letra, 'al deshacer, como estaba' );
+		} else {
+			console.log( '  sin Chrome (CHROME_PATH): no se midieron las filas' );
+		}
+		expect( undo.result?.ok, 'deshacer: ' + JSON.stringify( undo.result || undo ).slice( 0, 200 ) );
+	}
+	console.log( `menu: ${ bad.length ? bad.length + ' comprobaciones fallan' : 'todo bien' }` );
+	failed += bad.length;
 }
 if ( modes.includes( 'barrido' ) ) {
 	const kind = process.env.ESTRUCTURA || 'container';

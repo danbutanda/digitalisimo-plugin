@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 # «Cualquier widget» del Asistente (`digitalisimo-ia/page-widgets`, IA Tools; docs/ASSISTANT.md) con WordPress, el
 # constructor real de DIGITALÍSIMO Elements y WooCommerce 11.2.1 fijado (woocommerce-pin.sh), sin Chrome y sin llamar a
-# ningún modelo de IA. Dos cosas:
+# ningún modelo de IA. Tres cosas:
 #   medir    lo que pesan de verdad las definiciones de las herramientas que ve el Asistente, por grupo (Tools::GROUPS):
 #            con qué se calibran los pesos de C6 de tests/ia-assistant-contexto.php
 #   barrido  TODOS los widgets registrados en el sitio, uno por uno, por la herramienta real: su esquema completo (por
 #            partes), crearlo en una página con sus valores de fábrica, cambiarle un ajuste de cada tipo de control que
 #            tenga, guardar, publicar, pintar la página pública como visitante y comprobar que no hay errores ni avisos
 #            de PHP y que el widget salió en el HTML. Deja la tabla en $OUT/barrido-<estructura>.md y .json.
+#   menu     «el menú del encabezado en una sola línea»: 11 enlaces en la plantilla del encabezado, con los ajustes del
+#            widget y sin CSS; con CHROME_PATH mide las filas antes, después y al deshacer.
 # Uso: bash tests/playground/ia-page-widgets.sh      (un solo Playground a la vez en el servidor)
-#   MODE           «medir barrido» por defecto
+#   MODE           «medir menu barrido» por defecto
 #   WOO=0          sin WooCommerce (con él hace falta reference/woocommerce.11.2.1.zip)
 #   ATOMIC=1       con el editor atómico encendido (por defecto apagado: páginas con contenedores clásicos)
 #   ONLY           sólo los widgets cuyo nombre cumple esa expresión regular, para repetir unos
@@ -93,7 +95,7 @@ if [ "${HOLD:-0}" = 1 ]; then
   exit 0
 fi
 status=0
-MODE="${MODE:-medir barrido}" ONLY="${ONLY:-}" ESTRUCTURA="${ESTRUCTURA:-container}" node "$D/run.mjs" "$PORT" "$host" "$OUT" || status=1
+MODE="${MODE:-medir menu barrido}" ONLY="${ONLY:-}" ESTRUCTURA="${ESTRUCTURA:-container}" node "$D/run.mjs" "$PORT" "$host" "$OUT" || status=1
 if grep -qE 'PHP Fatal error|Uncaught' "$OUT/server.log"; then echo "Errores de PHP en el servidor"; grep -E 'PHP Fatal error|Uncaught' "$OUT/server.log" | head -5; status=1; fi
 [ $status -eq 0 ] || { echo "Cualquier widget: ensayo con fallos ($(( $(date +%s) - start )) s)"; exit 1; }
 echo "Cualquier widget validado en Playground en $(( $(date +%s) - start )) s. Tabla: $OUT/barrido-${ESTRUCTURA:-container}.md"

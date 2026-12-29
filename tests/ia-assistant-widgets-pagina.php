@@ -631,6 +631,7 @@ unset( $GLOBALS['product'] );
 /* ---------------- W16: «el menú del encabezado en una sola línea», con 11 enlaces ---------------- */
 // Los ajustes son los del menú propio (modules/digitalisimo-navigation/widgets/class-nav-menu.php); el HTML real lleva
 // `.digi-nav__list`, no `.menu`: una regla de CSS con clases supuestas no hace nada.
+// Como lo registra el constructor de verdad: un solo control con is_responsive; las variantes por pantalla no existen en PHP.
 $px  = array( 'size_units' => array( 'px', 'em', 'rem' ), 'is_responsive' => true, 'responsive' => array(), 'default' => array( 'unit' => 'px', 'size' => '', 'sizes' => array() ) );
 $tip = array( 'groupPrefix' => 'menu_typography_', 'groupType' => 'typography', 'section' => 'section_estilo', 'condition' => array( 'menu_typography_typography!' => '' ) );
 $nav = array(
@@ -647,11 +648,6 @@ $nav = array(
 	'padding_horizontal_menu_item' => $c( 'padding_horizontal_menu_item', 'slider', 'style', $px + array( 'label' => 'Relleno horizontal', 'section' => 'section_estilo' ) ),
 	'menu_space_between'           => $c( 'menu_space_between', 'slider', 'style', $px + array( 'label' => 'Separación', 'section' => 'section_estilo' ) ),
 );
-foreach ( array( 'menu_typography_font_size', 'padding_horizontal_menu_item', 'menu_space_between' ) as $key ) {
-	foreach ( array( 'tablet', 'mobile' ) as $screen ) {
-		$nav[ $key . '_' . $screen ] = array( 'name' => $key . '_' . $screen, 'responsive' => array( 'max' => $screen ), 'default' => array( 'unit' => 'px', 'size' => '', 'sizes' => array() ) ) + $nav[ $key ];
-	}
-}
 digi_pw_widget( 'digitalisimo-nav-menu', 'Menú de navegación', $adv + $nav, array( 'categories' => array( 'theme-elements' ) ) );
 add_filter( 'digitalisimo_ai_classic_style_site', function () {
 	return array(
@@ -674,6 +670,8 @@ t_yes( $ev );
 $sent = t_sent();
 $now  = w_find( w_tree( $head ), 'nav0001' )['settings'];
 check( 'ok' === ( $sent['estado'] ?? '' ) && 'nowrap' === ( $now['menu_nowrap'] ?? '' ) && 13 === ( $now['menu_typography_font_size']['size'] ?? 0 ) && 8 === ( $now['padding_horizontal_menu_item']['size'] ?? 0 ) && 4 === ( $now['menu_space_between']['size'] ?? 0 ) && 16 === ( $now['menu_typography_font_size_mobile']['size'] ?? 0 ), 'W16: quedan los cinco ajustes, también el de celular: ' . t_json( $sent ) );
+$got = $run( array( 'action' => 'get', 'post_id' => $head, 'element_id' => 'nav0001', 'control' => 'menu_typography_font_size' ) );
+check( array( 'tablet', 'mobile' ) === ( $got['controles'][0]['devices'] ?? null ) && isset( $got['controles'][0]['value_by_device']['mobile'] ) && ! isset( $got['controles'][0]['value_by_device']['tablet'] ), 'W16: el esquema dice en qué pantallas se puede y qué valor tiene en cada una: ' . w_msg( $got ) );
 check( 'custom' === ( $now['menu_typography_typography'] ?? '' ) && array( 'color_menu_item' => 'globals/colors?id=text' ) === ( $now['__globals__'] ?? null ) && 'Lato' === ( $now['menu_typography_font_family'] ?? '' ) && '700' === ( $now['menu_typography_font_weight'] ?? '' ), 'W16: el tamaño cuenta (la tipografía del sitio lo taparía), la familia y el grosor siguen iguales y el color sigue siendo el del sitio: ' . json_encode( $now ) );
 check( false === strpos( w_raw( $head ), 'custom_css' ) && false !== strpos( t_json( $sent ), 'los 11 enlaces' ) && false !== strpos( t_json( $sent ), 'se_ve_en_todo_el_sitio' ), 'W16: sin una línea de CSS, y el resultado dice cuánto ocupan ya los 11 enlaces: ' . t_json( $sent ) );
 t_yes( t_ask( $NAME, array( 'action' => 'undo', 'change_id' => (string) ( $sent['change_id'] ?? ( $sent['datos']['change_id'] ?? '' ) ) ), 'regrésalo' ) );

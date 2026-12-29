@@ -33,6 +33,7 @@ add_action( 'rest_api_init', function () {
 	register_rest_route( 'digi-pw/v1', '/sweep', array( 'methods' => 'POST', 'permission_callback' => $auth, 'callback' => 'digi_pw_sweep' ) );
 	register_rest_route( 'digi-pw/v1', '/lugar', array( 'methods' => 'POST', 'permission_callback' => $auth, 'callback' => 'digi_pw_in_place' ) );
 	register_rest_route( 'digi-pw/v1', '/call', array( 'methods' => 'POST', 'permission_callback' => $auth, 'callback' => 'digi_pw_one_call' ) );
+	register_rest_route( 'digi-pw/v1', '/encabezado', array( 'methods' => 'POST', 'permission_callback' => $auth, 'callback' => 'digi_pw_header' ) );
 	register_rest_route( 'digi-pw/v1', '/log', array( 'methods' => 'GET', 'permission_callback' => $auth, 'callback' => 'digi_pw_log' ) );
 } );
 
@@ -342,6 +343,15 @@ function digi_pw_settings( array $controls, $image ) {
 		}
 		$by[ $type ] = array( 'key' => (string) $key, 'value' => $value, 'visible' => $visible );
 	}
+	// Y uno sólo para celular (o la pantalla más chica que tenga): el primero que lo admite.
+	foreach ( $S::rows( $controls ) as $key => $c ) {
+		$screens = $S::devices( (string) $key, $controls );
+		$value   = $screens && Digitalisimo_AI_Classic_Content::visible( $c, $base, $controls ) ? digi_pw_value( $c, $image ) : null;
+		if ( null !== $value ) {
+			$by['por pantalla'] = array( 'key' => $key . '_' . end( $screens ), 'value' => $value, 'visible' => true );
+			break;
+		}
+	}
 	return array( $by, array_keys( array_diff_key( $skipped, $by ) ) );
 }
 
@@ -615,7 +625,7 @@ function digi_pw_sweep_one( $name, $kind ) {
 					$dif[ $k ] = array( substr( (string) wp_json_encode( $was[ $k ] ?? null ), 0, 300 ), substr( (string) wp_json_encode( $now[ $k ] ?? null ), 0, 300 ) );
 				}
 			}
-			return array( 'fail' => 'deshacer los ajustes: ' . ( is_wp_error( $undo ) ? digi_pw_err( $undo ) : 'la página no quedó idéntica (' . implode( ', ', array_keys( $dif ) ) . ')' ), 'dif' => $dif, 'resultado' => is_wp_error( $undo ) ? null : $undo ) + $row;
+			return array( 'fail' => 'deshacer los ajustes: ' . ( is_wp_error( $undo ) ? digi_pw_err( $undo ) : 'la página no quedó idéntica (' . ( $dif ? implode( ', ', array_keys( $dif ) ) : 'los mismos ajustes, en otro orden' ) . ')' ), 'dif' => $dif, 'resultado' => is_wp_error( $undo ) ? null : $undo ) + $row;
 		}
 		$again = digi_pw_call( array( 'action' => 'configure', 'post_id' => $post, 'element_id' => $el, 'settings' => $wanted ) );
 		if ( is_wp_error( $again ) || wp_json_encode( digi_pw_tree( $post ) ) !== $two ) {
@@ -788,3 +798,39 @@ function digi_pw_in_place( WP_REST_Request $r ) {
 	}
 	return array( 'rows' => $rows );
 }
+
+/**
+ * Un encabezado de todo el sitio (plantilla del constructor con condiciones) con el nombre y un menú de 11 enlaces, y una
+ * página donde verlo. Lo usa el modo `menu`: «el menú en una sola línea» con los ajustes del widget, medido en Chrome.
+ */
+function digi_pw_header() {
+	$menu = wp_create_nav_menu( 'Encabezado de once' );
+	foreach ( array( 'Inicio', 'Tornillería', 'Pinturas', 'Herramientas', 'Plomería', 'Electricidad', 'Jardín', 'Ofertas', 'Sucursales', 'Nosotros', 'Contacto' ) as $title ) {
+		wp_update_nav_menu_item( $menu, 0, array( 'menu-item-title' => $title, 'menu-item-url' => home_url( '/#' . sanitize_title( $title ) ), 'menu-item-status' => 'publish', 'menu-item-type' => 'custom' ) );
+	}
+	$box = function ( $id, array $settings, array $kids ) { return array( 'id' => $id, 'elType' => 'container', 'settings' => $settings, 'elements' => $kids, 'isInner' => 'pwe0001' !== $id ); };
+	$one = function ( $id, $type, array $settings ) { return array( 'id' => $id, 'elType' => 'widget', 'widgetType' => $type, 'settings' => $settings, 'elements' => array(), 'isInner' => false ); };
+	$tree = array( $box( 'pwe0001', array( 'flex_direction' => 'column' ), array( $one( 'pwe0002', 'heading', array( 'title' => 'Ferretería La Esquina' ) ), $one( 'pwe0003', 'digitalisimo-nav-menu', array( 'menu' => wp_get_nav_menu_object( $menu )->slug, 'layout' => 'horizontal' ) ) ) ) );
+	$id   = wp_insert_post( array( 'post_type' => 'elementor_library', 'post_status' => 'publish', 'post_title' => 'Encabezado', 'post_author' => 1 ) );
+	update_post_meta( $id, '_elementor_edit_mode', 'builder' );
+	update_post_meta( $id, '_elementor_template_type', 'header' );
+	wp_set_object_terms( $id, 'header', 'elementor_library_type' );
+	\Elementor\Plugin::$instance->documents->get( $id, false )->save( array( 'elements' => $tree ) );
+	\ElementorPro\Modules\ThemeBuilder\Module::instance()->get_conditions_manager()->save_conditions( $id, array( array( 'type' => 'include', 'name' => 'general', 'sub_name' => '', 'sub_id' => '' ) ) );
+	$page = digi_pw_page( 'encabezado', 'container' );
+	wp_update_post( array( 'ID' => $page, 'post_status' => 'publish' ) );
+	// Un tema de bloques no llama a get_header(): con esta plantilla del constructor, su encabezado sale en cualquier tema.
+	update_post_meta( $page, '_wp_page_template', 'elementor_header_footer' );
+	return array( 'post' => (int) $id, 'el' => 'pwe0003', 'page' => $page );
+}
+
+/** Con ?digi_pw_medir=1, la página se mide sola: en cuántas filas quedan los enlaces del menú y con qué letra. */
+add_action(
+	'wp_footer',
+	function () {
+		if ( isset( $_GET['digi_pw_medir'] ) ) {
+			echo '<script>addEventListener("load",function(){setTimeout(function(){var l=[].slice.call(document.querySelectorAll(".digi-nav__main .digi-nav__list>li")),t={},a=l[0]&&l[0].querySelector("a"),u=l[0]&&l[0].parentNode;l.forEach(function(e){t[Math.round(e.getBoundingClientRect().top)]=1});document.documentElement.setAttribute("data-digi-pw",JSON.stringify({enlaces:l.length,filas:Object.keys(t).length,letra:a?getComputedStyle(a).fontSize:"",familia:a?getComputedStyle(a).fontFamily:"",se_sale:u?u.scrollWidth>u.clientWidth+1:null,visible:u?u.offsetWidth>0:null,clase_menu:document.querySelectorAll("header .menu, header ul.menu").length}))},300)})</script>';
+		}
+	},
+	99
+);

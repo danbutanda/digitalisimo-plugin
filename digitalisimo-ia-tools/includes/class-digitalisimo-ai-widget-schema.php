@@ -87,7 +87,50 @@ final class Digitalisimo_AI_Widget_Schema {
 				$out[ $key ] = self::normal( array( 'name' => $key ) + $control );
 			}
 		}
+		return self::with_devices( $out );
+	}
+
+	/**
+	 * Las variantes por dispositivo que el constructor no registra: con las pantallas adicionales encendidas (lo normal)
+	 * deja un solo control con `is_responsive` y las variantes las crea el editor en JavaScript
+	 * (Controls_Stack::add_responsive_control()). Aquí se agregan con su clave de siempre (`align_mobile`), para las
+	 * pantallas activas del sitio; si no, un ajuste para celular se rechazaría como inexistente.
+	 */
+	private static function with_devices( array $controls ) {
+		$screens = self::screens();
+		$out     = array();
+		foreach ( $controls as $key => $control ) {
+			$out[ $key ] = $control;
+			if ( empty( $control['is_responsive'] ) ) {
+				continue;
+			}
+			$only = $control['responsive']['devices'] ?? null;
+			foreach ( is_array( $only ) && $only ? array_intersect( $screens, $only ) : $screens as $device ) {
+				$name = $key . '_' . $device;
+				if ( isset( $controls[ $name ] ) ) {
+					continue;
+				}
+				$one = array( 'name' => $name ) + $control;
+				unset( $one['default'], $one['is_responsive'] );
+				if ( array_key_exists( $device . '_default', $control ) ) {
+					$one['default'] = $control[ $device . '_default' ];
+				}
+				$out[ $name ] = $one;
+			}
+		}
 		return $out;
+	}
+
+	/** Las pantallas activas del sitio, sin la de escritorio, en el orden de DEVICES. */
+	private static function screens() {
+		static $known = null;
+		if ( null !== $known ) {
+			return $known;
+		}
+		$plugin = class_exists( '\Elementor\Plugin' ) ? \Elementor\Plugin::$instance : null;
+		$points = $plugin && isset( $plugin->breakpoints ) && is_object( $plugin->breakpoints ) && method_exists( $plugin->breakpoints, 'get_active_breakpoints' ) ? array_keys( (array) $plugin->breakpoints->get_active_breakpoints() ) : array( 'tablet', 'mobile' );
+		$known  = array_values( array_intersect( self::DEVICES, $points ) );
+		return $known;
 	}
 
 	/** Un control con su tipo ya traducido (TYPE_ALIASES); el original queda en `own_type`. */
@@ -255,9 +298,10 @@ final class Digitalisimo_AI_Widget_Schema {
 		}
 		if ( 'repeater' === $type ) {
 			$fields = array();
-			foreach ( self::fields( $control ) as $field ) {
-				if ( ! self::is_ui( $field ) && '_id' !== ( $field['name'] ?? '' ) ) {
-					$fields[] = self::describe( $field, array(), null, $full );
+			$all_fields = self::fields( $control );
+			foreach ( self::rows( $all_fields ) as $field ) {
+				if ( '_id' !== ( $field['name'] ?? '' ) ) {
+					$fields[] = self::describe( $field, $all_fields, null, $full );
 				}
 			}
 			$out['fields'] = $fields;
@@ -268,6 +312,11 @@ final class Digitalisimo_AI_Widget_Schema {
 		if ( is_array( $values ) ) {
 			if ( array_key_exists( $key, $values ) ) {
 				$out['value'] = self::is_secret( $key ) && '' !== $values[ $key ] ? Digitalisimo_AI_Assistant_Tools::MASK : self::brief( $values[ $key ], 'repeater' === $type ? 4000 : 600 );
+			}
+			foreach ( $devices as $device ) {
+				if ( array_key_exists( $key . '_' . $device, $values ) && ! self::is_secret( $key ) ) {
+					$out['value_by_device'][ $device ] = self::brief( $values[ $key . '_' . $device ], 200 );
+				}
 			}
 			if ( isset( $values['__globals__'][ $key ] ) && '' !== $values['__globals__'][ $key ] ) {
 				$out['value_global'] = (string) $values['__globals__'][ $key ];
@@ -288,7 +337,7 @@ final class Digitalisimo_AI_Widget_Schema {
 				$out[ $key ] = self::normal( array( 'name' => $key ) + $field );
 			}
 		}
-		return $out;
+		return self::with_devices( $out );
 	}
 
 	/** Las pestañas y secciones de un widget, en su orden: pestaña => [ sección => { label, controls, if } ]. */

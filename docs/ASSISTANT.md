@@ -1584,13 +1584,33 @@ poner ni configurar. Diseño (esta sección se escribió antes de programar; lo 
   la fila de ese widget en el catálogo dice «para ponerlo: digitalisimo-ia-dynamic-list», su esquema trae `mejor_con`
   (para «lo último», esa; aquí, un lugar exacto, otros ajustes, mover, duplicar o quitar) y, si se pone por aquí, el
   resultado se lo recuerda al modelo (nunca la tarjeta de la persona). Sólo en los sitios que tienen esa herramienta.
+- **Otros complementos**: 28 clases de widgets muestran lo de un complemento ajeno (formularios, foros, reservas…); si
+  falta, no se ponen y se dice cuál (`PLUGINS`, filtro `digitalisimo_ai_page_widgets_plugins`). El pintado en seco es
+  como visitante: lo que sólo ve quien administra no cuenta como contenido.
+- **Widgets de WordPress puestos con el constructor** (`wp-widget-…`): su único ajuste es `wp`; el esquema trae los
+  campos de su formulario real (`campos_de_wp`), un campo inventado se rechaza y configurar uno deja los demás. Los
+  widgets globales y lo que el constructor registra sin ser una pieza (`PSEUDO`) se explican en vez de ponerse.
+- **Un valor propio que otro taparía** (2026-12-29): si el ajuste sigue un color, una tipografía o un dato automático del
+  sitio, el constructor ignora el valor que se le ponga: se guardaba y no se veía. Ahora ese vínculo se suelta sólo en lo
+  pedido (`freed`) y, en una tipografía, el grupo pasa a propio con sus demás campos como estaban
+  (`Digitalisimo_AI_Classic_Style::own_fonts()`); la tarjeta lo dice.
+- **Por pantalla** (2026-12-29, lo encontró el ensayo real): con las pantallas adicionales encendidas, que es lo normal, el
+  constructor registra un solo control con `is_responsive` y las variantes (`…_tablet`, `…_mobile`) las crea el editor en
+  JavaScript; la herramienta las rechazaba como inexistentes. Ahora se completan para las pantallas activas del sitio
+  (`Widget_Schema::with_devices()`), el esquema las da en `devices` y el valor de cada una en `value_by_device`.
+- **«El menú del encabezado en una sola línea»** (2026-12-29): se hace en la plantilla del encabezado con los ajustes del
+  menú (`menu_nowrap`, letra, relleno y separación, también por pantalla), y `get` y el resultado dicen cuánto ocupan sus
+  enlaces. Una regla de CSS para `.menu` no hacía nada: ese widget genera `.digi-nav__list` y `.digi-nav__link`. Las
+  instrucciones dicen que no se inventan clases: los ajustes de la pieza y, si ninguno sirve, sólo las que salen en el
+  HTML. Prueba W16 y, en Chrome con el constructor real, `MODE=menu` del arnés: 11 enlaces, de 2 filas a 1 y de vuelta a 2
+  al deshacer.
 - **Sin tocar Elements**: todo está en IA Tools (`class-digitalisimo-ai-page-widgets.php` y
   `class-digitalisimo-ai-widget-schema.php`); el núcleo vendorizado se usa por sus funciones públicas.
 - **Fuera de esta tanda**: los 22 widgets atómicos siguen por las herramientas del constructor; contenedores y
   secciones como piezas (se crean sólo como envoltorio de un widget); insertar un widget global existente en otra
   página; el grupo `seo` a pedido (liberaría otros 21 000 caracteres en todos los sitios).
 
-Pruebas: `tests/ia-assistant-widgets-pagina.php` (W1–W15, con un constructor simulado en
+Pruebas: `tests/ia-assistant-widgets-pagina.php` (W1–W16, con un constructor simulado en
 `tests/ia-assistant-agent/elementor-widgets.php`; el nombre `ia-assistant-widgets.php` ya era de las barras laterales
 del tema) y, con WordPress, el constructor y WooCommerce de verdad, `tests/playground/ia-page-widgets.sh`.
 
