@@ -1542,10 +1542,10 @@ ajustes, usuarios y complementos, y los widgets del constructor, van en las suya
 No viajan en cada petición: son el grupo `contenido` de `Tools::GROUPS` (prefijo `digitalisimo-ia/content-`). Entran
 cuando la persona habla del tema (campos personalizados, bloques, patrones, biblioteca, medios, duplicar, extracto,
 reemplazar, recortar, voltear, «sin usar») o cuando el modelo las pide con `digitalisimo-ia-more-tools`. Comparten la
-base `Digitalisimo_AI_Content_Tool` (hija de `Digitalisimo_AI_Change_Tool`):
+base `Digitalisimo_AI_Content_Tool` (hija de `Digitalisimo_AI_Sealed_Tool`, y ésta de `Digitalisimo_AI_Change_Tool`):
 
 - **La tarjeta va sellada.** Lleva la huella del plan (qué hay hoy y qué quedará) en `server_input.seal`; al confirmar
-  se vuelve a calcular y, si algo de lo que decía la tarjeta cambió, no se escribe (409, «pídelo otra vez»). También las
+  se vuelve a calcular y, si algo de lo que decía la tarjeta cambió, no se escribe (412, «pídelo otra vez»). También las
   tarjetas con casilla.
 - **Lo que ya está así no pide permiso**: corre como lectura y contesta `sin_cambios`.
 - **Claves desconocidas se rechazan en código**, con un error que dice cuáles valen (el esquema no basta: no todo
@@ -1625,7 +1625,8 @@ bloque.
   en menús, y archivos de tipos de contenido; `options` (sólo lee) dice qué vale.
 - **Widgets de barras laterales y pie** (`digitalisimo-ia/widgets`): `edit` (los heredados por su propio `update()`;
   los de bloques por su marcado), `add` de cualquier widget registrado o de marcado de bloques (`kind: block`), mover a
-  «inactivos» y `options`. No acepta scripts, ni widgets sin ajustes declarados o que no son `WP_Widget`.
+  «inactivos» y `options`. Los textos y bloques pasan sin scripts; un ajuste con código (el widget de HTML) pide casilla. No acepta los
+  que no son `WP_Widget`.
 - **Categorías, etiquetas y otras clasificaciones** (`digitalisimo-ia/post-terms`): `create_term` crea una sin ponerla
   en nada (con deshacer) y alcanza las clasificaciones con pantalla propia aunque no sean públicas. No toca los datos
   extra de una categoría (los de otros complementos).
@@ -1652,18 +1653,40 @@ grupo `contenido` pedido, la petición lleva unos 6 400 caracteres más (unos 2 
 
 `tests/ia-assistant-contenido-editar.php` (E1–E13), `-contenido-bloques.php` (B1–B9, con un `parse_blocks()` y un
 `serialize_blocks()` como los del núcleo en `tests/ia-assistant-agent/bloques.php`) y `-contenido-medios.php` (M1–M10,
-con archivos de verdad), más lo nuevo en `-menus.php`, `-widgets.php`, `-terminos.php` y `-comentarios.php`. Con
+con archivos de verdad), más lo nuevo en `-menus.php`, `-widgets.php`, `-terminos.php` y `-comentarios.php`, y las claves y las partes en
+`-contenido-claves.php`. Con
 WordPress de verdad: `tests/playground/ia-assistant-contenido.sh` (sin red ni proveedores de IA).
 
 ### Queda fuera
 
 - Traer un archivo de una dirección de internet (arriba, con su porqué).
 - Plantillas y partes del editor del sitio, estilos globales y menús de navegación de bloques.
-- El sello de la tarjeta en menús, widgets y categorías cuando el cambio no pide casilla (los que la piden ya van
-  atados a su plan por `Digitalisimo_AI_Confirm`); sí lo llevan las tres herramientas nuevas y comentarios.
 - Mover un comentario a otra entrada; vaciar más de 500 comentarios de una vez (se repite la llamada).
-- La desinstalación no borra los registros de cambios (`digitalisimo_ai_content_*_changes`) ni la carpeta de copias
-  de la biblioteca, como el resto de las opciones de IA Tools.
+
+### Lo que corrigió la revisión del 2026-12-28
+
+- **Dónde se usa un archivo** (`Digitalisimo_AI_Content_Uses`): también el constructor nuevo (V4), `[gallery ids]`,
+  campos de galería, el widget de galería, y una imagen girada por la cámara o editada aquí (por todos sus nombres, los de
+  antes incluidos). Los usos en contenido que ese usuario no puede ver se cuentan sin decir su título, y ninguno se calla
+  a partir del sexto archivo. La tarjeta de borrar dice siempre que la búsqueda no puede garantizar que nadie lo use.
+- **Reemplazar** guarda una copia de todo archivo que pueda pisar y, al deshacer, sólo borra lo que no existía; dos fichas
+  con el mismo archivo no se estorban; la portada de un PDF se vuelve a dibujar (nunca se copian bytes de otro tipo).
+- **Deshacer una creación o una copia** la manda a la papelera, y se niega si algo cambió desde entonces (la huella es de
+  todo el contenido, sus datos y sus clasificaciones).
+- **La tarjeta nombra lo que el texto no enseña** (`Digitalisimo_AI_Content_Parts`): imágenes, videos, enlaces, recuadros
+  de otros sitios, formularios, código, estilos, códigos cortos y bloques de otros complementos, lo que se quita y lo que
+  se agrega por separado, también dentro de grupos. Agregar código pide casilla y, por el MCP, el segundo paso.
+- **Claves** (`Digitalisimo_AI_Content_Secrets`): un solo filtro para campos, contenido, widgets, menús y categorías, por
+  el nombre del dato y por la forma del valor, también dentro de listas y también por el MCP. Duplicar no las copia y lo
+  dice. Un texto que trae la marca `[clave oculta]` no se guarda.
+- **Sello y candados** (`Digitalisimo_AI_Sealed_Tool`): menús, widgets y categorías también van selladas, con todas sus
+  acciones. Cada cambio toma un candado por lo que toca y vuelve a leer de la base con el candado puesto; el segundo
+  recibe un 423 y no escribe. El registro para deshacer se cambia con el suyo. `seal` no viaja en el esquema del chat.
+- **Widgets de complementos**: su `update()` corre hasta que la persona dice que sí (antes sólo el de los de WordPress, sin
+  conexiones). La tarjeta lo dice y, si el widget no deja los ajustes como se pidieron, no se guarda nada.
+- **Un deshacer a medias** no queda marcado como deshecho, conserva su copia, dice qué faltó y se puede pedir otra vez.
+- **Al desinstalar** se borran la carpeta de copias (`uploads/digitalisimo-ai-undo/`) y los registros de las tres
+  herramientas de contenido.
 
 ## Pendiente
 
