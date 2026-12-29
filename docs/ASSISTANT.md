@@ -1594,6 +1594,10 @@ poner ni configurar. Diseño (esta sección se escribió antes de programar; lo 
   sitio, el constructor ignora el valor que se le ponga: se guardaba y no se veía. Ahora ese vínculo se suelta sólo en lo
   pedido (`freed`) y, en una tipografía, el grupo pasa a propio con sus demás campos como estaban
   (`Digitalisimo_AI_Classic_Style::own_fonts()`); la tarjeta lo dice.
+- **Lo que rompería la página no se guarda** (2026-12-29): si el pintado en seco revienta (un listado con una plantilla que
+  no es de listado dejaba la página pública con un error fatal), se rechaza (`breaks`, 422). Sólo se avisa en plantillas
+  de producto, entrada, archivo o listado, a las que aquí les falta su contexto, y si la pieza ya reventaba antes del
+  cambio. El pintado usa como entrada actual la página de destino.
 - **Por pantalla** (2026-12-29, lo encontró el ensayo real): con las pantallas adicionales encendidas, que es lo normal, el
   constructor registra un solo control con `is_responsive` y las variantes (`…_tablet`, `…_mobile`) las crea el editor en
   JavaScript; la herramienta las rechazaba como inexistentes. Ahora se completan para las pantallas activas del sitio
