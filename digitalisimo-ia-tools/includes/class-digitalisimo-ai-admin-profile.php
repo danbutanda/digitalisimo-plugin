@@ -1086,7 +1086,7 @@ final class Digitalisimo_AI_Admin_Profile extends Digitalisimo_AI_Admin_Tool {
 	private static function page( $title, $body ) {
 		return '<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex, nofollow"><meta name="referrer" content="no-referrer"><title>' . esc_html( $title ) . '</title>'
 			. '<style>body{font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#f0f0f1;color:#1d2327;margin:0;padding:24px}main{max-width:560px;margin:8vh auto;background:#fff;border:1px solid #c3c4c7;border-radius:8px;padding:24px 28px}h1{font-size:22px;margin:0 0 12px}code{display:block;background:#f6f7f7;border:1px solid #dcdcde;border-radius:4px;padding:10px 12px;font-size:18px;word-break:break-all;user-select:all}button{font:inherit;background:#2271b1;color:#fff;border:0;border-radius:4px;padding:10px 18px;cursor:pointer}a{color:#2271b1}</style>'
-			. '</head><body><main><h1>' . esc_html( $title ) . '</h1>' . $body . '<p><a href="' . esc_url( admin_url() ) . '">Volver al escritorio</a></p></main></body></html>';
+			. '</head><body><main><h1>' . esc_html( $title ) . '</h1><hr class="wp-header-end" hidden>' . $body . '<p><a href="' . esc_url( admin_url() ) . '">Volver al escritorio</a></p></main></body></html>';
 	}
 
 	/* ------------------------------------------------------------------ */
