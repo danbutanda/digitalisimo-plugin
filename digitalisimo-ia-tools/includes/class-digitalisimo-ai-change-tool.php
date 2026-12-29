@@ -222,9 +222,12 @@ abstract class Digitalisimo_AI_Change_Tool {
 	/** Guarda un cambio hecho y devuelve su identificador. */
 	protected static function add( array $entry ) {
 		$entry = array_merge( array( 'id' => self::new_id(), 'time' => time(), 'user' => (int) get_current_user_id(), 'undone' => 0 ), $entry );
-		$rows  = self::entries();
-		$rows[] = $entry;
-		update_option( static::CHANGES, array_slice( $rows, - static::MAX ), false );
+		self::rewrite(
+			function ( array $rows ) use ( $entry ) {
+				$rows[] = $entry;
+				return array_slice( $rows, - static::MAX );
+			}
+		);
 		return (string) $entry['id'];
 	}
 
@@ -233,36 +236,78 @@ abstract class Digitalisimo_AI_Change_Tool {
 	 * como la huella de cómo quedó, se agrega aquí).
 	 */
 	protected static function update_entry( $id, array $fields ) {
-		$rows = self::entries();
-		foreach ( $rows as $i => $row ) {
-			if ( (string) $row['id'] === (string) $id ) {
-				$rows[ $i ] = array_merge( $row, $fields );
+		self::rewrite(
+			function ( array $rows ) use ( $id, $fields ) {
+				foreach ( $rows as $i => $row ) {
+					if ( (string) $row['id'] === (string) $id ) {
+						$rows[ $i ] = array_merge( $row, $fields );
+					}
+				}
+				return $rows;
 			}
-		}
-		update_option( static::CHANGES, $rows, false );
+		);
 	}
 
 	/** Quita una entrada cuyo cambio no llegó a escribir nada. */
 	protected static function drop( $id ) {
-		$rows = array_values(
-			array_filter(
-				self::entries(),
-				function ( $row ) use ( $id ) {
-					return (string) $row['id'] !== (string) $id;
-				}
-			)
+		self::rewrite(
+			function ( array $rows ) use ( $id ) {
+				return array_values( array_filter( $rows, function ( $row ) use ( $id ) { return (string) $row['id'] !== (string) $id; } ) );
+			}
 		);
-		update_option( static::CHANGES, $rows, false );
 	}
 
-	private static function mark_undone( $id ) {
-		$rows = self::entries();
-		foreach ( $rows as $i => $row ) {
-			if ( (string) $row['id'] === (string) $id ) {
-				$rows[ $i ]['undone'] = time();
+	protected static function mark_undone( $id ) {
+		self::update_entry( $id, array( 'undone' => time() ) );
+	}
+
+	/**
+	 * Cambia el registro, que es una sola opción para todos: con su candado y leyéndolo de la base en ese momento. Sin
+	 * esto, dos cambios a la vez se pisaban y el que se perdía ya no se podía deshacer.
+	 *
+	 * @param callable $change Recibe las entradas de ahora y devuelve las que se guardan.
+	 */
+	private static function rewrite( callable $change ) {
+		$key = self::hold( 'reg_' . substr( md5( static::CHANGES ), 0, 12 ), 10, 12 );
+		self::reread( static::CHANGES );
+		update_option( static::CHANGES, $change( self::entries() ), false );
+		self::let_go( $key );
+	}
+
+	/** Toma un candado (Digitalisimo_AI_Assistant_Guard), esperando hasta `$wait` segundos. Su clave, o false. */
+	public static function hold( $name, $ttl, $wait = 0 ) {
+		if ( ! class_exists( 'Digitalisimo_AI_Assistant_Guard' ) ) {
+			return '';
+		}
+		$until = microtime( true ) + $wait;
+		do {
+			$key = Digitalisimo_AI_Assistant_Guard::lock( $name, $ttl );
+			if ( false !== $key || microtime( true ) >= $until ) {
+				return $key;
+			}
+			usleep( 60000 );
+		} while ( true );
+	}
+
+	public static function let_go( $key ) {
+		if ( is_string( $key ) && '' !== $key ) {
+			Digitalisimo_AI_Assistant_Guard::unlock( $key );
+		}
+	}
+
+	/** La próxima lectura de ese ajuste sale de la base, no de lo que esta petición ya tenía leído. */
+	public static function reread( $option ) {
+		if ( ! function_exists( 'wp_cache_delete' ) || ! function_exists( 'wp_cache_get' ) || ! function_exists( 'wp_cache_set' ) ) {
+			return;
+		}
+		wp_cache_delete( $option, 'options' );
+		foreach ( array( 'notoptions', 'alloptions' ) as $list ) {
+			$known = wp_cache_get( $list, 'options' );
+			if ( is_array( $known ) && array_key_exists( $option, $known ) ) {
+				unset( $known[ $option ] );
+				wp_cache_set( $list, $known, 'options' );
 			}
 		}
-		update_option( static::CHANGES, $rows, false );
 	}
 
 	private static function new_id() {

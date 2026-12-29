@@ -32,7 +32,8 @@ mkdir( DIR, 0777, true );
 function wp_upload_dir( $time = null, $create = true ) { return array( 'basedir' => UPLOADS, 'path' => rtrim( DIR, '/' ), 'baseurl' => 'https://sitio.test/wp-content/uploads' ); }
 function wp_mkdir_p( $dir ) { return is_dir( $dir ) || mkdir( $dir, 0777, true ); }
 function wp_basename( $p ) { return basename( (string) $p ); }
-function wp_delete_file( $f ) { if ( is_file( $f ) ) unlink( $f ); }
+function wp_delete_file( $f ) { $f = apply_filters( 'wp_delete_file', $f ); if ( $f && is_file( $f ) ) unlink( $f ); }
+if ( ! function_exists( 'remove_filter' ) ) { function remove_filter( $h, $cb, $p = 10 ) { $GLOBALS['hooks'][ $h ] = array_values( array_filter( $GLOBALS['hooks'][ $h ] ?? array(), function ( $c ) use ( $cb ) { return $c !== $cb; } ) ); return true; } }
 function rel_upload( $path ) { return ltrim( substr( $path, strlen( UPLOADS ) ), '/' ); }
 function get_attached_file( $id, $unfiltered = false ) { $rel = (string) get_post_meta( (int) $id, '_wp_attached_file', true ); return '' === $rel ? '' : UPLOADS . '/' . $rel; }
 function update_attached_file( $id, $file ) { return update_post_meta( (int) $id, '_wp_attached_file', rel_upload( $file ) ); }
@@ -55,6 +56,7 @@ function wp_delete_attachment( $id, $force = false ) {
 	$GLOBALS['deleted_forced'][ (int) $id ] = $force;
 	$main = get_attached_file( $id ); $m = wp_get_attachment_metadata( $id );
 	foreach ( (array) ( $m['sizes'] ?? array() ) as $s ) wp_delete_file( dirname( $main ) . '/' . $s['file'] );
+	foreach ( (array) get_post_meta( (int) $id, '_wp_attachment_backup_sizes', true ) as $s ) if ( ! empty( $s['file'] ) ) wp_delete_file( dirname( $main ) . '/' . $s['file'] );
 	if ( ! empty( $m['original_image'] ) ) wp_delete_file( dirname( $main ) . '/' . $m['original_image'] );
 	wp_delete_file( $main );
 	return wp_delete_post( (int) $id, true );
@@ -87,6 +89,7 @@ function wp_get_image_editor( $file ) { return is_file( $file ) && @getimagesize
 /** Como WordPress, en chico: más de 600 de ancho se escala («-scaled», guarda el original); miniatura y mediana. */
 function wp_generate_attachment_metadata( $id, $file ) {
 	if ( ! wp_attachment_is_image( $id ) ) return array( 'filesize' => filesize( $file ) );
+	if ( ! empty( $GLOBALS['al_generar'] ) ) { $f = $GLOBALS['al_generar']; $GLOBALS['al_generar'] = null; $f(); }
 	list( $w, $h ) = getimagesize( $file );
 	$dir = dirname( $file ) . '/'; $name = pathinfo( $file, PATHINFO_FILENAME ); $ext = pathinfo( $file, PATHINFO_EXTENSION );
 	$meta = array( 'width' => $w, 'height' => $h, 'file' => rel_upload( $file ), 'filesize' => filesize( $file ), 'sizes' => array() );
@@ -134,49 +137,7 @@ function wp_save_image( $id ) {
 	$ret->msg = 'ok';
 	return $ret;
 }
-/** La base de datos para buscar dónde se usa un archivo (como la de tests/ia-assistant-fallas2.php): LIKE de MySQL. */
-class Fake_DB_Medios extends Fake_DB {
-	public $postmeta = 'wp_postmeta'; public $comments = 'wp_comments'; public $termmeta = 'wp_termmeta'; public $term_taxonomy = 'wp_term_taxonomy';
-	public $queries = 0;
-	public function esc_like( $t ) { return addcslashes( (string) $t, '_%\\' ); }
-	public static function like( $value, $pattern ) {
-		$re = '';
-		for ( $i = 0, $n = strlen( $pattern ); $i < $n; $i++ ) {
-			$c = $pattern[ $i ];
-			if ( '\\' === $c && $i + 1 < $n ) { $re .= preg_quote( $pattern[ ++$i ], '/' ); continue; }
-			$re .= '%' === $c ? '.*' : ( '_' === $c ? '.' : preg_quote( $c, '/' ) );
-		}
-		return is_scalar( $value ) && (bool) preg_match( '/^' . $re . '$/s', (string) $value );
-	}
-	public function get_col( $q ) {
-		$this->queries++;
-		list( $sql, $args ) = is_array( $q ) ? $q : array( $q, array() );
-		if ( 1 === count( $args ) && is_array( $args[0] ) ) $args = $args[0];
-		$text  = function ( $v ) { return is_scalar( $v ) ? (string) $v : serialize( $v ); };
-		$likes = array_values( array_filter( $args, function ( $a ) { return is_string( $a ) && '%' === substr( $a, 0, 1 ); } ) );
-		$any   = function ( $value ) use ( $likes, $text ) { foreach ( $likes as $l ) if ( self::like( $text( $value ), $l ) ) return true; return false; };
-		$out   = array();
-		if ( false !== strpos( $sql, 'FROM wp_posts WHERE' ) ) {
-			foreach ( $GLOBALS['posts'] as $p ) if ( ! in_array( $p->post_type, array( 'revision', 'attachment', 'digitalisimo_ai_chat' ), true ) && ( $any( $p->post_content ?? '' ) || $any( $p->post_excerpt ?? '' ) ) ) $out[] = (string) $p->ID;
-		} elseif ( false !== strpos( $sql, "meta_key IN ('_thumbnail_id','_product_image_gallery')" ) ) {
-			foreach ( $GLOBALS['meta'] as $id => $all ) foreach ( array( '_thumbnail_id', '_product_image_gallery' ) as $k ) if ( isset( $all[ $k ] ) && in_array( $args[0], array_map( 'trim', explode( ',', (string) $all[ $k ] ) ), true ) ) $out[] = (string) $id;
-		} elseif ( false !== strpos( $sql, "meta_key = '_elementor_data'" ) ) {
-			foreach ( $GLOBALS['meta'] as $id => $all ) if ( isset( $all['_elementor_data'] ) && $any( $all['_elementor_data'] ) ) $out[] = (string) $id;
-		} elseif ( false !== strpos( $sql, 'FROM wp_postmeta WHERE' ) ) {
-			foreach ( $GLOBALS['meta'] as $id => $all ) foreach ( $all as $k => $v ) if ( (int) $id !== (int) $args[ count( $likes ) ] && ! in_array( $k, array( '_wp_attached_file', '_wp_attachment_metadata' ), true ) && $any( $v ) ) $out[] = (string) $id;
-		} elseif ( false !== strpos( $sql, "option_name LIKE 'theme\\_mods\\_%'" ) ) {
-			foreach ( $GLOBALS['options'] as $k => $v ) if ( 0 === strpos( $k, 'theme_mods_' ) ) $out[] = serialize( $v );
-		} elseif ( false !== strpos( $sql, 'FROM wp_options WHERE' ) ) {
-			foreach ( $GLOBALS['options'] as $k => $v ) if ( 0 !== strpos( $k, 'digitalisimo_ai_' ) && false === strpos( $k, 'transient_' ) && $any( $v ) ) $out[] = $k;
-		} elseif ( false !== strpos( $sql, 'FROM wp_comments WHERE' ) || false !== strpos( $sql, 'FROM wp_termmeta WHERE' ) || false !== strpos( $sql, 'FROM wp_term_taxonomy WHERE' ) ) {
-			$out = array();
-		} else {
-			throw new RuntimeException( 'Consulta que la prueba no conoce: ' . $sql );
-		}
-		return array_values( array_unique( $out ) );
-	}
-}
-$GLOBALS['wpdb'] = new Fake_DB_Medios();
+require __DIR__ . '/ia-assistant-agent/usos.php';
 
 /** Un archivo de verdad en la carpeta de subidas y su adjunto. Las imágenes llevan una esquina marcada. */
 function adjunto( $file, $title, $w = 0, $h = 0, $date = '2026-03-05 10:30:00' ) {
@@ -334,11 +295,11 @@ $GLOBALS['user'] = 1;
 /* ---------------- M5 ---------------- */
 $ev   = t_ask( $NAME, array( 'action' => 'delete', 'media' => 'Fachada' ), 'borra la foto de la fachada' );
 $card = t_card( $ev );
-check( $card && 'Voy a borrar para siempre la imagen «Fachada» (archivo fachada.jpg), con todos sus tamaños. Hoy se usa en la página «Nosotros» y la entrada «Abrimos sucursal»: ahí quedará un hueco. No se puede deshacer.' === $card['text'] && ! empty( $card['ack'] ) && empty( $card['undo'] ) && false !== strpos( $card['ack_label'] ?? '', 'para siempre' ), 'M5: la tarjeta dice dónde se usa, que no se puede deshacer y pide casilla: ' . t_json( $card ?: $said() ) );
+check( $card && 'Voy a borrar para siempre la imagen «Fachada» (archivo fachada.jpg), con todos sus tamaños. Hoy se usa en la página «Nosotros» y la entrada «Abrimos sucursal»: ahí quedará un hueco. La búsqueda no puede asegurar que nadie más lo use. No se puede deshacer.' === $card['text'] && ! empty( $card['ack'] ) && empty( $card['undo'] ) && false !== strpos( $card['ack_label'] ?? '', 'para siempre' ), 'M5: la tarjeta dice dónde se usa, que no se puede deshacer y pide casilla: ' . t_json( $card ?: $said() ) );
 check( null !== $P( $fachada ) && is_file( DIR . 'fachada.jpg' ) && is_file( DIR . 'fachada-150x150.jpg' ), 'M5: nada antes del «Sí»' );
 $ev   = t_ask( $NAME, array( 'action' => 'delete', 'media_id' => $manual ), 'borra el manual' );
 $card = t_card( $ev );
-check( $card && 'Voy a borrar para siempre el archivo «Manual» (archivo manual.pdf), con todos sus tamaños. No encontré dónde se use; puede usarse en lugares que no puedo ver. No se puede deshacer.' === $card['text'] && ! empty( $card['ack'] ), 'M5: lo que no encontré en uso lo dice sin asegurar de más: ' . ( $card['text'] ?? $said() ) );
+check( $card && 'Voy a borrar para siempre el archivo «Manual» (archivo manual.pdf), con todos sus tamaños. No encontré dónde se use, pero la búsqueda no puede asegurar que nadie lo use. No se puede deshacer.' === $card['text'] && ! empty( $card['ack'] ), 'M5: lo que no encontré en uso lo dice sin asegurar de más: ' . ( $card['text'] ?? $said() ) );
 $r = t_yes( $ev );
 check( 'ok' === ( $r['status'] ?? '' ) && null === $P( $manual ) && ! is_file( DIR . 'manual.pdf' ) && true === ( $GLOBALS['deleted_forced'][ $manual ] ?? null ), 'M5: con el «Sí» se borra el adjunto y su archivo: ' . t_json( $r ) );
 $ev = t_ask( $NAME, array( 'action' => 'undo' ) );
@@ -458,6 +419,193 @@ check( $fail( $ev ) && $huella === md5_file( UPLOADS . '-fuera/x.jpg' ), 'M7: un
 $GLOBALS['meta'][ $fachada ]['_wp_attached_file'] = $rel;
 unlink( UPLOADS . '-fuera/x.jpg' );
 rmdir( UPLOADS . '-fuera' );
+
+/* ---------------- R: la revisión del 2026-12-29 ---------------- */
+// R1. «Sin usar» y «dónde se usa»: cada forma de guardar una imagen por su número o por cualquiera de sus archivos.
+$url   = 'https://sitio.test/wp-content/uploads/2026/03/';
+$formas = array(
+	'el constructor, versión 4'       => function ( $id ) use ( $mk ) { $p = $mk( array( 'post_title' => 'Lugar' ) ); $GLOBALS['meta'][ $p ]['_elementor_data'] = json_encode( array( array( 'id' => 'abc1234', 'elType' => 'widget', 'settings' => array( 'image' => array( '$$type' => 'image', 'value' => array( 'src' => array( '$$type' => 'image-src', 'value' => array( 'id' => array( '$$type' => 'image-attachment-id', 'value' => $id ), 'url' => null ) ) ) ) ), 'elements' => array() ) ) ); return $p; },
+	'una galería clásica'             => function ( $id ) use ( $mk ) { return $mk( array( 'post_title' => 'Lugar', 'post_content' => 'Fotos: [gallery columns="3" ids="7, ' . $id . '"]' ) ); },
+	'una galería de un solo archivo'  => function ( $id ) use ( $mk ) { return $mk( array( 'post_title' => 'Lugar', 'post_content' => "[gallery ids='" . $id . "']" ) ); },
+	'un campo de ACF'                 => function ( $id ) use ( $mk ) { $p = $mk( array( 'post_title' => 'Lugar' ) ); $GLOBALS['meta'][ $p ]['principal'] = (string) $id; $GLOBALS['meta'][ $p ]['_principal'] = 'field_123'; return $p; },
+	'una galería de ACF'              => function ( $id ) use ( $mk ) { $p = $mk( array( 'post_title' => 'Lugar' ) ); $GLOBALS['meta'][ $p ]['trabajos'] = array( '5', (string) $id ); $GLOBALS['meta'][ $p ]['_trabajos'] = 'field_9'; return $p; },
+	'un campo con nombre de foto'     => function ( $id ) use ( $mk ) { $p = $mk( array( 'post_title' => 'Lugar' ) ); $GLOBALS['meta'][ $p ]['foto_principal'] = (string) $id; return $p; },
+	'un bloque con mediaId'           => function ( $id ) use ( $mk ) { return $mk( array( 'post_title' => 'Lugar', 'post_content' => '<!-- wp:media-text {"mediaId":' . $id . ',"mediaType":"image"} --><div></div><!-- /wp:media-text -->' ) ); },
+	'un bloque de portada'            => function ( $id ) use ( $mk ) { return $mk( array( 'post_title' => 'Lugar', 'post_content' => '<!-- wp:cover {"id":' . $id . '} --><div></div><!-- /wp:cover -->' ) ); },
+	'un bloque de otro complemento'   => function ( $id ) use ( $mk ) { return $mk( array( 'post_title' => 'Lugar', 'post_content' => '<!-- wp:tienda/fotos {"ids":[4,' . $id . ']} /-->' ) ); },
+	'la clase de la imagen'           => function ( $id ) use ( $mk ) { return $mk( array( 'post_title' => 'Lugar', 'post_content' => '<img class="alignnone wp-image-' . $id . '" src="https://cdn.ejemplo.test/x.jpg">' ) ); },
+	'la dirección escapada'           => function ( $id ) use ( $mk, $afile ) { $p = $mk( array( 'post_title' => 'Lugar' ) ); $GLOBALS['meta'][ $p ]['datos'] = json_encode( array( 'img' => 'https://sitio.test/wp-content/uploads/' . $afile( $id ) ) ); return $p; },
+);
+foreach ( $formas as $forma => $poner ) {
+	$pieza = adjunto( 'pieza.jpg', 'Pieza', 200, 160 );
+	$lugar = $poner( $pieza );
+	$fresh();
+	t_ask( $NAME, array( 'action' => 'get', 'media_id' => $pieza ) );
+	$ve = t_sent()['datos']['se_usa_en'] ?? null;
+	t_ask( $NAME, array( 'action' => 'list', 'unused' => true ) );
+	$sin = array_column( t_sent()['datos']['archivos'] ?? array(), 'media_id' );
+	check( array( 'la página «Lugar»' ) === $ve && ! in_array( $pieza, $sin, true ), 'R1: usada en ' . $forma . ' no sale como «sin usar»: ' . t_json( $ve ) );
+	unset( $GLOBALS['posts'][ $lugar ], $GLOBALS['meta'][ $lugar ] );
+	wp_delete_attachment( $pieza, true );
+}
+foreach ( array(
+	'un widget de galería' => array( 'widget_media_gallery', function ( $id ) { return array( 2 => array( 'title' => 'Fotos', 'ids' => array( 3, $id ) ), '_multiwidget' => 1 ); } ),
+	'un widget de imagen'  => array( 'widget_media_image', function ( $id ) { return array( 2 => array( 'attachment_id' => $id, 'width' => 100 ), '_multiwidget' => 1 ); } ),
+	'un widget de bloques' => array( 'widget_block', function ( $id ) { return array( 4 => array( 'content' => '<!-- wp:gallery {"ids":[' . $id . ']} --><figure></figure><!-- /wp:gallery -->' ), '_multiwidget' => 1 ); } ),
+) as $forma => $caso ) {
+	$pieza = adjunto( 'pieza.jpg', 'Pieza', 200, 160 );
+	$GLOBALS['options'][ $caso[0] ] = $caso[1]( $pieza );
+	$fresh();
+	t_ask( $NAME, array( 'action' => 'get', 'media_id' => $pieza ) );
+	check( 1 === count( t_sent()['datos']['se_usa_en'] ?? array() ), 'R1: usada en ' . $forma . ' se encuentra: ' . $said() );
+	unset( $GLOBALS['options'][ $caso[0] ] );
+	wp_delete_attachment( $pieza, true );
+}
+// Un número igual que no es la imagen: un precio, una cantidad, un ancho o la pieza de otro.
+$pieza = adjunto( 'pieza.jpg', 'Pieza', 200, 160 );
+$lugar = $mk( array( 'post_title' => 'Lugar', 'post_content' => '<!-- wp:block {"ref":' . $pieza . '} /--><!-- wp:columns {"columns":' . $pieza . '} --><div></div><!-- /wp:columns --><p>Vendimos ' . $pieza . ', y más.</p>[contact-form-7 id="' . $pieza . '"]' ) );
+$GLOBALS['meta'][ $lugar ] = array( 'precio' => (string) $pieza, 'cantidad' => (string) $pieza, '_elementor_data' => json_encode( array( array( 'id' => (string) $pieza, 'elType' => 'section', 'settings' => array( 'image_width' => array( 'size' => $pieza ) ) ) ) ) );
+$fresh();
+t_ask( $NAME, array( 'action' => 'get', 'media_id' => $pieza ) );
+check( array() === ( t_sent()['datos']['se_usa_en'] ?? null ), 'R1: el mismo número en un precio, un ancho o un formulario no es un uso: ' . $said() );
+unset( $GLOBALS['posts'][ $lugar ], $GLOBALS['meta'][ $lugar ] );
+wp_delete_attachment( $pieza, true );
+// Tras girarla en WordPress, la página sigue usando el archivo de antes; y una foto de celular girada por WordPress.
+$giro  = adjunto( 'giro.jpg', 'Giro', 400, 300 );
+$lugar = $mk( array( 'post_title' => 'Lugar', 'post_content' => '<img src="' . $url . 'giro-300x225.jpg">' ) );
+$fresh();
+$go( array( 'action' => 'edit_image', 'media_id' => $giro, 'rotate' => 'left' ) );
+$fresh();
+t_ask( $NAME, array( 'action' => 'get', 'media_id' => $giro ) );
+check( array( 'la página «Lugar»' ) === ( t_sent()['datos']['se_usa_en'] ?? null ), 'R1: girada en WordPress, sigue viéndose dónde se usa el archivo de antes: ' . $said() );
+$celular = adjunto( 'celular.jpg', 'Celular', 400, 300 );
+copy( DIR . 'celular.jpg', DIR . 'celular-rotated.jpg' );
+$m = $amd( $celular );
+$GLOBALS['meta'][ $celular ]['_wp_attached_file'] = '2026/03/celular-rotated.jpg';
+$GLOBALS['meta'][ $celular ]['_wp_attachment_metadata'] = array( 'file' => '2026/03/celular-rotated.jpg', 'original_image' => 'celular.jpg' ) + $m;
+$GLOBALS['posts'][ $lugar ]->post_content = '<img src="' . $url . 'celular-300x225.jpg">';
+$fresh();
+t_ask( $NAME, array( 'action' => 'get', 'media_id' => $celular ) );
+check( array( 'la página «Lugar»' ) === ( t_sent()['datos']['se_usa_en'] ?? null ), 'R1: una foto de celular que WordPress giró se encuentra por sus tamaños: ' . $said() );
+wp_delete_attachment( $celular, true );
+@unlink( DIR . 'celular-rotated.jpg' );
+unset( $GLOBALS['posts'][ $lugar ], $GLOBALS['meta'][ $lugar ] );
+
+// R2. Reemplazar una imagen ya girada y deshacer: ningún archivo de antes se pierde ni cambia.
+$antes = foto_de_todo( $giro );
+$r     = $go( array( 'action' => 'replace', 'media_id' => $giro, 'with' => 'Fachada nueva' ) );
+check( 'ok' === ( $r['status'] ?? '' ) && md5_file( DIR . 'giro.jpg' ) !== $antes[0]['giro.jpg'], 'R2: se reemplaza, también en la dirección de antes de girarla: ' . t_json( $r ) );
+$r = $go( array( 'action' => 'undo' ) );
+check( 'ok' === ( $r['status'] ?? '' ) && $antes === foto_de_todo( $giro ), 'R2: deshacer deja cada archivo y cada dato como estaba: ' . t_json( array( $r, array_diff_assoc( $antes[0], foto_de_todo( $giro )[0] ) ) ) );
+$r = $go( array( 'action' => 'undo' ) );
+check( 'ok' === ( $r['status'] ?? '' ) && '2026/03/giro.jpg' === $afile( $giro ) && is_file( DIR . 'giro.jpg' ), 'R2: y todavía se puede deshacer el giro: ' . t_json( $r ) );
+// Un archivo de otra ficha con el nombre de un tamaño que WordPress va a generar: no se pisa.
+$otra  = adjunto( 'giro-300x226.jpg', 'Otra ficha', 90, 60 );
+$ajeno = md5_file( DIR . 'giro-300x226.jpg' );
+$raro  = adjunto( 'raro.jpg', 'Raro', 800, 602 );
+$antes = foto_de_todo( $giro );
+$r     = $go( array( 'action' => 'replace', 'media_id' => $giro, 'with_id' => $raro ) );
+check( 'ok' === ( $r['status'] ?? '' ) && $ajeno === md5_file( DIR . 'giro-300x226.jpg' ), 'R2: un archivo de otra ficha con nombre parecido no se pisa: ' . t_json( $r ) );
+$r = $go( array( 'action' => 'undo' ) );
+check( 'ok' === ( $r['status'] ?? '' ) && $antes === foto_de_todo( $giro ), 'R2: ni deshacer lo borra: ' . t_json( array( $r, array_diff_assoc( $antes[0], foto_de_todo( $giro )[0] ), array_diff_key( foto_de_todo( $giro )[0], $antes[0] ) ) ) );
+wp_delete_attachment( $otra, true );
+wp_delete_attachment( $raro, true );
+
+// R3. La tarjeta de borrar varios nombra los usos de todos, no sólo de los primeros.
+$lote = array(); $pag = array();
+for ( $i = 1; $i <= 8; $i++ ) { $lote[] = adjunto( "lote$i.jpg", "Lote $i", 120, 90 ); $pag[] = $mk( array( 'post_title' => "Página del lote $i", 'post_content' => '<img src="' . $url . "lote$i.jpg" . '">' ) ); }
+$fresh();
+$ev   = t_ask( $NAME, array( 'action' => 'delete', 'ids' => $lote ) );
+$text = t_card( $ev )['text'] ?? '';
+$hay  = 0;
+for ( $i = 1; $i <= 8; $i++ ) $hay += false !== strpos( $text, "«Página del lote {$i}»" ) ? 1 : 0;
+check( 8 === $hay && false !== strpos( $text, 'no puede asegurar' ), "R3: nombra los usos de los ocho ($hay): " . $text );
+foreach ( $lote as $id ) wp_delete_attachment( $id, true );
+foreach ( $pag as $id ) unset( $GLOBALS['posts'][ $id ], $GLOBALS['meta'][ $id ] );
+
+// R4. La portada de un PDF es una imagen: nunca queda con el PDF adentro.
+$guia = adjunto( 'guia.pdf', 'Guía', 40 );
+copy( DIR . 'fachada.jpg', DIR . 'guia-pdf.jpg' );
+copy( DIR . 'fachada-150x150.jpg', DIR . 'guia-pdf-150x150.jpg' );
+$GLOBALS['meta'][ $guia ]['_wp_attachment_metadata'] = array( 'sizes' => array( 'full' => array( 'file' => 'guia-pdf.jpg', 'width' => 300, 'height' => 200 ), 'thumbnail' => array( 'file' => 'guia-pdf-150x150.jpg', 'width' => 150, 'height' => 150 ) ), 'filesize' => 20 );
+$antes = foto_de_todo( $guia );
+$r     = $go( array( 'action' => 'replace', 'media_id' => $guia, 'with' => 'Lista de precios' ) );
+check( 'ok' === ( $r['status'] ?? '' ) && md5_file( DIR . 'guia.pdf' ) === md5_file( DIR . 'lista-de-precios.pdf' ) && @getimagesize( DIR . 'guia-pdf.jpg' ) && @getimagesize( DIR . 'guia-pdf-150x150.jpg' ) && 'guia-pdf.jpg' === ( $amd( $guia )['sizes']['full']['file'] ?? '' ) && false !== strpos( $said() . t_json( t_sent() ) . t_json( $r ), 'portada' ), 'R4: la portada sigue siendo una imagen, y se dice que es la de antes: ' . substr( (string) file_get_contents( DIR . 'guia-pdf.jpg' ), 0, 8 ) . ' ' . t_json( $r ) . $said() );
+$r = $go( array( 'action' => 'undo' ) );
+check( 'ok' === ( $r['status'] ?? '' ) && $antes === foto_de_todo( $guia ), 'R4: y deshacer lo deja idéntico' );
+wp_delete_attachment( $guia, true );
+array_map( 'unlink', glob( DIR . 'guia*' ) );
+
+// R5. Dos cambios al mismo archivo a la vez: el segundo espera su turno y el registro del otro proceso no se pierde.
+$dentro = null;
+$GLOBALS['al_generar'] = function () use ( $AB, $giro, $mostrador, &$dentro ) {
+	$dentro = wp_get_ability( $AB )->execute( array( 'action' => 'replace', 'media_id' => $giro, 'with_id' => $mostrador ) );
+	$GLOBALS['options']['digitalisimo_ai_content_media_changes'][] = array( 'id' => 'deotroproceso', 'time' => time(), 'user' => 9, 'undone' => 0, 'action' => 'replace', 'media' => 999, 'backup' => 'deotro', 'before' => array(), 'after' => 'x' );
+};
+$antes = foto_de_todo( $giro );
+$r     = $go( array( 'action' => 'replace', 'media_id' => $giro, 'with' => 'Fachada nueva' ) );
+$GLOBALS['al_generar'] = null;
+check( 'ok' === ( $r['status'] ?? '' ) && is_wp_error( $dentro ) && $T::not_applied( $dentro ) && false !== strpos( $dentro->get_error_message(), 'otro cambio' ), 'R5: el segundo cambio al mismo archivo no escribe y lo dice: ' . ( is_wp_error( $dentro ) ? $dentro->get_error_message() : t_json( $dentro ) ) );
+check( in_array( 'deotroproceso', array_column( $GLOBALS['options']['digitalisimo_ai_content_media_changes'], 'id' ), true ), 'R5: lo que anotó otro proceso mientras tanto sigue anotado' );
+$GLOBALS['options']['digitalisimo_ai_content_media_changes'] = array_values( array_filter( $GLOBALS['options']['digitalisimo_ai_content_media_changes'], function ( $row ) { return 'deotroproceso' !== $row['id']; } ) );
+$r = $go( array( 'action' => 'undo' ) );
+check( 'ok' === ( $r['status'] ?? '' ) && $antes === foto_de_todo( $giro ), 'R5: y deshacer lo deja como al inicio' );
+
+// R6. Dos fichas con el mismo archivo (una traducción): borrar una no le quita el archivo a la otra; reemplazar cambia las dos.
+$gemela = wp_insert_post( array( 'post_type' => 'attachment', 'post_status' => 'inherit', 'post_title' => 'Turn', 'post_content' => '', 'post_excerpt' => '', 'post_mime_type' => 'image/jpeg', 'post_date' => '2026-03-05 10:30:00', 'post_author' => 1 ) );
+$GLOBALS['meta'][ $gemela ] = array( '_wp_attached_file' => $afile( $giro ), '_wp_attachment_metadata' => $amd( $giro ) );
+$fresh();
+$antes = array( foto_de_todo( $giro ), foto_de_todo( $gemela ) );
+$ev    = t_ask( $NAME, array( 'action' => 'replace', 'media_id' => $giro, 'with' => 'Fachada nueva' ) );
+check( false !== strpos( t_card( $ev )['text'] ?? '', 'Otra ficha de tu biblioteca usa el mismo archivo: también cambiará ahí' ), 'R6: la tarjeta del reemplazo dice que hay otra ficha: ' . ( t_card( $ev )['text'] ?? $said() ) );
+t_yes( $ev );
+check( $amd( $giro ) == $amd( $gemela ) && $afile( $giro ) === $afile( $gemela ), 'R6: las dos fichas quedan con los datos del archivo nuevo' );
+$go( array( 'action' => 'undo' ) );
+check( $antes === array( foto_de_todo( $giro ), foto_de_todo( $gemela ) ), 'R6: deshacer regresa las dos' );
+$fresh();
+$ev = t_ask( $NAME, array( 'action' => 'delete', 'media_id' => $giro ) );
+check( false !== strpos( t_card( $ev )['text'] ?? '', 'esa se queda, con su archivo' ), 'R6: la tarjeta de borrar dice que la otra se queda: ' . ( t_card( $ev )['text'] ?? $said() ) );
+t_yes( $ev );
+check( null === $P( $giro ) && is_file( get_attached_file( $gemela ) ) && is_file( DIR . 'giro-150x150.jpg' ), 'R6: borrar una ficha no borra el archivo que usa la otra' );
+$fresh();
+$go( array( 'action' => 'delete', 'media_id' => $gemela ) );
+check( ! is_file( DIR . 'giro.jpg' ), 'R6: la última sí se lo lleva' );
+
+// R7. Los títulos que esta persona no puede leer no se dicen: sólo cuántos son.
+$despidos = $mk( array( 'post_title' => 'Despidos de enero', 'post_status' => 'private', 'post_content' => '<img src="' . $url . 'mostrador.jpg">' ) );
+$GLOBALS['no_read'] = array( $despidos );
+$fresh();
+t_ask( $NAME, array( 'action' => 'get', 'media_id' => $mostrador ) );
+check( false === strpos( $said(), 'Despidos' ) && array( 'un contenido que tu usuario no puede ver' ) === ( t_sent()['datos']['se_usa_en'] ?? null ), 'R7: un contenido privado se cuenta sin decir su título: ' . $said() );
+$GLOBALS['no_read'] = array();
+unset( $GLOBALS['posts'][ $despidos ], $GLOBALS['meta'][ $despidos ] );
+$fresh();
+
+// R8. Deshacer a medias no cuenta como deshecho ni pierde la copia: se puede volver a intentar.
+$antes = foto_de_todo( $fachada );
+$go( array( 'action' => 'replace', 'media' => 'Fachada', 'with' => 'Fachada nueva' ) );
+unlink( DIR . 'fachada-150x150.jpg' );
+mkdir( DIR . 'fachada-150x150.jpg' );
+$rows = $GLOBALS['options']['digitalisimo_ai_content_media_changes'];
+$r    = $go( array( 'action' => 'undo' ) );
+$fila = end( $GLOBALS['options']['digitalisimo_ai_content_media_changes'] );
+check( 'ok' !== ( $r['status'] ?? '' ) && empty( $fila['undone'] ) && is_dir( UPLOADS . '/digitalisimo-ai-undo/' . $fila['backup'] ) && false !== strpos( t_json( $r ) . $said(), 'No pude regresar todo' ), 'R8: si un archivo no pudo volver, lo dice, no se marca deshecho y la copia sigue: ' . t_json( $r ) . $said() );
+rmdir( DIR . 'fachada-150x150.jpg' );
+$r = $go( array( 'action' => 'undo' ) );
+check( 'ok' === ( $r['status'] ?? '' ) && $antes === foto_de_todo( $fachada ), 'R8: y al volver a pedirlo queda todo como estaba: ' . t_json( array( $r, array_diff_assoc( $antes[0], foto_de_todo( $fachada )[0] ) ) ) );
+// Un reemplazo a medias sobre el que alguien ya trabajó después no se deshace a ciegas.
+$go( array( 'action' => 'replace', 'media' => 'Fachada', 'with' => 'Fachada nueva' ) );
+$rows = $GLOBALS['options']['digitalisimo_ai_content_media_changes'];
+$rows[ count( $rows ) - 1 ]['after'] = 'a medias';
+$rows[ count( $rows ) - 1 ]['time'] -= 7200;
+$GLOBALS['options']['digitalisimo_ai_content_media_changes'] = $rows;
+copy( DIR . 'mostrador.jpg', DIR . 'fachada.jpg' );
+$ev = t_ask( $NAME, array( 'action' => 'undo' ) );
+check( $fail( $ev ) && md5_file( DIR . 'fachada.jpg' ) === md5_file( DIR . 'mostrador.jpg' ), 'R8: a medias y con el archivo cambiado mucho después, no se deshace: ' . $said() );
+$rows[ count( $rows ) - 1 ]['time'] += 7200;
+$GLOBALS['options']['digitalisimo_ai_content_media_changes'] = $rows;
+$go( array( 'action' => 'undo' ) );
+check( $antes === foto_de_todo( $fachada ), 'R8: la fachada quedó como al inicio' );
 
 /* ---------------- M8 ---------------- */
 $antes = foto_de_todo( $marca );

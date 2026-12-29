@@ -972,28 +972,28 @@ final class Digitalisimo_AI_Content_Blocks extends Digitalisimo_AI_Content_Tool 
 		$action = (string) ( $entry['action'] ?? '' );
 		$post   = get_post( (int) ( $entry['post'] ?? 0 ) );
 		if ( ! empty( $entry['final'] ) ) {
-			return self::error( 'final', 'Ese patrón se borró para siempre: no se puede deshacer.', 409 );
+			return self::error( 'final', 'Ese patrón se borró para siempre: no se puede deshacer.', 412 );
 		}
 		if ( ! $post ) {
-			return self::error( 'gone', 'Eso ya no existe: no hay nada que deshacer ahí.', 409 );
+			return self::error( 'gone', 'Eso ya no existe: no hay nada que deshacer ahí.', 412 );
 		}
 		$what  = self::PATTERN === (string) $post->post_type ? 'el patrón «' . self::clip( $post->post_title ) . '»' : self::phrase( $post );
-		$since = self::error( 'changed_since', 'Después de ese cambio alguien volvió a cambiar ' . $what . ': no lo deshago para no borrar ese cambio.', 409 );
+		$since = self::error( 'changed_since', 'Después de ese cambio alguien volvió a cambiar ' . $what . ': no lo deshago para no borrar ese cambio.', 412 );
 		if ( 'pattern_delete' === $action ) {
 			if ( 'trash' !== (string) $post->post_status ) {
-				return self::error( 'gone', self::ucfirst( $what ) . ' ya no está en la papelera.', 409 );
+				return self::error( 'gone', self::ucfirst( $what ) . ' ya no está en la papelera.', 412 );
 			}
 			return current_user_can( 'delete_post', (int) $post->ID ) ? array( 'post' => $post, 'what' => $what ) : self::forbidden( 'Tu usuario no puede deshacer ese cambio.' );
 		}
 		if ( 'trash' === (string) $post->post_status ) {
-			return self::error( 'gone', self::ucfirst( $what ) . ' está en la papelera.', 409 );
+			return self::error( 'gone', self::ucfirst( $what ) . ' está en la papelera.', 412 );
 		}
 		if ( 'pattern_create' === $action ) {
 			if ( md5( $post->post_title . '|' . $post->post_content . '|' . $post->post_status ) !== (string) $entry['after'] ) {
 				return $since;
 			}
 			if ( self::uses( (int) $post->ID ) ) {
-				return self::error( 'in_use', self::ucfirst( $what ) . ' ya se usa en algún contenido: no lo borro. Si ya no lo quieres, quítalo de ahí y bórralo con pattern_delete.', 409 );
+				return self::error( 'in_use', self::ucfirst( $what ) . ' ya se usa en algún contenido: no lo borro. Si ya no lo quieres, quítalo de ahí y bórralo con pattern_delete.', 412 );
 			}
 			return current_user_can( 'delete_post', (int) $post->ID ) ? array( 'post' => $post, 'what' => $what ) : self::forbidden( 'Tu usuario no puede deshacer ese cambio.' );
 		}

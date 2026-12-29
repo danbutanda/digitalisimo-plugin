@@ -1,5 +1,6 @@
 <?php
 defined( 'ABSPATH' ) || exit;
+require_once __DIR__ . '/class-digitalisimo-ai-content-uses.php';
 
 /**
  * La biblioteca de medios desde el Asistente y el MCP (mandato del dueño del 2026-12-27, D-0072). La Ability
@@ -42,6 +43,7 @@ final class Digitalisimo_AI_Content_Media extends Digitalisimo_AI_Content_Tool {
 	const ONE         = array( 'media', 'media_id' );
 	const FILTERS     = array( 'search', 'type', 'after', 'before', 'unused', 'min_kb', 'order', 'page', 'limit' );
 	const HALF        = 'a medias';
+	const PARTIAL     = ' Tu sitio tiene tanto contenido que no lo revisé todo.';
 	const UNSEEN      = 'Puede usarse en lugares que no puedo ver (hojas de estilo, otros complementos, otros sitios).';
 
 	public static function definition() {
@@ -192,18 +194,13 @@ final class Digitalisimo_AI_Content_Media extends Digitalisimo_AI_Content_Tool {
 		return '' !== $path && is_file( $path ) ? (int) filesize( $path ) : 0;
 	}
 
-	/** Dónde se usa (frases), con lo que ya sabe Digitalisimo_AI_Image_Files: por su dirección y por su número. */
+	/** Dónde se usa (frases): por la dirección de cualquiera de sus archivos y por su número. */
 	private static function uses( $att ) {
-		if ( ! class_exists( 'Digitalisimo_AI_Image_Files' ) ) {
-			return array();
-		}
-		return array_values( array_map( 'strval', (array) Digitalisimo_AI_Image_Files::uses( $att, true ) ) );
+		return Digitalisimo_AI_Content_Uses::of( $att );
 	}
 
 	private static function forget() {
-		if ( class_exists( 'Digitalisimo_AI_Image_Files' ) ) {
-			Digitalisimo_AI_Image_Files::forget();
-		}
+		Digitalisimo_AI_Content_Uses::forget();
 	}
 
 	private static function row( $att, $full = false ) {
@@ -225,7 +222,11 @@ final class Digitalisimo_AI_Content_Media extends Digitalisimo_AI_Content_Tool {
 				$row['subido_a'] = self::phrase( $parent );
 			}
 			$row['se_usa_en'] = self::uses( $att );
-			$row['nota_usos'] = ( $row['se_usa_en'] ? '' : 'No encontré dónde se use. ' ) . self::UNSEEN;
+			$row['nota_usos'] = ( $row['se_usa_en'] ? '' : 'No encontré dónde se use. ' ) . self::UNSEEN . ( Digitalisimo_AI_Content_Uses::partial( $att ) ? self::PARTIAL : '' );
+			$twins            = Digitalisimo_AI_Content_Uses::twins( $id );
+			if ( $twins ) {
+				$row['comparte_archivo'] = 'Otras fichas de la biblioteca usan este mismo archivo: media_id ' . self::join( $twins ) . '.';
+			}
 		}
 		return $row;
 	}
@@ -431,7 +432,7 @@ final class Digitalisimo_AI_Content_Media extends Digitalisimo_AI_Content_Tool {
 		}
 		$items = array();
 		foreach ( $list as $att ) {
-			$items[] = array( 'media' => $att, 'name' => self::named( $att ), 'file' => (string) get_post_meta( (int) $att->ID, '_wp_attached_file', true ), 'uses' => self::uses( $att ) );
+			$items[] = array( 'media' => $att, 'name' => self::named( $att ), 'file' => (string) get_post_meta( (int) $att->ID, '_wp_attached_file', true ), 'uses' => self::uses( $att ), 'twins' => array_values( array_diff( Digitalisimo_AI_Content_Uses::twins( (int) $att->ID ), array_map( function ( $one ) { return (int) $one->ID; }, $list ) ) ), 'partial' => Digitalisimo_AI_Content_Uses::partial( $att ) );
 		}
 		return array( 'action' => 'delete', 'items' => $items, 'trash' => self::trash_on() );
 	}
@@ -463,7 +464,17 @@ final class Digitalisimo_AI_Content_Media extends Digitalisimo_AI_Content_Tool {
 		if ( filesize( $source ) > self::MAX_BYTES ) {
 			return self::error( 'too_big', 'El archivo nuevo es demasiado grande para cambiarlo desde aquí.' );
 		}
-		return array( 'action' => 'replace', 'media' => $att, 'with' => $new, 'uses' => self::uses( $att ), 'before' => self::state( (int) $att->ID ), 'source' => md5_file( $source ) );
+		// Otra ficha con el mismo archivo principal (una traducción) cambia con ésta: es la misma dirección.
+		$twins = array();
+		foreach ( Digitalisimo_AI_Content_Uses::twins( (int) $att->ID ) as $twin ) {
+			if ( self::path( $twin ) === $target ) {
+				if ( ! current_user_can( 'edit_post', $twin ) ) {
+					return self::forbidden( 'Otra ficha de tu biblioteca usa el mismo archivo que ' . self::named( $att, false ) . ' y tu usuario no puede cambiarla. No cambié nada.' );
+				}
+				$twins[] = $twin;
+			}
+		}
+		return array( 'action' => 'replace', 'media' => $att, 'with' => $new, 'uses' => self::uses( $att ), 'twins' => $twins, 'before' => self::state( (int) $att->ID ), 'source' => md5_file( $source ) );
 	}
 
 	private static function plan_edit( array $input ) {
@@ -488,6 +499,9 @@ final class Digitalisimo_AI_Content_Media extends Digitalisimo_AI_Content_Tool {
 		// Con IMAGE_EDIT_OVERWRITE, WordPress escribe encima de una imagen ya editada: no queda nada para deshacer.
 		$kept = get_post_meta( (int) $att->ID, '_wp_attachment_backup_sizes', true );
 		$over = defined( 'IMAGE_EDIT_OVERWRITE' ) && IMAGE_EDIT_OVERWRITE && is_array( $kept ) && isset( $kept['full-orig']['file'] ) && (string) $kept['full-orig']['file'] !== self::file_name( $att );
+		if ( $over && Digitalisimo_AI_Content_Uses::twins( (int) $att->ID ) ) {
+			return self::error( 'shared', 'Otra ficha de tu biblioteca usa el mismo archivo que ' . self::named( $att, false ) . ' y este sitio escribe encima de la imagen al editarla: se cambiarían las dos. No cambié nada.' );
+		}
 		$plan = array( 'action' => 'edit_image', 'media' => $att, 'before' => self::state( (int) $att->ID ), 'uses' => self::uses( $att ), 'over' => $over );
 		if ( 'rotate' === $given[0] ) {
 			$key   = self::norm( is_scalar( $input['rotate'] ) ? (string) $input['rotate'] : '' );
@@ -532,30 +546,76 @@ final class Digitalisimo_AI_Content_Media extends Digitalisimo_AI_Content_Tool {
 		return is_string( $orig ) && '' !== $orig && is_file( $orig ) ? $orig : self::path( $id );
 	}
 
-	/** Todos los archivos de un adjunto: nombre => [ruta, ancho, alto] (el principal, el original y sus tamaños). */
+	/** Todos los archivos de un adjunto, también los de antes de editarlo: nombre => [ruta, ancho, alto, clase]. */
 	private static function files( $id ) {
 		$main = self::path( $id );
-		if ( '' === $main ) {
-			return array();
+		$out  = array();
+		foreach ( '' === $main ? array() : Digitalisimo_AI_Content_Uses::files( $id ) as $name => $row ) {
+			$out[ $name ] = array( dirname( $main ) . '/' . $name, $row[0], $row[1], $row[2] );
 		}
-		$dir  = dirname( $main );
-		$meta = self::meta( $id );
-		$out  = array( basename( $main ) => array( $main, (int) ( $meta['width'] ?? 0 ), (int) ( $meta['height'] ?? 0 ) ) );
-		if ( ! empty( $meta['original_image'] ) ) {
-			$out[ basename( (string) $meta['original_image'] ) ] = array( $dir . '/' . basename( (string) $meta['original_image'] ), 0, 0 );
-		}
-		foreach ( (array) ( $meta['sizes'] ?? array() ) as $size ) {
-			if ( is_array( $size ) && ! empty( $size['file'] ) ) {
-				$out[ basename( (string) $size['file'] ) ] = array( $dir . '/' . basename( (string) $size['file'] ), (int) ( $size['width'] ?? 0 ), (int) ( $size['height'] ?? 0 ) );
+		return $out;
+	}
+
+	/** Los archivos de esa carpeta que WordPress puede escribir al generar los tamaños de `$orig`, los que hay hoy. @return string[] */
+	private static function nearby( $orig ) {
+		$out  = array();
+		$stem = preg_quote( pathinfo( $orig, PATHINFO_FILENAME ), '#' );
+		foreach ( (array) @scandir( dirname( $orig ) ) as $name ) { // phpcs:ignore
+			if ( is_string( $name ) && preg_match( '#^' . $stem . '(?:-(?:scaled|rotated|pdf))*(?:-\d+x\d+)?(?:\.[a-z0-9]{2,5}){1,2}$#i', $name ) && is_file( dirname( $orig ) . '/' . $name ) ) {
+				$out[] = $name;
 			}
 		}
 		return $out;
 	}
 
+	private static function backups_of( $id ) {
+		$kept = get_post_meta( (int) $id, '_wp_attachment_backup_sizes', true );
+		return is_array( $kept ) ? $kept : array();
+	}
+
+	/** Los datos de una ficha que cambian con sus archivos, y cómo se regresan. */
+	private static function facts( $id ) {
+		return array( 'file' => (string) get_post_meta( (int) $id, '_wp_attached_file', true ), 'meta' => self::meta( $id ), 'backup_sizes' => self::backups_of( $id ) );
+	}
+
+	private static function put_facts( $id, array $facts ) {
+		update_post_meta( $id, '_wp_attached_file', wp_slash( (string) $facts['file'] ) );
+		if ( empty( $facts['meta'] ) ) {
+			delete_post_meta( $id, '_wp_attachment_metadata' );
+		} else {
+			update_post_meta( $id, '_wp_attachment_metadata', wp_slash( (array) $facts['meta'] ) );
+		}
+		if ( empty( $facts['backup_sizes'] ) ) {
+			delete_post_meta( $id, '_wp_attachment_backup_sizes' );
+		} else {
+			update_post_meta( $id, '_wp_attachment_backup_sizes', wp_slash( (array) $facts['backup_sizes'] ) );
+		}
+		if ( function_exists( 'clean_post_cache' ) ) {
+			clean_post_cache( $id );
+		}
+		return self::facts( $id ) == $facts; // phpcs:ignore
+	}
+
+	protected static function locks( array $plan ) {
+		$ids = array();
+		foreach ( (array) ( $plan['items'] ?? array() ) as $item ) {
+			$ids = array_merge( $ids, array( (int) $item['media']->ID ), $item['twins'] );
+		}
+		foreach ( (array) ( $plan['list'] ?? array() ) as $att ) {
+			$ids[] = (int) $att->ID;
+		}
+		if ( isset( $plan['media'] ) ) {
+			$ids = array_merge( $ids, array( (int) $plan['media']->ID ), Digitalisimo_AI_Content_Uses::twins( (int) $plan['media']->ID ) );
+		}
+		$ids = array_unique( $ids );
+		sort( $ids );
+		return array_map( function ( $id ) { return 'post|' . $id; }, $ids );
+	}
+
 	/** La huella de un adjunto: su archivo, sus datos, sus copias de edición y el contenido del archivo principal. */
 	private static function state( $id ) {
 		$main = self::path( $id );
-		return md5( serialize( array( (string) get_post_meta( (int) $id, '_wp_attached_file', true ), self::meta( $id ), get_post_meta( (int) $id, '_wp_attachment_backup_sizes', true ), '' !== $main && is_file( $main ) ? md5_file( $main ) : '' ) ) );
+		return md5( serialize( array( (string) get_post_meta( (int) $id, '_wp_attached_file', true ), self::meta( $id ), self::backups_of( $id ), '' !== $main && is_file( $main ) ? md5_file( $main ) : '' ) ) );
 	}
 
 	private static function backup_root() {
@@ -653,6 +713,21 @@ final class Digitalisimo_AI_Content_Media extends Digitalisimo_AI_Content_Tool {
 		$change = self::add( array( 'action' => 'delete', 'media' => $ids, 'title' => self::clip( $plan['items'][0]['name'], 120 ), 'before' => null, 'after' => '', 'final' => ! $plan['trash'] ) );
 		$gone   = array();
 		$failed = array();
+		// Los archivos que también usa otra ficha que se queda no se borran con ésta.
+		$shared = array();
+		foreach ( $plan['items'] as $item ) {
+			foreach ( $item['twins'] as $twin ) {
+				foreach ( self::files( $twin ) as $row ) {
+					$shared[ $row[0] ] = true;
+				}
+			}
+		}
+		$spare = function ( $file ) use ( $shared ) {
+			return is_string( $file ) && isset( $shared[ $file ] ) ? '' : $file;
+		};
+		if ( $shared ) {
+			add_filter( 'wp_delete_file', $spare, 9999 );
+		}
 		foreach ( $plan['items'] as $item ) {
 			$id   = (int) $item['media']->ID;
 			$done = $plan['trash'] ? wp_trash_post( $id ) : wp_delete_attachment( $id, true );
@@ -661,6 +736,9 @@ final class Digitalisimo_AI_Content_Media extends Digitalisimo_AI_Content_Tool {
 			} else {
 				$failed[] = $item['name'];
 			}
+		}
+		if ( $shared ) {
+			remove_filter( 'wp_delete_file', $spare, 9999 );
 		}
 		self::forget();
 		if ( ! $gone ) {
@@ -681,6 +759,13 @@ final class Digitalisimo_AI_Content_Media extends Digitalisimo_AI_Content_Tool {
 		$main = self::path( $id );
 		$dir  = dirname( $main );
 		$old  = self::files( $id );
+		// Lo que también es de una ficha con otro archivo principal no es sólo de ésta: no se toca.
+		foreach ( array_diff( Digitalisimo_AI_Content_Uses::twins( $id ), $plan['twins'] ) as $other ) {
+			$old = array_diff_key( $old, self::files( $other ) );
+		}
+		$old += array( basename( $main ) => array( $main, 0, 0, 'main' ) );
+		$orig = self::source( $id );
+		$orig = isset( $old[ basename( $orig ) ] ) ? $orig : $main;
 		$from = self::source( (int) $plan['with']->ID );
 		$root = self::backup_root();
 		$name = function_exists( 'wp_generate_password' ) ? strtolower( wp_generate_password( 16, false ) ) : md5( uniqid( '', true ) );
@@ -689,25 +774,25 @@ final class Digitalisimo_AI_Content_Media extends Digitalisimo_AI_Content_Tool {
 			return self::error( 'backup_failed', 'No pude guardar la copia de los archivos de antes, así que no cambié nada.', 500 );
 		}
 		@file_put_contents( $root . '/index.html', '' ); // phpcs:ignore
-		$kept = array();
-		foreach ( $old as $file => $row ) {
-			if ( ! is_file( $row[0] ) ) {
-				continue; // Un tamaño que ya faltaba antes: no hay nada que copiar ni que regresar.
-			}
-			if ( ! @copy( $row[0], $keep . $file ) ) { // phpcs:ignore
+		// Copia de TODO archivo que hoy existe y que se va a cambiar o que WordPress puede pisar al hacer los tamaños.
+		$had = array_values( array_unique( array_merge( array_keys( array_filter( $old, function ( $row ) { return is_file( $row[0] ); } ) ), self::nearby( $orig ) ) ) );
+		foreach ( $had as $file ) {
+			if ( ! @copy( $dir . '/' . $file, $keep . $file ) || filesize( $keep . $file ) !== filesize( $dir . '/' . $file ) ) { // phpcs:ignore
 				self::rmdir( $keep );
 				return self::error( 'backup_failed', 'No pude guardar la copia de los archivos de antes, así que no cambié nada.', 500 );
 			}
-			$kept[] = $file;
+		}
+		$before = self::facts( $id ) + array( 'files' => $had, 'orig' => basename( $orig ), 'twins' => array() );
+		foreach ( $plan['twins'] as $twin ) {
+			$before['twins'][ $twin ] = self::facts( $twin );
 		}
 		// La copia para deshacer queda anotada ANTES de tocar un solo archivo.
-		$change = self::add( array( 'action' => 'replace', 'media' => $id, 'title' => self::title( $att ), 'backup' => $name, 'before' => array( 'file' => (string) get_post_meta( $id, '_wp_attached_file', true ), 'meta' => self::meta( $id ), 'files' => $kept ), 'after' => self::HALF, 'made' => array() ) );
+		$change = self::add( array( 'action' => 'replace', 'media' => $id, 'title' => self::title( $att ), 'backup' => $name, 'before' => $before, 'after' => self::HALF, 'made' => array() ) );
 		self::sweep();
 		// El archivo nuevo entra con el nombre del original de antes; WordPress vuelve a generar sus tamaños. Primero se
 		// escribe con otro nombre: si no se puede, no se ha tocado nada.
-		$orig = self::source( $id );
 		$temp = $orig . '.' . $name . '.tmp';
-		if ( ! @copy( $from, $temp ) || filesize( $temp ) !== filesize( $from ) ) { // phpcs:ignore
+		if ( ! @copy( $from, $temp ) || md5_file( $temp ) !== $plan['source'] ) { // phpcs:ignore
 			@unlink( $temp ); // phpcs:ignore
 			self::drop( $change );
 			self::rmdir( $keep );
@@ -721,7 +806,7 @@ final class Digitalisimo_AI_Content_Media extends Digitalisimo_AI_Content_Tool {
 		if ( ! @rename( $temp, $orig ) ) { // phpcs:ignore
 			@unlink( $temp ); // phpcs:ignore
 			// Los de antes vuelven de su copia; la copia sólo se borra si volvieron todos (si no, queda para deshacer).
-			if ( self::restore( $keep, $dir, $kept ) ) {
+			if ( self::restore( $keep, $dir, $had ) ) {
 				self::drop( $change );
 				self::rmdir( $keep );
 				return self::error( 'save_failed', 'No pude escribir el archivo nuevo. Dejé los de antes como estaban.', 500 );
@@ -735,40 +820,131 @@ final class Digitalisimo_AI_Content_Media extends Digitalisimo_AI_Content_Tool {
 			require_once ABSPATH . 'wp-admin/includes/image.php';
 		}
 		$meta = function_exists( 'wp_generate_attachment_metadata' ) ? wp_generate_attachment_metadata( $id, $orig ) : array();
-		if ( is_array( $meta ) && $meta && function_exists( 'wp_update_attachment_metadata' ) ) {
-			wp_update_attachment_metadata( $id, $meta );
+		$meta = is_array( $meta ) ? $meta : array();
+		// Un tamaño que cayó encima de un archivo de otra ficha: ese archivo vuelve y el tamaño no se usa.
+		foreach ( array_diff( $had, array_keys( $old ) ) as $file ) {
+			if ( is_file( $dir . '/' . $file ) && md5_file( $dir . '/' . $file ) === md5_file( $keep . $file ) ) {
+				continue;
+			}
+			self::restore( $keep, $dir, array( $file ) );
+			foreach ( (array) ( $meta['sizes'] ?? array() ) as $size => $row ) {
+				if ( $file === ( $row['file'] ?? '' ) ) {
+					unset( $meta['sizes'][ $size ] );
+				}
+			}
+			if ( $file === basename( self::path( $id ) ) ) {
+				$dim  = @getimagesize( $orig ); // phpcs:ignore
+				$meta = array_merge( $meta, array( 'file' => ltrim( dirname( (string) $before['file'] ) . '/' . basename( $orig ), './' ), 'width' => (int) ( $dim[0] ?? 0 ), 'height' => (int) ( $dim[1] ?? 0 ) ) );
+				unset( $meta['original_image'] );
+				update_attached_file( $id, $orig );
+			}
 		}
 		// Las direcciones de antes que WordPress ya no generó (otro tamaño, o sin «-scaled») se vuelven a crear con la
 		// imagen nueva: quien la usa por esa dirección la sigue viendo.
-		$now  = self::path( $id );
-		$made = array();
+		$now   = self::path( $id );
+		$image = self::picture( $now, $meta, (int) $plan['with']->ID );
+		$stale = 0;
+		$sized = self::backups_of( $id );
 		foreach ( $old as $file => $row ) {
-			if ( is_file( $row[0] ) ) {
-				continue;
+			if ( ! is_file( $row[0] ) && ! self::redraw( $image, $row, $now ) && in_array( $file, $had, true ) && self::ext( $file ) !== self::ext( $now ) ) {
+				// La portada de un documento que no se pudo hacer de nuevo: se queda la de antes, y se dice.
+				$stale += self::restore( $keep, $dir, array( $file ) ) ? 1 : 0;
 			}
-			$ok = false;
-			if ( $row[1] && $row[2] && function_exists( 'wp_get_image_editor' ) ) {
-				$editor = wp_get_image_editor( $now );
-				if ( ! is_wp_error( $editor ) && ! is_wp_error( $editor->resize( $row[1], $row[2], true ) ) ) {
-					$saved = $editor->save( $row[0] );
-					$ok    = ! is_wp_error( $saved ) && is_file( $row[0] );
+			$dim = is_file( $row[0] ) ? @getimagesize( $row[0] ) : false; // phpcs:ignore
+			foreach ( $sized as $size => $one ) {
+				if ( $dim && $file === ( $one['file'] ?? '' ) ) {
+					$sized[ $size ] = array_merge( $one, array( 'width' => $dim[0], 'height' => $dim[1] ), isset( $one['filesize'] ) ? array( 'filesize' => filesize( $row[0] ) ) : array() );
 				}
 			}
-			if ( ! $ok ) {
-				$ok = @copy( $now, $row[0] ); // phpcs:ignore
-			}
-			if ( $ok ) {
-				$made[] = $file;
+		}
+		if ( empty( $meta['sizes'] ) && ! empty( $before['meta']['sizes'] ) && self::ext( $now ) === 'pdf' ) {
+			foreach ( $before['meta']['sizes'] as $size => $row ) {
+				if ( is_array( $row ) && ! empty( $row['file'] ) && is_file( $dir . '/' . basename( (string) $row['file'] ) ) ) {
+					$meta['sizes'][ $size ] = $row;
+				}
 			}
 		}
+		if ( $meta && function_exists( 'wp_update_attachment_metadata' ) ) {
+			wp_update_attachment_metadata( $id, $meta );
+		}
+		if ( $sized ) {
+			update_post_meta( $id, '_wp_attachment_backup_sizes', wp_slash( $sized ) );
+		}
+		foreach ( $plan['twins'] as $twin ) {
+			self::put_facts( $twin, array( 'file' => (string) get_post_meta( $id, '_wp_attached_file', true ), 'meta' => self::meta( $id ), 'backup_sizes' => self::backups_of( $twin ) ) );
+		}
+		if ( function_exists( 'clean_post_cache' ) ) {
+			clean_post_cache( $id );
+		}
 		self::forget();
-		self::update_entry( $change, array( 'after' => self::state( $id ), 'made' => array_values( array_unique( array_merge( $made, array_keys( self::files( $id ) ) ) ) ) ) );
-		$lost = array_values( array_filter( array_keys( $old ), function ( $file ) use ( $dir ) { return ! is_file( $dir . '/' . $file ); } ) );
+		self::update_entry( $change, array( 'after' => self::state( $id ), 'made' => self::made( $id, $dir, $before ) ) );
+		$lost = array_values( array_filter( array_keys( $old ), function ( $file ) use ( $dir, $had ) { return in_array( $file, $had, true ) && ! is_file( $dir . '/' . $file ); } ) );
 		$out  = array( 'ok' => true, 'change_id' => $change, 'media_id' => $id, 'archivo' => basename( $now ), 'enlace' => function_exists( 'wp_get_attachment_url' ) ? (string) wp_get_attachment_url( $id ) : '', 'nota' => 'Se puede deshacer con action undo y este change_id. El archivo nuevo sigue también en la biblioteca. Si no se ve el cambio, el navegador puede tener guardada la de antes.' );
 		if ( $lost ) {
 			$out['aviso'] = 'No pude volver a crear ' . count( $lost ) . ' de los tamaños de antes: donde se usen por su dirección puede verse un hueco. Se puede deshacer.';
+		} elseif ( $stale ) {
+			$out['aviso'] = 'Este servidor no puede hacer la portada del documento nuevo: su imagen de portada sigue siendo la de antes.';
 		}
 		return $out;
+	}
+
+	private static function ext( $name ) {
+		$ext = strtolower( (string) pathinfo( (string) $name, PATHINFO_EXTENSION ) );
+		return 'jpeg' === $ext ? 'jpg' : $ext;
+	}
+
+	/** De qué imagen salen los tamaños: el archivo nuevo o, si es un documento, su portada (la recién hecha o la que ya tenía). */
+	private static function picture( $now, array $meta, $with ) {
+		if ( @getimagesize( $now ) ) { // phpcs:ignore
+			return $now;
+		}
+		foreach ( array( array( dirname( $now ), $meta ), array( dirname( self::path( $with ) ), self::meta( $with ) ) ) as $try ) {
+			$best = array( 0, '' );
+			foreach ( (array) ( $try[1]['sizes'] ?? array() ) as $row ) {
+				$path = is_array( $row ) && ! empty( $row['file'] ) ? $try[0] . '/' . basename( (string) $row['file'] ) : '';
+				if ( '' !== $path && (int) ( $row['width'] ?? 0 ) > $best[0] && is_file( $path ) && @getimagesize( $path ) ) { // phpcs:ignore
+					$best = array( (int) $row['width'], $path );
+				}
+			}
+			if ( '' !== $best[1] ) {
+				return $best[1];
+			}
+		}
+		return '';
+	}
+
+	/**
+	 * Vuelve a hacer uno de los archivos de antes con la imagen nueva. Nunca copia los bytes de un tipo con el nombre de
+	 * otro (la portada de un PDF quedaba con el PDF adentro): entre tipos distintos se convierte, y si no se puede, no.
+	 */
+	private static function redraw( $image, array $row, $now ) {
+		$path = $row[0];
+		if ( '' !== $image && function_exists( 'wp_get_image_editor' ) ) {
+			$editor = wp_get_image_editor( $image );
+			$fits   = ! is_wp_error( $editor ) && $row[1] && $row[2] && ! is_wp_error( $editor->resize( $row[1], $row[2], true ) );
+			if ( ! is_wp_error( $editor ) && ( $fits || self::ext( $image ) !== self::ext( $path ) ) ) {
+				$mime  = array( 'jpg' => 'image/jpeg', 'png' => 'image/png', 'gif' => 'image/gif', 'webp' => 'image/webp', 'avif' => 'image/avif' )[ self::ext( $path ) ] ?? null;
+				$saved = $mime ? $editor->save( $path, $mime ) : null;
+				if ( $saved && ! is_wp_error( $saved ) && is_file( $path ) ) {
+					return true;
+				}
+				// WordPress pudo guardarla con otra terminación si el servidor no maneja ese tipo: esa sobra.
+				if ( is_array( $saved ) && ! empty( $saved['path'] ) && $saved['path'] !== $path && $saved['path'] !== $image && is_file( $saved['path'] ) ) {
+					@unlink( $saved['path'] ); // phpcs:ignore
+				}
+			}
+		}
+		$from = '' !== $image && self::ext( $image ) === self::ext( $path ) ? $image : $now;
+		return self::ext( $from ) === self::ext( $path ) && @copy( $from, $path ); // phpcs:ignore
+	}
+
+	/** Los archivos que dejó el cambio y que antes no estaban: lo único que deshacer borra. @return string[] */
+	private static function made( $id, $dir, array $before ) {
+		$now = array_merge( array_keys( self::files( $id ) ), self::nearby( $dir . '/' . $before['orig'] ) );
+		foreach ( Digitalisimo_AI_Content_Uses::twins( $id ) as $twin ) {
+			$now = isset( $before['twins'][ $twin ] ) ? $now : array_diff( $now, array_keys( self::files( $twin ) ) );
+		}
+		return array_values( array_filter( array_unique( array_diff( $now, $before['files'] ) ), function ( $file ) use ( $dir ) { return is_file( $dir . '/' . $file ); } ) );
 	}
 
 	private static function apply_edit( array $plan ) {
@@ -786,7 +962,7 @@ final class Digitalisimo_AI_Content_Media extends Digitalisimo_AI_Content_Tool {
 		}
 		$old         = array_filter( self::files( $id ), function ( $row ) { return is_file( $row[0] ); } );
 		$before_file = (string) get_post_meta( $id, '_wp_attached_file', true );
-		$change      = self::add( array( 'action' => 'edit_image', 'media' => $id, 'title' => self::title( $att ), 'before' => array( 'file' => (string) get_post_meta( $id, '_wp_attached_file', true ), 'meta' => self::meta( $id ), 'backup_sizes' => get_post_meta( $id, '_wp_attachment_backup_sizes', true ), 'files' => array_keys( $old ) ), 'after' => '', 'made' => array() ) );
+		$change      = self::add( array( 'action' => 'edit_image', 'media' => $id, 'title' => self::title( $att ), 'before' => self::facts( $id ) + array( 'files' => array_keys( $old ) ), 'after' => '', 'made' => array() ) );
 		$op     = $plan['op'];
 		if ( isset( $op['c'] ) ) {
 			// El editor de WordPress recibe el recorte en la escala de su vista previa, o en píxeles reales con `r` 1.
@@ -837,7 +1013,7 @@ final class Digitalisimo_AI_Content_Media extends Digitalisimo_AI_Content_Tool {
 	protected static function undo_check( array $entry ) {
 		$action = (string) ( $entry['action'] ?? '' );
 		if ( ! empty( $entry['final'] ) ) {
-			return self::error( 'final', 'delete' === $action ? 'Eso se borró para siempre: no se puede deshacer.' : 'Este sitio no conservó los archivos de antes: no se puede deshacer.', 409 );
+			return self::error( 'final', 'delete' === $action ? 'Eso se borró para siempre: no se puede deshacer.' : 'Este sitio no conservó los archivos de antes: no se puede deshacer.', 412 );
 		}
 		if ( 'delete' === $action ) {
 			$list = array();
@@ -847,21 +1023,21 @@ final class Digitalisimo_AI_Content_Media extends Digitalisimo_AI_Content_Tool {
 					$list[] = $att;
 				}
 			}
-			return $list ? array( 'list' => $list, 'media' => $list[0] ) : self::error( 'gone', 'Esos archivos ya no están en la papelera.', 409 );
+			return $list ? array( 'list' => $list, 'media' => $list[0] ) : self::error( 'gone', 'Esos archivos ya no están en la papelera.', 412 );
 		}
 		$att = get_post( (int) ( $entry['media'] ?? 0 ) );
 		if ( ! self::is_media( $att ) ) {
-			return self::error( 'gone', 'Ese archivo ya no existe en tu biblioteca.', 409 );
+			return self::error( 'gone', 'Ese archivo ya no existe en tu biblioteca.', 412 );
 		}
 		if ( ! current_user_can( 'edit_post', (int) $att->ID ) ) {
 			return self::forbidden( 'Tu usuario no puede deshacer ese cambio.' );
 		}
-		$since = self::error( 'changed_since', 'Después de ese cambio alguien volvió a cambiar ' . self::named( $att, false ) . ': no lo deshago para no borrar ese cambio.', 409 );
+		$since = self::error( 'changed_since', 'Después de ese cambio alguien volvió a cambiar ' . self::named( $att, false ) . ': no lo deshago para no borrar ese cambio.', 412 );
 		if ( 'update' === $action ) {
 			return md5( $att->post_excerpt . '|' . $att->post_content ) === (string) $entry['after'] ? array( 'media' => $att ) : $since;
 		}
-		// Un reemplazo que se cortó a medias (el proceso murió) se regresa desde su copia, sin comparar.
-		if ( self::HALF !== (string) $entry['after'] && self::state( (int) $att->ID ) !== (string) $entry['after'] ) {
+		$half = self::HALF === (string) $entry['after'];
+		if ( $half ? self::moved_on( $entry, (int) $att->ID ) : self::state( (int) $att->ID ) !== (string) $entry['after'] ) {
 			return $since;
 		}
 		$dir = dirname( self::path( (int) $att->ID ) );
@@ -869,14 +1045,14 @@ final class Digitalisimo_AI_Content_Media extends Digitalisimo_AI_Content_Tool {
 			$keep = self::backup_root() . '/' . (string) ( $entry['backup'] ?? '' ) . '/';
 			foreach ( (array) $entry['before']['files'] as $file ) {
 				if ( ! is_file( $keep . basename( (string) $file ) ) ) {
-					return self::error( 'no_backup', 'Ya no tengo la copia de los archivos de antes: no se puede deshacer.', 409 );
+					return self::error( 'no_backup', 'Ya no tengo la copia de los archivos de antes: no se puede deshacer.', 412 );
 				}
 			}
 			return array( 'media' => $att, 'keep' => $keep, 'dir' => $dir );
 		}
 		foreach ( (array) $entry['before']['files'] as $file ) {
 			if ( ! is_file( $dir . '/' . basename( (string) $file ) ) ) {
-				return self::error( 'no_backup', 'Los archivos de antes ya no están en el servidor: no se puede deshacer.', 409 );
+				return self::error( 'no_backup', 'Los archivos de antes ya no están en el servidor: no se puede deshacer.', 412 );
 			}
 		}
 		return array( 'media' => $att, 'dir' => $dir );
@@ -905,10 +1081,11 @@ final class Digitalisimo_AI_Content_Media extends Digitalisimo_AI_Content_Tool {
 		}
 		$before = (array) $entry['before'];
 		$dir    = (string) $plan['dir'];
-		$made   = self::HALF === (string) $entry['after'] ? array_keys( self::files( $id ) ) : (array) ( $entry['made'] ?? array() );
 		$back   = array_map( 'basename', array_map( 'strval', (array) $before['files'] ) );
 		$staged = array();
+		$made   = (array) ( $entry['made'] ?? array() );
 		if ( 'replace' === $action ) {
+			$made = self::HALF === (string) $entry['after'] ? self::made( $id, $dir, $before ) : $made;
 			// Los archivos de antes se traen primero con otro nombre: si alguno no se puede, no se ha tocado nada y la
 			// copia sigue ahí.
 			foreach ( $back as $file ) {
@@ -922,48 +1099,81 @@ final class Digitalisimo_AI_Content_Media extends Digitalisimo_AI_Content_Tool {
 				}
 				$staged[ $file ] = $temp;
 			}
+			self::update_entry( (string) $entry['id'], array( 'after' => self::HALF, 'made' => $made, 'half' => time() ) );
 		}
-		foreach ( $made as $file ) {
-			$path = $dir . '/' . basename( (string) $file );
-			if ( is_file( $path ) && ( 'replace' === $action || ! in_array( basename( (string) $file ), $back, true ) ) ) {
-				@unlink( $path ); // phpcs:ignore
+		// Se borra sólo lo que dejó el cambio y antes no estaba.
+		foreach ( array_diff( array_map( 'basename', array_map( 'strval', $made ) ), $back ) as $file ) {
+			if ( is_file( $dir . '/' . $file ) ) {
+				@unlink( $dir . '/' . $file ); // phpcs:ignore
 			}
 		}
-		$missing = 0;
-		foreach ( $staged as $file => $temp ) {
-			$missing += @rename( $temp, $dir . '/' . $file ) ? 0 : 1; // phpcs:ignore
-		}
-		update_post_meta( $id, '_wp_attached_file', wp_slash( (string) $before['file'] ) );
-		update_post_meta( $id, '_wp_attachment_metadata', wp_slash( (array) $before['meta'] ) );
-		if ( 'edit_image' === $action ) {
-			if ( empty( $before['backup_sizes'] ) ) {
-				delete_post_meta( $id, '_wp_attachment_backup_sizes' );
-			} else {
-				update_post_meta( $id, '_wp_attachment_backup_sizes', wp_slash( $before['backup_sizes'] ) );
+		foreach ( $staged as $temp_of => $temp ) {
+			if ( ! @rename( $temp, $dir . '/' . $temp_of ) ) { // phpcs:ignore
+				@unlink( $temp ); // phpcs:ignore
 			}
-		} elseif ( ! $missing ) {
-			self::rmdir( (string) $plan['keep'] );
 		}
-		if ( function_exists( 'clean_post_cache' ) ) {
-			clean_post_cache( $id );
+		$whole = self::put_facts( $id, array( 'file' => (string) $before['file'], 'meta' => (array) $before['meta'], 'backup_sizes' => (array) ( $before['backup_sizes'] ?? array() ) ) );
+		foreach ( (array) ( $before['twins'] ?? array() ) as $twin => $facts ) {
+			$whole = ( ! get_post( (int) $twin ) || self::put_facts( (int) $twin, (array) $facts ) ) && $whole;
 		}
 		self::forget();
-		$out = array( 'ok' => true, 'media_id' => $id, 'archivo' => basename( self::path( $id ) ), 'nota' => 'Quedó con el archivo de antes.' );
-		if ( $missing ) {
-			$out['aviso'] = 'No pude poner en su lugar ' . self::count_words( $missing, 'archivo', 'archivos' ) . ' de los de antes; su copia sigue guardada en el servidor.';
+		// Deshacer a medias no es deshacer: si algo no volvió, se dice, la copia se queda y se puede intentar otra vez.
+		$missing = 0;
+		foreach ( $back as $file ) {
+			$missing += is_file( $dir . '/' . $file ) && ( 'replace' !== $action || md5_file( $dir . '/' . $file ) === md5_file( $plan['keep'] . $file ) ) ? 0 : 1;
 		}
-		return $out;
+		if ( $missing || ! $whole ) {
+			self::update_entry( (string) $entry['id'], array( 'after' => 'replace' === $action ? self::HALF : self::state( $id ), 'half' => time() ) );
+			return self::error( 'undo_partial', 'No pude regresar todo' . ( $missing ? ' (' . self::count_words( $missing, 'archivo no volvió', 'archivos no volvieron' ) . ' a su lugar)' : '' ) . '. La copia de antes sigue guardada: puedes pedir otra vez que lo deshaga.', 500 );
+		}
+		if ( 'replace' === $action ) {
+			self::rmdir( (string) $plan['keep'] );
+		}
+		return array( 'ok' => true, 'media_id' => $id, 'archivo' => basename( self::path( $id ) ), 'nota' => 'Quedó con el archivo de antes.' );
+	}
+
+	/**
+	 * Un cambio que se cortó a medias se regresa desde su copia, salvo que alguien haya cambiado el archivo después: otro
+	 * cambio anotado, otro nombre de archivo o archivos escritos bastante más tarde.
+	 */
+	private static function moved_on( array $entry, $id ) {
+		$when  = max( (int) $entry['time'], (int) ( $entry['half'] ?? 0 ) );
+		$later = false;
+		foreach ( self::entries() as $row ) {
+			if ( (string) $row['id'] === (string) $entry['id'] ) {
+				$later = true;
+			} elseif ( $later && empty( $row['undone'] ) && in_array( (string) ( $row['action'] ?? '' ), array( 'replace', 'edit_image' ), true ) && (int) ( $row['media'] ?? 0 ) === (int) $id ) {
+				return true;
+			}
+		}
+		$main = basename( self::path( $id ) );
+		$orig = (string) ( $entry['before']['orig'] ?? '' );
+		if ( ! in_array( $main, (array) $entry['before']['files'], true ) && 0 !== strpos( $main, (string) pathinfo( $orig, PATHINFO_FILENAME ) ) ) {
+			return true;
+		}
+		foreach ( self::files( $id ) as $row ) {
+			if ( is_file( $row[0] ) && (int) @filemtime( $row[0] ) > $when + self::HOLD + 60 ) { // phpcs:ignore
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/* ------------------------------------------------------------------ */
 	/* La tarjeta, en llano.                                                */
 	/* ------------------------------------------------------------------ */
 
+	private static function places( array $uses, $max ) {
+		$rest = count( $uses ) - $max;
+		return self::join( $rest > 0 ? array_merge( array_slice( $uses, 0, $max ), array( 1 === $rest ? 'otro lugar' : 'otros ' . self::count_words( $rest ) . ' lugares' ) ) : $uses );
+	}
+
 	private static function where( array $uses, $then ) {
-		if ( ! $uses ) {
-			return ' No encontré dónde se use; puede usarse en lugares que no puedo ver.';
-		}
-		return ' Hoy se usa en ' . self::join( array_slice( $uses, 0, 6 ) ) . ( count( $uses ) > 6 ? ' y otros lugares' : '' ) . ': ' . $then;
+		return $uses ? ' Hoy se usa en ' . self::places( $uses, 6 ) . ': ' . $then : ' No encontré dónde se use; puede usarse en lugares que no puedo ver.';
+	}
+
+	private static function twin_words( array $twins ) {
+		return $twins ? ' ' . ( 1 === count( $twins ) ? 'Otra ficha de tu biblioteca usa' : 'Otras fichas de tu biblioteca usan' ) . ' el mismo archivo' : '';
 	}
 
 	public static function card( array $input ) {
@@ -983,26 +1193,30 @@ final class Digitalisimo_AI_Content_Media extends Digitalisimo_AI_Content_Tool {
 				$items = $plan['items'];
 				$verb  = $plan['trash'] ? 'mandar a la papelera de medios ' : 'borrar para siempre ';
 				if ( 1 === count( $items ) ) {
-					$text = 'Voy a ' . $verb . $items[0]['name'] . ', con todos sus tamaños.' . self::where( $items[0]['uses'], 'ahí quedará un hueco.' );
+					$text = 'Voy a ' . $verb . $items[0]['name'] . ', con todos sus tamaños.' . ( $items[0]['uses'] ? self::where( $items[0]['uses'], 'ahí quedará un hueco.' ) . ' La búsqueda no puede asegurar que nadie más lo use.' : ' No encontré dónde se use, pero la búsqueda no puede asegurar que nadie lo use.' );
 				} else {
 					$text = 'Voy a ' . $verb . self::count_words( count( $items ), 'archivo', 'archivos' ) . ' de tu biblioteca: ' . self::join( array_map( function ( $item ) { return $item['name']; }, $items ) ) . '.';
 					$used = array_values( array_filter( $items, function ( $item ) { return (bool) $item['uses']; } ) );
-					foreach ( array_slice( $used, 0, 5 ) as $item ) {
-						$text .= ' ' . self::ucfirst( $item['name'] ) . ' se usa en ' . self::join( array_slice( $item['uses'], 0, 4 ) ) . ': ahí quedará un hueco.';
+					foreach ( $used as $item ) {
+						$text .= ' ' . self::ucfirst( $item['name'] ) . ' se usa en ' . self::places( $item['uses'], 4 ) . ': ahí quedará un hueco.';
 					}
-					$text .= $used ? '' : ' No encontré dónde se usen; pueden usarse en lugares que no puedo ver.';
+					$none  = count( $items ) - count( $used );
+					$text .= ! $used ? ' No encontré dónde se usen, pero la búsqueda no puede asegurar que nadie los use.' : ( $none ? ' De ' . ( 1 === $none ? 'otro' : 'los otros ' . self::count_words( $none ) ) . ' no encontré uso.' : '' ) . ' La búsqueda no puede asegurar que nadie más los use.';
 				}
+				$text .= array_filter( array_column( $items, 'partial' ) ) ? self::PARTIAL : '';
+				$twins = array_merge( ...array_column( $items, 'twins' ) );
+				$text .= $twins && ! $plan['trash'] ? self::twin_words( $twins ) . ': ' . ( 1 === count( $twins ) ? 'esa se queda' : 'esas se quedan' ) . ', con su archivo.' : '';
 				if ( $plan['trash'] ) {
 					return array( 'text' => $text, 'undo' => true, 'ack' => (bool) array_filter( $items, function ( $item ) { return (bool) $item['uses']; } ), 'ack_label' => 'Sí, quiero quitarlos de donde se usan.' );
 				}
 				return array( 'text' => $text . ' No se puede deshacer.', 'undo' => false, 'final' => 'No se puede deshacer.', 'ack' => true, 'ack_label' => 1 === count( $items ) ? 'Sí, quiero borrar este archivo para siempre.' : 'Sí, quiero borrar estos archivos para siempre.' );
 			case 'replace':
-				return array( 'text' => 'Voy a reemplazar el archivo de ' . self::named( $plan['media'] ) . ' por el de ' . self::named( $plan['with'] ) . '. Conserva su lugar en la biblioteca y su dirección.' . self::where( $plan['uses'], 'ahí se verá la nueva.' ) . ' Guardo una copia de la de antes; ' . self::named( $plan['with'], false ) . ' se queda también en tu biblioteca.', 'undo' => true );
+				return array( 'text' => 'Voy a reemplazar el archivo de ' . self::named( $plan['media'] ) . ' por el de ' . self::named( $plan['with'] ) . '. Conserva su lugar en la biblioteca y su dirección.' . self::where( $plan['uses'], 'ahí se verá la nueva.' ) . ( $plan['twins'] ? self::twin_words( $plan['twins'] ) . ': también cambiará ahí.' : '' ) . ' Guardo una copia de la de antes; ' . self::named( $plan['with'], false ) . ' se queda también en tu biblioteca.', 'undo' => true );
 		}
 		if ( ! empty( $plan['over'] ) ) {
 			return array( 'text' => 'Voy a ' . $plan['words'] . ' ' . self::named( $plan['media'], false ) . '. Este sitio escribe encima de la imagen al editarla: donde se usa se verá la nueva. No se puede deshacer.', 'undo' => false, 'final' => 'No se puede deshacer.', 'ack' => true, 'ack_label' => 'Sí, quiero cambiar esta imagen sin poder regresarla.' );
 		}
-		return array( 'text' => 'Voy a ' . $plan['words'] . ' ' . self::named( $plan['media'], false ) . '. WordPress guarda la imagen cambiada con otra dirección y conserva la original.' . ( $plan['uses'] ? ' Donde ya está puesta (' . self::join( array_slice( $plan['uses'], 0, 4 ) ) . ') puede seguir viéndose la de antes hasta que se vuelva a elegir.' : '' ), 'undo' => true );
+		return array( 'text' => 'Voy a ' . $plan['words'] . ' ' . self::named( $plan['media'], false ) . '. WordPress guarda la imagen cambiada con otra dirección y conserva la original.' . ( $plan['uses'] ? ' Donde ya está puesta (' . self::places( $plan['uses'], 4 ) . ') puede seguir viéndose la de antes hasta que se vuelva a elegir.' : '' ), 'undo' => true );
 	}
 
 	protected static function undo_card( array $plan ) {

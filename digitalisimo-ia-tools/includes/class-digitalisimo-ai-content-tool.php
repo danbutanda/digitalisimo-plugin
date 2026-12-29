@@ -1,135 +1,25 @@
 <?php
 defined( 'ABSPATH' ) || exit;
+require_once __DIR__ . '/class-digitalisimo-ai-sealed-tool.php';
 
 /**
  * Lo común de las herramientas de contenido del Asistente (mandato del dueño del 2026-12-27 y decisión D-0072: el
  * Asistente puede hacer todo lo que su usuario hace en el escritorio; lo que no se puede deshacer se confirma antes en
  * llano): `digitalisimo-ia/content-edit`, `content-blocks` y `content-media`. Viajan a pedido, en el grupo `contenido`
  * (Digitalisimo_AI_Assistant_Tools::GROUPS), y sus errores empiezan con `digitalisimo_ia_content_`
- * (NOT_APPLIED_PREFIXES: todo 4xx sale antes de escribir). Sobre Digitalisimo_AI_Change_Tool agrega:
+ * (NOT_APPLIED_PREFIXES: todo 4xx sale antes de escribir). Sobre Digitalisimo_AI_Sealed_Tool agrega:
  *
  * - Lo que una acción no conoce (claves o valores) se rechaza en el código diciendo lo que sí vale (keys()).
- * - «Ya está así» no es una falla: el plan trae `nothing`, la llamada corre como lectura (sin tarjeta) y responde
- *   `sin_cambios`.
- * - La tarjeta va sellada: guarda en `server_input` la huella de su plan (lo que hay hoy y lo que quedaría); al
- *   confirmar se vuelve a armar el plan y, si la huella es otra, no se escribe (execute()). Lo que pide casilla lleva
- *   además el código de Digitalisimo_AI_Confirm, atado al mismo plan.
+ * - Sello, candados, «ya está así» y claves tapadas: Digitalisimo_AI_Sealed_Tool.
  * - Encontrar un contenido por su número o su título entre los tipos con pantalla en el escritorio que la persona
  *   puede editar, y saber si es del constructor de páginas (su contenido no se toca por aquí).
  */
-abstract class Digitalisimo_AI_Content_Tool extends Digitalisimo_AI_Change_Tool {
+abstract class Digitalisimo_AI_Content_Tool extends Digitalisimo_AI_Sealed_Tool {
 	const BUILDER_MODE = '_elementor_edit_mode';
 	const STATUSES     = array( 'publish', 'future', 'draft', 'pending', 'private' );
 	/** Tipos que no son contenido de la persona, o que tienen su propia herramienta (medios, tienda, constructor). */
 	const SKIP_TYPES = array( 'attachment', 'revision', 'nav_menu_item', 'custom_css', 'customize_changeset', 'oembed_cache', 'user_request', 'wp_block', 'wp_template', 'wp_template_part', 'wp_global_styles', 'wp_navigation', 'wp_font_family', 'wp_font_face', 'elementor_library', 'e-floating-buttons', 'e-landing-page', 'product_variation', 'shop_order', 'shop_order_refund', 'shop_order_placehold', 'shop_coupon', 'digitalisimo_ai_chat' );
 	const SCAN       = 100;
-	const CHANGED    = 'Desde que te mostré este cambio, algo de lo que decía la tarjeta cambió en tu sitio. No hice nada: pídelo otra vez para ver la tarjeta de nuevo.';
-
-	public static function permission( $input = null ) {
-		return parent::permission( self::unsealed( $input ) );
-	}
-
-	public static function execute( $input = null ) {
-		$seal   = is_array( $input ) && is_string( $input['seal'] ?? null ) ? $input['seal'] : '';
-		$input  = self::unsealed( $input );
-		$action = (string) ( $input['action'] ?? '' );
-		if ( in_array( $action, static::READS, true ) || ! in_array( $action, static::ACTIONS, true ) ) {
-			return parent::execute( $input );
-		}
-		$plan = 'undo' === $action ? static::undo_plan( $input ) : static::plan( $input );
-		if ( is_wp_error( $plan ) ) {
-			return $plan;
-		}
-		if ( isset( $plan['nothing'] ) ) {
-			return array( 'ok' => true, 'sin_cambios' => true, 'mensaje' => $plan['nothing'] . ' No se cambió nada.' );
-		}
-		if ( '' !== $seal && ! hash_equals( self::print_of( $plan ), $seal ) ) {
-			return self::error( 'changed', self::CHANGED, 409 );
-		}
-		return parent::execute( $input );
-	}
-
-	/** La tarjeta de la herramienta, con la huella de su plan para comprobarla al confirmar. */
-	public static function card_filter( $card, $name = '', $input = array() ) {
-		if ( static::NAME !== (string) $name ) {
-			return $card;
-		}
-		$input = self::unsealed( $input );
-		$mine  = parent::card_filter( null, $name, $input );
-		if ( ! is_array( $mine ) ) {
-			return $card;
-		}
-		try {
-			$plan = 'undo' === (string) ( $input['action'] ?? '' ) ? static::undo_plan( $input ) : static::plan( $input );
-		} catch ( \Throwable $e ) {
-			$plan = null;
-		}
-		// También lo que pide casilla (que además va atado a su plan por Digitalisimo_AI_Confirm): si al confirmar el
-		// cambio ya no pidiera casilla, Confirm lo dejaría pasar sin comparar; esta huella no.
-		if ( is_array( $plan ) ) {
-			$mine['server_input'] = array_merge( isset( $mine['server_input'] ) && is_array( $mine['server_input'] ) ? $mine['server_input'] : array(), array( 'seal' => self::print_of( $plan ) ) );
-		}
-		return $mine;
-	}
-
-	/** «Ya está así» corre como lectura: ni tarjeta ni cambio. */
-	public static function kind_filter( $kind, $name = '', $input = array() ) {
-		$kind = parent::kind_filter( $kind, $name, $input );
-		if ( static::NAME !== (string) $name || 'read' === $kind || ! is_array( $input ) ) {
-			return $kind;
-		}
-		$action = is_string( $input['action'] ?? null ) ? $input['action'] : '';
-		if ( 'undo' === $action || ! in_array( $action, static::ACTIONS, true ) ) {
-			return $kind;
-		}
-		try {
-			$plan = static::plan( self::unsealed( $input ) );
-		} catch ( \Throwable $e ) {
-			return $kind;
-		}
-		return is_array( $plan ) && isset( $plan['nothing'] ) ? 'read' : $kind;
-	}
-
-	protected static function nothing( $message ) {
-		return array( 'nothing' => (string) $message );
-	}
-
-	private static function unsealed( $input ) {
-		$input = is_array( $input ) ? $input : array();
-		unset( $input['seal'] );
-		return $input;
-	}
-
-	/** La huella de un plan: de cada objeto, sólo quién es; lo demás, tal cual (lo que hay hoy va en el plan). */
-	protected static function print_of( array $plan ) {
-		$json = wp_json_encode( self::reduce( $plan ) );
-		return hash( 'sha256', static::NAME . '|' . (int) get_current_user_id() . '|' . ( is_string( $json ) && '' !== $json ? $json : serialize( self::reduce( $plan ) ) ) );
-	}
-
-	private static function reduce( $value, $depth = 0 ) {
-		if ( is_wp_error( $value ) ) {
-			return array( 'error' => (string) $value->get_error_code() );
-		}
-		if ( is_object( $value ) ) {
-			foreach ( array( 'ID', 'term_id', 'id', 'name' ) as $key ) {
-				if ( isset( $value->$key ) && is_scalar( $value->$key ) ) {
-					return $key . ':' . $value->$key;
-				}
-			}
-			return 'objeto';
-		}
-		if ( is_array( $value ) ) {
-			if ( $depth >= 8 ) {
-				return md5( serialize( $value ) );
-			}
-			$out = array();
-			foreach ( $value as $key => $item ) {
-				$out[ $key ] = self::reduce( $item, $depth + 1 );
-			}
-			return $out;
-		}
-		return is_scalar( $value ) || null === $value ? $value : 'otro';
-	}
 
 	/**
 	 * Las claves que esa acción no conoce: el error dice cuáles valen (el esquema no basta: no todo cliente lo valida).

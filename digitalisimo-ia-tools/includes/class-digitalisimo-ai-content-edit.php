@@ -776,7 +776,7 @@ final class Digitalisimo_AI_Content_Edit extends Digitalisimo_AI_Content_Tool {
 		$action = (string) ( $entry['action'] ?? '' );
 		$post   = get_post( (int) ( $entry['post'] ?? 0 ) );
 		if ( ! $post || 'trash' === (string) $post->post_status ) {
-			return self::error( 'gone', 'Ese contenido ya no existe o está en la papelera: no hay nada que deshacer ahí.', 409 );
+			return self::error( 'gone', 'Ese contenido ya no existe o está en la papelera: no hay nada que deshacer ahí.', 412 );
 		}
 		$made = in_array( $action, array( 'create', 'duplicate' ), true );
 		if ( ! current_user_can( $made ? 'delete_post' : 'edit_post', (int) $post->ID ) ) {
@@ -789,12 +789,12 @@ final class Digitalisimo_AI_Content_Edit extends Digitalisimo_AI_Content_Tool {
 				return self::forbidden( 'Tu usuario no puede cambiar ese campo.' );
 			}
 			if ( md5( serialize( self::field_values( (int) $post->ID, $key ) ) ) !== (string) $entry['after'] ) {
-				return self::error( 'changed_since', $since, 409 );
+				return self::error( 'changed_since', $since, 412 );
 			}
 			return array( 'post' => $post, 'state' => (string) $entry['after'] );
 		}
 		if ( self::hash( $post ) !== (string) $entry['after'] ) {
-			return self::error( 'changed_since', $since, 409 );
+			return self::error( 'changed_since', $since, 412 );
 		}
 		if ( 'update' === $action ) {
 			foreach ( array( 'title', 'content', 'excerpt' ) as $key ) {
