@@ -409,6 +409,8 @@ final class Digitalisimo_AI_Assistant {
 					// Un mensaje nuevo resuelve lo pendiente: cada llamada del modelo necesita su respuesta.
 					self::settle_pending( $conv, $emit );
 					$conv['messages'][] = Digitalisimo_AI_Assistant_History::message( 'user', array( 'text' => $text ) + ( $files ? array( 'files' => $files ) : array() ) + $ref );
+					// Los grupos de funciones del tema del que habla (Tools::GROUPS, `ask`) entran desde el primer paso del turno.
+					Digitalisimo_AI_Assistant_Tools::add_groups( $conv, Digitalisimo_AI_Assistant_Tools::asked_groups( $text ) );
 					Digitalisimo_AI_Assistant_History::save( $conv );
 					if ( $shortcut ) {
 						self::run_shortcut( $conv, $shortcut, $emit );
@@ -1588,20 +1590,21 @@ final class Digitalisimo_AI_Assistant {
 
 	/**
 	 * Las herramientas que ve el modelo en este paso (docs/ASSISTANT.md, «Contexto»): las del catálogo que le sirven
-	 * (Tools::offered(): sin las que no necesita ni las funciones de diseño hasta que las pide), en orden fijo, más
-	 * «Recordar» para quien administra y la que pide las funciones de diseño si el sitio las tiene. Cambian sólo
-	 * cuando la conversación pide las de diseño (una vez).
+	 * (Tools::offered(): sin las que no necesita ni los grupos a pedido hasta que entran), en orden fijo, más
+	 * «Recordar» para quien administra y la que pide los grupos (Tools::GROUPS) si el sitio tiene alguno. Cambian sólo
+	 * cuando entra un grupo a la conversación (una vez por grupo).
 	 */
 	private static function offered_tools( array $conv, array $catalog ) {
-		$more  = ! empty( $conv['more_tools'] );
+		$more  = Digitalisimo_AI_Assistant_Tools::conv_groups( $conv );
 		$tools = Digitalisimo_AI_Assistant_Tools::definitions( Digitalisimo_AI_Assistant_Tools::offered( $catalog, $more ) );
 		if ( class_exists( 'Digitalisimo_AI_Assistant_Learning' ) && Digitalisimo_AI_Assistant_Learning::can() ) {
 			// «Recordar» (el aprendizaje): sólo quien administra el sitio le enseña al Asistente para el futuro.
 			$tools[] = Digitalisimo_AI_Assistant_Learning::tool_definition();
 		}
 		// Se sigue declarando después de pedirla: las llamadas del historial necesitan su herramienta.
-		if ( Digitalisimo_AI_Assistant_Tools::builder_extras( $catalog ) || $more ) {
-			$tools[] = Digitalisimo_AI_Assistant_Tools::more_tool_definition();
+		$groups = Digitalisimo_AI_Assistant_Tools::catalog_groups( $catalog );
+		if ( $groups || $more ) {
+			$tools[] = Digitalisimo_AI_Assistant_Tools::more_tool_definition( $groups );
 		}
 		return $tools;
 	}
@@ -1641,10 +1644,17 @@ final class Digitalisimo_AI_Assistant {
 				continue;
 			}
 			if ( Digitalisimo_AI_Assistant_Tools::MORE_ABILITY === $call['ability'] && ! $shortcut ) {
-				// Las funciones de diseño del constructor, desde el paso siguiente y en toda la conversación.
-				$conv['more_tools'] = true;
-				$extras             = array_map( array( 'Digitalisimo_AI_Assistant_Tools', 'tool_name' ), Digitalisimo_AI_Assistant_Tools::builder_extras( $catalog ) );
-				self::tool_result( $conv, $call, array( 'status' => 'ok', 'data' => array( 'listo' => $extras ? 'Desde el paso siguiente tienes también estas funciones de diseño: ' . implode( ', ', $extras ) . '.' : 'Este sitio no tiene más funciones de diseño: usa las que ya tienes.' ) ), 'read', $emit, 'más funciones para el diseño de tus páginas' );
+				// Los grupos pedidos (sin `grupos`, el de diseño), desde el paso siguiente y en toda la conversación.
+				$have   = Digitalisimo_AI_Assistant_Tools::catalog_groups( $catalog );
+				$table  = Digitalisimo_AI_Assistant_Tools::groups();
+				$asked  = array_values( array_intersect( Digitalisimo_AI_Assistant_Tools::more_tool_groups( $call['input'] ?? array() ), array_keys( $have ) ) );
+				Digitalisimo_AI_Assistant_Tools::add_groups( $conv, $asked );
+				$extras = array();
+				foreach ( $asked as $group ) {
+					$extras = array_merge( $extras, array_map( array( 'Digitalisimo_AI_Assistant_Tools', 'tool_name' ), $have[ $group ] ) );
+				}
+				$labels = array_map( function ( $group ) use ( $table ) { return $table[ $group ]['label']; }, $asked );
+				self::tool_result( $conv, $call, array( 'status' => 'ok', 'data' => array( 'listo' => $extras ? 'Desde el paso siguiente tienes también estas funciones: ' . implode( ', ', $extras ) . '.' : 'Este sitio no tiene más funciones de ese grupo: usa las que ya tienes' . ( $have ? ' o pide otro grupo (' . implode( ', ', array_keys( $have ) ) . ')' : '' ) . '.' ) ), 'read', $emit, 'más funciones para ' . ( $labels ? implode( ' y ', $labels ) : $table[ Digitalisimo_AI_Assistant_Tools::DESIGN_GROUP ]['label'] ) );
 				continue;
 			}
 			$entry = $catalog[ $call['ability'] ] ?? null;
@@ -1653,6 +1663,11 @@ final class Digitalisimo_AI_Assistant {
 				// 2026-11-27: «Paso: digitalisimo-site-contact-placeholder — no se pudo»).
 				self::tool_result( $conv, $call, array( 'status' => 'error', 'error' => 'Esa función no está disponible en tu sitio (o está apagada en el Asistente); no se hizo nada.' ), 'unknown', $emit, self::UNKNOWN_STEP );
 				continue;
+			}
+			// Una herramienta de un grupo a pedido que el modelo usó sin pedirlo (la conocía de antes): se ejecuta, y su grupo
+			// queda en la conversación para que la siga viendo.
+			if ( ! $shortcut ) {
+				Digitalisimo_AI_Assistant_Tools::add_groups( $conv, array( Digitalisimo_AI_Assistant_Tools::group_of( $call['ability'] ) ) );
 			}
 			$call['input'] = Digitalisimo_AI_Assistant_Tools::prepare_input( $entry, $call['input'] );
 			// Rehacer con post_id: lo publicado o inexistente no se toca ni se copia a escondidas; un borrador ajeno se hace

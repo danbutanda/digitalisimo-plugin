@@ -197,7 +197,7 @@ namespace {
 	function photo( $type, $w = 1200, $h = 900 ) {
 		$img = imagecreatetruecolor( $w, $h );
 		mt_srand( 7 );
-		for ( $y = 0; $y < $h; $y += 2 ) for ( $x = 0; $x < $w; $x += 2 ) { $c = imagecolorallocate( $img, ( $x * 255 / $w + mt_rand( 0, 40 ) ) % 256, ( $y * 255 / $h + mt_rand( 0, 40 ) ) % 256, mt_rand( 90, 160 ) ); imagefilledrectangle( $img, $x, $y, $x + 1, $y + 1, $c ); }
+		for ( $y = 0; $y < $h; $y += 2 ) for ( $x = 0; $x < $w; $x += 2 ) { $c = imagecolorallocate( $img, (int) ( $x * 255 / $w + mt_rand( 0, 40 ) ) % 256, (int) ( $y * 255 / $h + mt_rand( 0, 40 ) ) % 256, mt_rand( 90, 160 ) ); imagefilledrectangle( $img, $x, $y, $x + 1, $y + 1, $c ); }
 		$tmp = tempnam( sys_get_temp_dir(), 'digi-up' );
 		if ( 'png' === $type ) imagepng( $img, $tmp ); else imagejpeg( $img, $tmp, 95 );
 		return $tmp;
