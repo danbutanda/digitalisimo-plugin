@@ -267,7 +267,7 @@ final class Digitalisimo_AI_Post_Terms {
 		$held = array();
 		try {
 			foreach ( self::locks( $plan ) as $name ) {
-				$key = Digitalisimo_AI_Change_Tool::hold( 'obj_' . substr( md5( $name ), 0, 16 ), Digitalisimo_AI_Sealed_Tool::HOLD, 2 );
+				$key = Digitalisimo_AI_Change_Tool::take_lock( 'obj_' . substr( md5( $name ), 0, 16 ), Digitalisimo_AI_Sealed_Tool::HOLD, 2 );
 				if ( false === $key ) {
 					return self::error( 'busy', Digitalisimo_AI_Sealed_Tool::BUSY, 423 );
 				}
@@ -289,7 +289,7 @@ final class Digitalisimo_AI_Post_Terms {
 			}
 			return self::open( 'update' === $action ? self::apply( $plan ) : self::apply_term( $plan ) );
 		} finally {
-			array_map( array( 'Digitalisimo_AI_Change_Tool', 'let_go' ), $held );
+			array_map( array( 'Digitalisimo_AI_Change_Tool', 'free_lock' ), $held );
 		}
 	}
 
@@ -2396,10 +2396,10 @@ final class Digitalisimo_AI_Post_Terms {
 
 	/** El registro es un solo dato para todos: se cambia con su candado y leyéndolo de la base en ese momento. */
 	private static function rewrite( $option, callable $change ) {
-		$key = Digitalisimo_AI_Change_Tool::hold( 'reg_' . substr( md5( $option ), 0, 12 ), 10, 12 );
+		$key = Digitalisimo_AI_Change_Tool::take_lock( 'reg_' . substr( md5( $option ), 0, 12 ), 10, 12 );
 		Digitalisimo_AI_Change_Tool::reread( $option );
 		update_option( $option, $change(), false );
-		Digitalisimo_AI_Change_Tool::let_go( $key );
+		Digitalisimo_AI_Change_Tool::free_lock( $key );
 	}
 
 	private static function add( array $entry ) {

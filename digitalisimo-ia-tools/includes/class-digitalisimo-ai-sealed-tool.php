@@ -76,7 +76,7 @@ abstract class Digitalisimo_AI_Sealed_Tool extends Digitalisimo_AI_Change_Tool {
 		$held = array();
 		try {
 			foreach ( array_unique( static::locks( $plan ) ) as $name ) {
-				$key = self::hold( 'obj_' . substr( md5( $name ), 0, 16 ), static::HOLD );
+				$key = self::take_lock( 'obj_' . substr( md5( $name ), 0, 16 ), static::HOLD );
 				if ( false === $key ) {
 					return self::error( 'busy', self::BUSY, 423 );
 				}
@@ -103,7 +103,7 @@ abstract class Digitalisimo_AI_Sealed_Tool extends Digitalisimo_AI_Change_Tool {
 			}
 			return self::open( $done );
 		} finally {
-			array_map( array( __CLASS__, 'let_go' ), $held );
+			array_map( array( __CLASS__, 'free_lock' ), $held );
 		}
 	}
 

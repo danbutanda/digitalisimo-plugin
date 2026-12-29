@@ -268,14 +268,14 @@ abstract class Digitalisimo_AI_Change_Tool {
 	 * @param callable $change Recibe las entradas de ahora y devuelve las que se guardan.
 	 */
 	private static function rewrite( callable $change ) {
-		$key = self::hold( 'reg_' . substr( md5( static::CHANGES ), 0, 12 ), 10, 12 );
+		$key = self::take_lock( 'reg_' . substr( md5( static::CHANGES ), 0, 12 ), 10, 12 );
 		self::reread( static::CHANGES );
 		update_option( static::CHANGES, $change( self::entries() ), false );
-		self::let_go( $key );
+		self::free_lock( $key );
 	}
 
 	/** Toma un candado (Digitalisimo_AI_Assistant_Guard), esperando hasta `$wait` segundos. Su clave, o false. */
-	public static function hold( $name, $ttl, $wait = 0 ) {
+	public static function take_lock( $name, $ttl, $wait = 0 ) {
 		if ( ! class_exists( 'Digitalisimo_AI_Assistant_Guard' ) ) {
 			return '';
 		}
@@ -289,7 +289,7 @@ abstract class Digitalisimo_AI_Change_Tool {
 		} while ( true );
 	}
 
-	public static function let_go( $key ) {
+	public static function free_lock( $key ) {
 		if ( is_string( $key ) && '' !== $key ) {
 			Digitalisimo_AI_Assistant_Guard::unlock( $key );
 		}
