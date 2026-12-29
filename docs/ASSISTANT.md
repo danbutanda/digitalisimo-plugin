@@ -1605,8 +1605,8 @@ bloque.
   dirección y sus usos. WordPress vuelve a generar los tamaños; los que existían y ya no se generan (otra proporción,
   o la versión escalada de una imagen grande) se vuelven a crear con la imagen nueva, para que ninguna dirección de
   antes quede rota. Los archivos de antes se copian a `uploads/digitalisimo-ai-undo/` (carpeta de nombre aleatorio) y
-  deshacer deja cada archivo y cada dato byte a byte como estaba; la copia se borra al deshacer o cuando el cambio
-  vence (30 días).
+  deshacer deja cada archivo y cada dato byte a byte como estaba; la copia se borra al deshacer; la de un cambio
+  que ya venció (30 días), en el siguiente reemplazo.
 - `edit_image`: girar, voltear o recortar con el editor de imágenes de WordPress (`wp_save_image()`): guarda un archivo
   nuevo y conserva el original, como «Editar imagen». Donde la imagen ya estaba puesta por su dirección de antes se
   sigue viendo la de antes, y la tarjeta lo dice. En un sitio que escribe encima (`IMAGE_EDIT_OVERWRITE`) no hay
