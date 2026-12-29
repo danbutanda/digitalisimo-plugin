@@ -2,8 +2,8 @@
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 const [ , , port, host, out ] = process.argv;
-const token = fs.readFileSync( `${ out }/probe/token.txt`, 'utf8' ).trim();
 const modes = ( process.env.MODE || 'medir menu barrido' ).split( /\s+/ );
+const token = modes.includes( 'unir' ) ? '' : fs.readFileSync( `${ out }/probe/token.txt`, 'utf8' ).trim();
 const base = `http://127.0.0.1:${ port }`;
 const sleep = ( ms ) => new Promise( ( done ) => setTimeout( done, ms ) );
 // Una petición a la sonda. Si el servidor no contesta (el guardián de recursos de la máquina puede pausar el sitio o
@@ -28,6 +28,84 @@ async function api( route, body ) {
 	}
 }
 let failed = 0;
+// La tabla del barrido, de una corrida o de varias partes juntas (MODE=unir, sin sitio).
+function report( rows, total, kind, suffix ) {
+	const ok = rows.filter( ( x ) => ! x.fail && ! x.niega );
+	const no = rows.filter( ( x ) => ! x.fail && x.niega );
+	// Todo sale bien con la herramienta, pero ni con su contenido ni en su lugar se vio nada. Avisado no es lo mismo que callado.
+	const blind = rows.filter( ( x ) => /^no pinta nada.*lo avisó/.test( x.fail || '' ) );
+	const bad = rows.filter( ( x ) => x.fail && ! blind.includes( x ) );
+	const reason = ( x ) => x.fail.split( /[:(]/ )[ 0 ].trim() + ( /SIN aviso/.test( x.fail ) ? ' (sin aviso)' : /lo avisó/.test( x.fail ) ? ' (avisado)' : '' );
+	const groups = {};
+	for ( const x of bad ) {
+		( groups[ reason( x ) ] = groups[ reason( x ) ] || [] ).push( x );
+	}
+	const types = {};
+	const untested = {};
+	for ( const x of ok ) {
+		for ( const t of x.tipos || [] ) {
+			types[ t ] = ( types[ t ] || 0 ) + 1;
+		}
+		for ( const t of x.sin_valor || [] ) {
+			untested[ t ] = ( untested[ t ] || 0 ) + 1;
+		}
+	}
+	const md = [];
+	md.push( `# Barrido de «cualquier widget» (${ kind })`, '' );
+	md.push( `Widgets registrados: ${ total.registrados } (${ total.atomicos } atómicos, ${ total.registrados - total.atomicos - rows.length } fuera de este barrido, ${ rows.length } probados).`, '' );
+	md.push( '| Resultado | Widgets |', '|---|---|' );
+	md.push( `| Pasan todo (esquema, crear, deshacer idéntico, un ajuste de cada tipo, duplicar, mover, quitar, página pública sin errores de PHP y con la pieza) | ${ ok.length } |` );
+	md.push( `| … de ellos, se ven en una página corriente con un ajuste cambiado de cada tipo | ${ ok.filter( ( x ) => ! x.lugar && ! x.empty ).length } |` );
+	md.push( `| … de ellos, se ven sólo con su contenido puesto o en el lugar donde van (segunda vuelta) | ${ ok.filter( ( x ) => x.lugar ).length } |` );
+	md.push( `| … de ellos, sale su caja pero sin nada visible tampoco en la segunda vuelta | ${ ok.filter( ( x ) => x.empty ).length } |` );
+	md.push( `| … de ellos, con avisos «Deprecated» de PHP (no cuentan como falla) | ${ ok.filter( ( x ) => x.deprecated ).length } |` );
+	md.push( `| … de ellos, ocultos en el panel del editor | ${ ok.filter( ( x ) => x.hidden ).length } |` );
+	md.push( `| … recién puestos con sus valores de fábrica: se ven / sale su caja vacía / no pintan nada | ${ rows.filter( ( x ) => x.de_fabrica === 'visible' ).length } / ${ rows.filter( ( x ) => x.de_fabrica === 'vacia' ).length } / ${ rows.filter( ( x ) => x.de_fabrica === 'no_sale' ).length } |` );
+	md.push( `| No se ponen, y la herramienta dice qué falta (otro complemento) o que no son una pieza | ${ no.length } |` );
+	md.push( `| Se ponen, configuran, mueven y deshacen bien, pero no se vieron en ningún lugar de este ensayo; la herramienta lo avisa al ponerlos | ${ blind.length } |` );
+	md.push( `| Fallan | ${ bad.length } |`, '' );
+	md.push( '## Fallas, por motivo', '' );
+	for ( const [ why, list ] of Object.entries( groups ).sort( ( a, b ) => b[ 1 ].length - a[ 1 ].length ) ) {
+		md.push( `### ${ why } (${ list.length })`, '' );
+		for ( const x of list ) {
+			md.push( `- \`${ x.name }\`: ${ x.fail.replace( /\s+/g, ' ' ).slice( 0, 400 ) }` );
+		}
+		md.push( '' );
+	}
+	md.push( '## Los que se ven con su contenido o en su lugar', '' );
+	for ( const [ where ] of Object.entries( Object.groupBy( ok.filter( ( x ) => x.lugar ), ( x ) => x.lugar ) ) ) {
+		const list = ok.filter( ( x ) => x.lugar === where );
+		md.push( `- ${ where } (${ list.length }): ${ list.map( ( x ) => x.name ).join( ', ' ) }` );
+	}
+	md.push( '', '## No se vieron en ningún lugar de este ensayo (avisado)', '', ...blind.map( ( x ) => `- \`${ x.name }\`: ${ ( ( x.dice || [] )[ 0 ] || ( x.avisos || [] ).find( ( a ) => /vacío/.test( a ) ) || '' ).replace( /\s+/g, ' ' ).slice( 0, 320 ) }` ) );
+	md.push( '', '## Sale su caja, sin nada visible', '', ok.filter( ( x ) => x.empty ).map( ( x ) => x.name ).join( ', ' ) || 'ninguno', '' );
+	md.push( '## No se ponen, y se dice por qué', '' );
+	for ( const [ why, list ] of Object.entries( Object.groupBy( no, ( x ) => x.niega.replace( /^No lo puse: /, '' ).slice( 0, 160 ) ) ) ) {
+		md.push( `- ${ why } (${ list.length }): ${ list.map( ( x ) => x.name ).join( ', ' ) }` );
+	}
+	md.push( '' );
+	md.push( '## Tipos de control cambiados (en cuántos widgets)', '', Object.entries( types ).sort( ( a, b ) => b[ 1 ] - a[ 1 ] ).map( ( [ k, n ] ) => `${ k } ${ n }` ).join( ', ' ), '' );
+	md.push( '## Tipos de control que el barrido no supo cambiar (en cuántos widgets)', '', Object.entries( untested ).sort( ( a, b ) => b[ 1 ] - a[ 1 ] ).map( ( [ k, n ] ) => `${ k } ${ n }` ).join( ', ' ) || 'ninguno', '' );
+	md.push( `Esquema más pesado: ${ Math.max( 0, ...rows.map( ( x ) => x.schema?.max_bytes || 0 ) ) } bytes por parte; el widget con más ajustes: ${ Math.max( 0, ...rows.map( ( x ) => x.schema?.reales || 0 ) ) }. Cambios delicados que pidieron el segundo paso: ${ rows.filter( ( x ) => x.two_step ).length }. Páginas pedidas también por su dirección pública, con el tema: ${ rows.filter( ( x ) => x.single ).length } (las demás se pintan por lotes con el mismo método del constructor). Avisos de PHP del entorno, iguales en casi todas las páginas y no contados: ${ total.ruido.length }. Tiempo: ${ total.segundos } s.` );
+	if ( total.ruido.length ) {
+		md.push( '', '## Avisos de PHP del entorno (no son de un widget)', '', ...total.ruido.map( ( e ) => `- ${ e.slice( 0, 300 ) }` ) );
+	}
+	fs.writeFileSync( `${ out }/barrido-${ suffix }.json`, JSON.stringify( { total, rows }, null, 1 ) );
+	fs.writeFileSync( `${ out }/barrido-${ suffix }.md`, md.join( '\n' ) + '\n' );
+	console.log( `barrido (${ suffix }): ${ ok.length } de ${ rows.length } pasan; ${ no.length } no se ponen y se dice por qué; ${ blind.length } no se vieron en este ensayo, avisado; ${ bad.length } fallan. Tabla: ${ out }/barrido-${ suffix }.md` );
+	for ( const [ why, list ] of Object.entries( groups ) ) {
+		console.log( `  ${ why }: ${ list.length } (p. ej. ${ list.slice( 0, 3 ).map( ( x ) => x.name ).join( ', ' ) })` );
+	}
+}
+if ( modes.includes( 'unir' ) ) {
+	// Todas las partes que haya en la carpeta; de un widget que sale en dos, vale la última que se escribió.
+	const kind = process.env.ESTRUCTURA || 'container';
+	const files = fs.readdirSync( out ).filter( ( f ) => f.startsWith( `barrido-${ kind }.` ) && /\.json$/.test( f ) && ! /parcial/.test( f ) && f !== `barrido-${ kind }.json` ).sort( ( a, b ) => fs.statSync( `${ out }/${ a }` ).mtimeMs - fs.statSync( `${ out }/${ b }` ).mtimeMs );
+	const got = files.map( ( f ) => JSON.parse( fs.readFileSync( `${ out }/${ f }`, 'utf8' ) ) );
+	const byName = new Map( got.flatMap( ( x ) => x.rows ).map( ( row ) => [ row.name, row ] ) );
+	console.log( `unir: ${ files.join( ', ' ) }` );
+	report( [ ...byName.values() ], { ...got[ 0 ].total, segundos: got.reduce( ( n, x ) => n + x.total.segundos, 0 ), ruido: [ ...new Set( got.flatMap( ( x ) => x.total.ruido ) ) ] }, kind, kind );
+}
 if ( modes.includes( 'medir' ) ) {
 	const t = await api( '/tools' );
 	// Por partes: los controles de cientos de widgets no caben en la memoria de una sola petición.
@@ -171,7 +249,10 @@ if ( modes.includes( 'barrido' ) ) {
 	// Lo que el constructor registra entre los widgets sin ser una pieza (la herramienta lo rechaza: Page_Widgets::PSEUDO).
 	const pseudo = [ 'common', 'common-base', 'common-optimized', 'inner-section' ];
 	const atomic = all.filter( ( x ) => x.atomic ).length;
-	const names = all.filter( ( x ) => ! x.atomic && ! pseudo.includes( x.name ) && ( ! only || only.test( x.name ) ) ).map( ( x ) => x.name );
+	// PARTE=2/4: la segunda de cuatro partes, para correrlas a la vez en sitios distintos (MODE=unir junta sus resultados).
+	const [ part, parts ] = ( process.env.PARTE || '1/1' ).split( '/' ).map( Number );
+	const suffix = parts > 1 ? `${ kind }.${ part }de${ parts }` : kind;
+	const names = all.filter( ( x ) => ! x.atomic && ! pseudo.includes( x.name ) && ( ! only || only.test( x.name ) ) ).map( ( x ) => x.name ).filter( ( x, i ) => i % parts === part - 1 );
 	const page = async ( path, who ) => {
 		let last = { status: 0, html: '' };
 		for ( let tries = 0; tries < 4; tries++ ) {
@@ -187,7 +268,7 @@ if ( modes.includes( 'barrido' ) ) {
 	};
 	// Lo ya barrido se guarda tras cada lote: si la corrida se corta, la siguiente sigue donde iba (REANUDAR=0: de cero).
 	const errors = `${ out }/probe/front-errors.log`;
-	const partial = `${ out }/barrido-${ kind }.parcial.json`;
+	const partial = `${ out }/barrido-${ suffix }.parcial.json`;
 	const rows = [];
 	if ( ! only && process.env.REANUDAR !== '0' && fs.existsSync( partial ) ) {
 		rows.push( ...JSON.parse( fs.readFileSync( partial, 'utf8' ) ).filter( ( row ) => names.includes( row.name ) ) );
@@ -294,7 +375,7 @@ if ( modes.includes( 'barrido' ) ) {
 	}
 	// Segunda vuelta, para los que en una página corriente no pintan nada (o sólo su caja): con el contenido que una
 	// persona les pondría y, si hace falta, pintados donde van (ficha de producto, tienda, entrada, blog). Se dice aparte.
-	const places = { '': 'página corriente', producto: 'ficha de producto', tienda: 'archivo de la tienda', entrada: 'entrada', blog: 'archivo del blog' };
+	const places = { '': 'página corriente', producto: 'ficha de producto', variantes: 'ficha de un producto con variantes', tienda: 'archivo de la tienda', categoria: 'categoría de la tienda, filtrada', marca: 'página de una marca', pedido: 'pedido recibido', entrada: 'entrada', blog: 'archivo del blog' };
 	const blank = rows.filter( ( row ) => ! row.niega && ( /^no pinta nada/.test( row.fail || '' ) || ( ! row.fail && row.empty ) ) );
 	const drawn = async ( list ) => {
 		for ( const ctx of Object.keys( places ) ) {
@@ -340,6 +421,7 @@ if ( modes.includes( 'barrido' ) ) {
 					const row = which.find( ( x ) => x.name === got.name );
 					row.p2 = got.post ? got : null;
 					row.p2_error = got.error;
+					row.dice = ( got.avisos || [] ).filter( ( a ) => /sale vacío|puede salir vacío/i.test( a ) );
 					if ( ! fabrica ) {
 						row.puse = got.puse;
 					}
@@ -408,69 +490,8 @@ if ( modes.includes( 'barrido' ) ) {
 			row.fail = 'aviso de PHP: ' + bad.filter( serious )[ 0 ].slice( 0, 220 );
 		}
 	}
-	const ok = rows.filter( ( x ) => ! x.fail && ! x.niega );
-	const no = rows.filter( ( x ) => ! x.fail && x.niega );
-	const bad = rows.filter( ( x ) => x.fail );
-	const reason = ( x ) => x.fail.split( /[:(]/ )[ 0 ].trim() + ( /SIN aviso/.test( x.fail ) ? ' (sin aviso)' : /lo avisó/.test( x.fail ) ? ' (avisado)' : '' );
-	const groups = {};
-	for ( const x of bad ) {
-		( groups[ reason( x ) ] = groups[ reason( x ) ] || [] ).push( x );
-	}
-	const types = {};
-	const untested = {};
-	for ( const x of ok ) {
-		for ( const t of x.tipos || [] ) {
-			types[ t ] = ( types[ t ] || 0 ) + 1;
-		}
-		for ( const t of x.sin_valor || [] ) {
-			untested[ t ] = ( untested[ t ] || 0 ) + 1;
-		}
-	}
-	const md = [];
-	md.push( `# Barrido de «cualquier widget» (${ kind })`, '' );
-	md.push( `Widgets registrados: ${ all.length } (${ atomic } atómicos, ${ all.length - atomic - names.length } fuera de este barrido, ${ names.length } probados).`, '' );
-	md.push( '| Resultado | Widgets |', '|---|---|' );
-	md.push( `| Pasan todo (esquema, crear, deshacer idéntico, un ajuste de cada tipo, duplicar, mover, quitar, página pública sin errores de PHP y con la pieza) | ${ ok.length } |` );
-	md.push( `| … de ellos, se ven en una página corriente con un ajuste cambiado de cada tipo | ${ ok.filter( ( x ) => ! x.lugar && ! x.empty ).length } |` );
-	md.push( `| … de ellos, se ven sólo con su contenido puesto o en el lugar donde van (segunda vuelta) | ${ ok.filter( ( x ) => x.lugar ).length } |` );
-	md.push( `| … de ellos, sale su caja pero sin nada visible tampoco en la segunda vuelta | ${ ok.filter( ( x ) => x.empty ).length } |` );
-	md.push( `| … de ellos, con avisos «Deprecated» de PHP (no cuentan como falla) | ${ ok.filter( ( x ) => x.deprecated ).length } |` );
-	md.push( `| … de ellos, ocultos en el panel del editor | ${ ok.filter( ( x ) => x.hidden ).length } |` );
-	md.push( `| … recién puestos con sus valores de fábrica: se ven / sale su caja vacía / no pintan nada | ${ rows.filter( ( x ) => x.de_fabrica === 'visible' ).length } / ${ rows.filter( ( x ) => x.de_fabrica === 'vacia' ).length } / ${ rows.filter( ( x ) => x.de_fabrica === 'no_sale' ).length } |` );
-	md.push( `| No se ponen, y la herramienta dice qué falta (otro complemento) o que no son una pieza | ${ no.length } |` );
-	md.push( `| Fallan | ${ bad.length } |`, '' );
-	md.push( '## Fallas, por motivo', '' );
-	for ( const [ why, list ] of Object.entries( groups ).sort( ( a, b ) => b[ 1 ].length - a[ 1 ].length ) ) {
-		md.push( `### ${ why } (${ list.length })`, '' );
-		for ( const x of list ) {
-			md.push( `- \`${ x.name }\`: ${ x.fail.replace( /\s+/g, ' ' ).slice( 0, 400 ) }` );
-		}
-		md.push( '' );
-	}
-	md.push( '## Los que se ven con su contenido o en su lugar', '' );
-	for ( const [ where ] of Object.entries( Object.groupBy( ok.filter( ( x ) => x.lugar ), ( x ) => x.lugar ) ) ) {
-		const list = ok.filter( ( x ) => x.lugar === where );
-		md.push( `- ${ where } (${ list.length }): ${ list.map( ( x ) => x.name ).join( ', ' ) }` );
-	}
-	md.push( '', '## Sale su caja, sin nada visible', '', ok.filter( ( x ) => x.empty ).map( ( x ) => x.name ).join( ', ' ) || 'ninguno', '' );
-	md.push( '## No se ponen, y se dice por qué', '' );
-	for ( const [ why, list ] of Object.entries( Object.groupBy( no, ( x ) => x.niega.replace( /^No lo puse: /, '' ).slice( 0, 160 ) ) ) ) {
-		md.push( `- ${ why } (${ list.length }): ${ list.map( ( x ) => x.name ).join( ', ' ) }` );
-	}
-	md.push( '' );
-	md.push( '## Tipos de control cambiados (en cuántos widgets)', '', Object.entries( types ).sort( ( a, b ) => b[ 1 ] - a[ 1 ] ).map( ( [ k, n ] ) => `${ k } ${ n }` ).join( ', ' ), '' );
-	md.push( '## Tipos de control que el barrido no supo cambiar (en cuántos widgets)', '', Object.entries( untested ).sort( ( a, b ) => b[ 1 ] - a[ 1 ] ).map( ( [ k, n ] ) => `${ k } ${ n }` ).join( ', ' ) || 'ninguno', '' );
-	md.push( `Esquema más pesado: ${ Math.max( 0, ...rows.map( ( x ) => x.schema?.max_bytes || 0 ) ) } bytes por parte; el widget con más ajustes: ${ Math.max( 0, ...rows.map( ( x ) => x.schema?.reales || 0 ) ) }. Cambios delicados que pidieron el segundo paso: ${ rows.filter( ( x ) => x.two_step ).length }. Páginas pedidas también por su dirección pública, con el tema: ${ singles } (las demás se pintan por lotes con el mismo método del constructor). Avisos de PHP del entorno, iguales en casi todas las páginas y no contados: ${ [ ...noise, ...loud, ...basic ].length }. Tiempo: ${ Math.round( ( Date.now() - started ) / 1000 ) } s.` );
-	if ( [ ...noise, ...loud, ...basic ].length ) {
-		md.push( '', '## Avisos de PHP del entorno (no son de un widget)', '', ...[ ...new Set( [ ...noise, ...loud, ...basic ] ) ].map( ( e ) => `- ${ e.slice( 0, 300 ) }` ) );
-	}
-	fs.writeFileSync( `${ out }/barrido-${ kind }.json`, JSON.stringify( rows, null, 1 ) );
-	fs.writeFileSync( `${ out }/barrido-${ kind }.md`, md.join( '\n' ) + '\n' );
+	report( rows, { registrados: all.length, atomicos: atomic, segundos: Math.round( ( Date.now() - started ) / 1000 ), ruido: [ ...new Set( [ ...noise, ...loud, ...basic ] ) ] }, kind, suffix );
 	fs.rmSync( partial, { force: true } );
-	console.log( `barrido (${ kind }): ${ ok.length } de ${ names.length } pasan; ${ no.length } no se ponen y se dice por qué; ${ bad.length } fallan. Tabla: ${ out }/barrido-${ kind }.md` );
-	for ( const [ why, list ] of Object.entries( groups ) ) {
-		console.log( `  ${ why }: ${ list.length } (p. ej. ${ list.slice( 0, 3 ).map( ( x ) => x.name ).join( ', ' ) })` );
-	}
 	// El número es el que se reporta: el arnés no falla por él, sólo si no pudo barrer.
 	failed += rows.length ? 0 : 1;
 }

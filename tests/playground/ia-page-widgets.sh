@@ -16,6 +16,8 @@
 #   ATOMIC=1       con el editor atómico encendido (por defecto apagado: páginas con contenedores clásicos)
 #   ONLY           sólo los widgets cuyo nombre cumple esa expresión regular, para repetir unos
 #   ESTRUCTURA     en qué página se prueban: container (por defecto), section o empty
+#   PARTE          2/4: sólo esa parte de los widgets, para correr varias a la vez (cada una con su PORT y su OUT); con los
+#                  .json de todas en una carpeta: MODE=unir node tests/playground/ia-page-widgets/run.mjs 0 0 <carpeta>
 #   LOTE           widgets por petición (10); REANUDAR=0 empieza de cero aunque haya una corrida a medias
 #   OUT, TMPDIR    resultados (por defecto /var/tmp/digi-page-widgets) y temporales de Playground
 #   PORT           puerto (9861); el bloque 9860–9869 es de este arnés
@@ -95,7 +97,7 @@ if [ "${HOLD:-0}" = 1 ]; then
   exit 0
 fi
 status=0
-MODE="${MODE:-medir menu barrido}" ONLY="${ONLY:-}" ESTRUCTURA="${ESTRUCTURA:-container}" node "$D/run.mjs" "$PORT" "$host" "$OUT" || status=1
+MODE="${MODE:-medir menu barrido}" ONLY="${ONLY:-}" ESTRUCTURA="${ESTRUCTURA:-container}" PARTE="${PARTE:-1/1}" node "$D/run.mjs" "$PORT" "$host" "$OUT" || status=1
 if grep -qE 'PHP Fatal error|Uncaught' "$OUT/server.log"; then echo "Errores de PHP en el servidor"; grep -E 'PHP Fatal error|Uncaught' "$OUT/server.log" | head -5; status=1; fi
 [ $status -eq 0 ] || { echo "Cualquier widget: ensayo con fallos ($(( $(date +%s) - start )) s)"; exit 1; }
-echo "Cualquier widget validado en Playground en $(( $(date +%s) - start )) s. Tabla: $OUT/barrido-${ESTRUCTURA:-container}.md"
+echo "Cualquier widget validado en Playground en $(( $(date +%s) - start )) s. Tablas: $OUT/barrido-*.md"

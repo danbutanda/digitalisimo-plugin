@@ -10,14 +10,25 @@
  */
 defined( 'ABSPATH' ) || exit;
 
+// Varios widgets por petición no caben en la memoria de una sola página de verdad: aquí se le da más.
+@ini_set( 'memory_limit', '1024M' ); // phpcs:ignore
+
 add_filter( 'pre_http_request', function ( $pre, $args, $url ) {
 	$host = (string) wp_parse_url( (string) $url, PHP_URL_HOST );
+	if ( 'https://example.com/feed' === (string) $url ) {
+		return array( 'headers' => array( 'content-type' => 'application/rss+xml' ), 'body' => '<?xml version="1.0"?><rss version="2.0"><channel><title>Avisos</title><link>https://example.com</link><description>x</description><item><title>Aviso de prueba</title><link>https://example.com/1</link><description>Texto</description></item></channel></rss>', 'response' => array( 'code' => 200, 'message' => 'OK' ), 'cookies' => array(), 'filename' => null );
+	}
 	if ( in_array( $host, array( '127.0.0.1', 'localhost', 'playground.test' ), true ) ) {
 		return $pre;
 	}
 	@file_put_contents( '/digi-pw/llamadas-fuera.log', $host . "\n", FILE_APPEND );
 	return new WP_Error( 'digi_pw_offline', 'El ensayo no sale a internet.' );
 }, 1, 3 );
+
+// Lo que respondería YouTube, SoundCloud… al insertar un enlace suyo, y una barra lateral con algo dentro (el tema de este
+// sitio es de bloques y no registra ninguna).
+add_filter( 'pre_oembed_result', function ( $pre, $url ) { return '<iframe src="' . esc_url( $url ) . '" title="Ensayo"></iframe>'; }, 10, 2 );
+add_action( 'widgets_init', function () { register_sidebar( array( 'id' => 'digi-pw-barra', 'name' => 'Barra de prueba' ) ); } );
 
 add_action( 'rest_api_init', function () {
 	$auth = function ( WP_REST_Request $r ) {
@@ -391,6 +402,24 @@ function digi_pw_find( array $els, $id ) {
 	return null;
 }
 
+/**
+ * Un árbol, para saber si dos son el mismo: el orden de las claves de un objeto no cuenta (los widgets de versiones
+ * anteriores traducen sus ajustes en cada guardado y los dejan en otro orden); el de las listas, sí.
+ */
+function digi_pw_canon( $value ) {
+	if ( ! is_array( $value ) ) {
+		return $value;
+	}
+	$value = array_map( 'digi_pw_canon', $value );
+	if ( $value && array_keys( $value ) !== range( 0, count( $value ) - 1 ) ) {
+		ksort( $value );
+	}
+	return $value;
+}
+function digi_pw_json( $post_id ) {
+	return wp_json_encode( digi_pw_canon( digi_pw_tree( $post_id ) ) );
+}
+
 /** La página donde se prueba un widget, con la estructura pedida: contenedores, secciones clásicas o atómica. */
 function digi_pw_page( $name, $kind ) {
 	$trees = array(
@@ -417,10 +446,12 @@ function digi_pw_page( $name, $kind ) {
  * tienda, unos productos. Una sola vez.
  */
 function digi_pw_fixtures() {
-	if ( get_option( 'digi_pw_fixtures' ) >= 2 ) {
+	if ( get_option( 'digi_pw_fixtures' ) >= 3 ) {
 		return;
 	}
-	update_option( 'digi_pw_fixtures', 2, false );
+	update_option( 'digi_pw_fixtures', 3, false );
+	update_option( 'widget_text', array( 2 => array( 'title' => 'Horario', 'text' => 'Lunes a sábado' ), '_multiwidget' => 1 ) );
+	update_option( 'sidebars_widgets', array( 'wp_inactive_widgets' => array(), 'digi-pw-barra' => array( 'text-2' ), 'array_version' => 3 ) );
 	$image = digi_pw_image();
 	$menu  = wp_create_nav_menu( 'Principal' );
 	if ( ! is_wp_error( $menu ) ) {
@@ -436,6 +467,8 @@ function digi_pw_fixtures() {
 	foreach ( array( 'Cómo elegir un taladro', 'Pinturas para exterior', 'Cuida tus herramientas' ) as $title ) {
 		$post = wp_insert_post( array( 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => $title, 'post_content' => 'Texto de ejemplo de la Ferretería La Esquina.', 'post_author' => 1, 'post_category' => is_wp_error( $cat ) ? array() : array( (int) $cat['term_id'] ) ) );
 		set_post_thumbnail( $post, $image );
+		wp_set_post_tags( $post, array( 'taladros', 'pintura' ) );
+		update_post_meta( $post, 'dificultad', 'facil' );
 	}
 	// Una plantilla guardada (la piden las ventanas, los paneles y las listas), y comentarios en una entrada.
 	$tpl = wp_insert_post( array( 'post_type' => 'elementor_library', 'post_status' => 'publish', 'post_title' => 'Bloque de prueba', 'post_author' => 1 ) );
@@ -457,23 +490,84 @@ function digi_pw_fixtures() {
 	}
 	wp_insert_comment( array( 'comment_post_ID' => $post, 'comment_author' => 'Ana', 'comment_content' => 'Muy útil.', 'comment_approved' => 1 ) );
 	update_option( 'users_can_register', 1 );
-	if ( class_exists( 'WC_Product_Simple' ) ) {
-		foreach ( array( 'Martillo' => '120', 'Desarmador' => '45', 'Cinta métrica' => '80' ) as $name => $price ) {
-			$product = new WC_Product_Simple();
-			$product->set_name( $name );
+	if ( ! class_exists( 'WC_Product_Simple' ) ) {
+		return;
+	}
+	// Una tienda con lo que tienen las de verdad: categoría y marca con descripción, reseñas, sugeridos, un producto con
+	// variantes de color y un pedido.
+	$color = wc_create_attribute( array( 'name' => 'Color', 'slug' => 'color', 'type' => 'select' ) );
+	if ( ! is_wp_error( $color ) ) {
+		register_taxonomy( 'pa_color', array( 'product' ) );
+	}
+	$tones = array();
+	foreach ( array( 'Rojo', 'Azul' ) as $tone ) {
+		$term    = wp_insert_term( $tone, 'pa_color' );
+		$tones[] = is_wp_error( $term ) ? 0 : (int) $term['term_id'];
+	}
+	$group = wp_insert_term( 'Herramienta manual', 'product_cat', array( 'description' => 'Todo para el taller.' ) );
+	$group = is_wp_error( $group ) ? 0 : (int) $group['term_id'];
+	$brand = taxonomy_exists( 'product_brand' ) ? wp_insert_term( 'Marca de prueba', 'product_brand', array( 'description' => 'Una marca del ensayo.' ) ) : null;
+	$brand = is_array( $brand ) ? (int) $brand['term_id'] : 0;
+	if ( $brand ) {
+		update_term_meta( $brand, 'thumbnail_id', $image );
+	}
+	$ids = array();
+	foreach ( array( 'Martillo' => '120', 'Desarmador' => '45', 'Cinta métrica' => '80', 'Pintura' => '200' ) as $name => $price ) {
+		$varies  = 'Pintura' === $name;
+		$product = $varies ? new WC_Product_Variable() : new WC_Product_Simple();
+		$product->set_name( $name );
+		$product->set_status( 'publish' );
+		$product->set_image_id( $image );
+		$product->set_gallery_image_ids( array( $image ) );
+		$product->set_short_description( 'Descripción corta de prueba.' );
+		$product->set_description( 'Descripción larga de prueba.' );
+		$product->set_sku( 'FER-' . $price );
+		$product->set_category_ids( array_filter( array( $group ) ) );
+		$product->set_weight( '1' );
+		$attribute = new WC_Product_Attribute();
+		$attribute->set_id( is_wp_error( $color ) ? 0 : (int) $color );
+		$attribute->set_name( 'pa_color' );
+		$attribute->set_options( $tones );
+		$attribute->set_visible( true );
+		$attribute->set_variation( $varies );
+		$product->set_attributes( array( $attribute ) );
+		if ( ! $varies ) {
 			$product->set_regular_price( $price );
-			$product->set_status( 'publish' );
-			$product->set_image_id( $image );
-			$product->set_gallery_image_ids( array( $image ) );
-			$product->set_short_description( 'Descripción corta de prueba.' );
-			$product->set_description( 'Descripción larga de prueba.' );
-			$product->set_sku( 'FER-' . $price );
 			$product->set_manage_stock( true );
 			$product->set_stock_quantity( 7 );
-			$product->set_weight( '1' );
-			$product->save();
+		}
+		$ids[] = $id = $product->save();
+		wp_set_object_terms( $id, array( 'oferta' ), 'product_tag' );
+		if ( $brand ) {
+			wp_set_object_terms( $id, array( $brand ), 'product_brand' );
+		}
+		if ( $varies ) {
+			foreach ( array( 'rojo', 'azul' ) as $tone ) {
+				$one = new WC_Product_Variation();
+				$one->set_parent_id( $id );
+				$one->set_attributes( array( 'pa_color' => $tone ) );
+				$one->set_regular_price( $price );
+				$one->save();
+			}
+			WC_Product_Variable::sync( $id );
 		}
 	}
+	$first = wc_get_product( $ids[0] );
+	$first->set_upsell_ids( array( $ids[1], $ids[2] ) );
+	$first->set_cross_sell_ids( array( $ids[1] ) );
+	$first->save();
+	$comment = wp_insert_comment( array( 'comment_post_ID' => $ids[0], 'comment_author' => 'Ana', 'comment_author_email' => 'ana@example.com', 'comment_content' => 'Muy bueno.', 'comment_approved' => 1, 'comment_type' => 'review' ) );
+	update_comment_meta( $comment, 'rating', 5 );
+	update_comment_meta( $comment, 'verified', 1 );
+	WC_Comments::clear_transients( $ids[0] );
+	$order = wc_create_order( array( 'customer_id' => 0 ) );
+	$order->add_product( wc_get_product( $ids[0] ), 1 );
+	$order->set_address( array( 'first_name' => 'Ana', 'email' => 'ana@example.com', 'address_1' => 'Calle 1', 'city' => 'Saltillo', 'country' => 'MX' ), 'billing' );
+	$order->calculate_totals();
+	$order->set_status( 'processing' );
+	$order->save();
+	update_option( 'digi_pw_order', $order->get_id(), false );
+	update_option( 'digi_pw_product', $ids[0], false );
 }
 
 /** Cómo sale una pieza al pintar su página aquí mismo: `visible`, `vacia` (sale su caja, sin nada) o `no_sale`. */
@@ -566,7 +660,7 @@ function digi_pw_sweep_one( $name, $kind ) {
 	}
 	// 2. Crearlo con sus valores de fábrica; deshacer deja la página idéntica.
 	$post  = digi_pw_page( $name, $kind );
-	$zero  = wp_json_encode( digi_pw_tree( $post ) );
+	$zero  = digi_pw_json( $post );
 	$place = 'empty' === $kind ? array() : array( 'after' => 'pwh0001' );
 	$add   = digi_pw_call( array( 'action' => 'add', 'post_id' => $post, 'widget_type' => $name ) + ( $place ? array( 'place' => $place ) : array() ) );
 	if ( is_wp_error( $add ) ) {
@@ -574,8 +668,8 @@ function digi_pw_sweep_one( $name, $kind ) {
 		return array( 'fail' => 'crear: ' . digi_pw_err( $add ), 'needs' => 0 === strpos( digi_pw_err( $add ), 'needs:' ) ) + $row;
 	}
 	$undo = digi_pw_call( array( 'action' => 'undo', 'change_id' => (string) $add['change_id'] ) );
-	if ( is_wp_error( $undo ) || wp_json_encode( digi_pw_tree( $post ) ) !== $zero ) {
-		return array( 'fail' => 'deshacer el alta: ' . ( is_wp_error( $undo ) ? digi_pw_err( $undo ) : 'la página no quedó idéntica' ), 'post' => $post, 'antes' => $zero, 'despues' => wp_json_encode( digi_pw_tree( $post ) ) ) + $row;
+	if ( is_wp_error( $undo ) || digi_pw_json( $post ) !== $zero ) {
+		return array( 'fail' => 'deshacer el alta: ' . ( is_wp_error( $undo ) ? digi_pw_err( $undo ) : 'la página no quedó idéntica' ), 'post' => $post, 'antes' => $zero, 'despues' => digi_pw_json( $post ) ) + $row;
 	}
 	$add = digi_pw_call( array( 'action' => 'add', 'post_id' => $post, 'widget_type' => $name ) + ( $place ? array( 'place' => $place ) : array() ) );
 	if ( is_wp_error( $add ) ) {
@@ -585,7 +679,7 @@ function digi_pw_sweep_one( $name, $kind ) {
 	$row['post']  = $post;
 	$row['el']    = $el;
 	$row['avisos'] = array_values( (array) ( $add['avisos'] ?? array() ) );
-	$one          = wp_json_encode( digi_pw_tree( $post ) );
+	$one          = digi_pw_json( $post );
 	$node         = digi_pw_find( digi_pw_tree( $post ), $el );
 	$row['dentro'] = count( (array) ( $node['elements'] ?? array() ) );
 	$row['de_fabrica'] = digi_pw_shows( $post, $el );
@@ -625,9 +719,9 @@ function digi_pw_sweep_one( $name, $kind ) {
 			return array( 'fail' => 'configurar: no quedó guardado ' . implode( ', ', $lost ) ) + $row;
 		}
 		$row['avisos'] = array_values( array_unique( array_merge( $row['avisos'], (array) ( $done['avisos'] ?? array() ) ) ) );
-		$two           = wp_json_encode( digi_pw_tree( $post ) );
+		$two           = digi_pw_json( $post );
 		$undo          = digi_pw_call( array( 'action' => 'undo', 'change_id' => (string) $done['change_id'] ) );
-		if ( is_wp_error( $undo ) || wp_json_encode( digi_pw_tree( $post ) ) !== $one ) {
+		if ( is_wp_error( $undo ) || digi_pw_json( $post ) !== $one ) {
 			$was = (array) ( digi_pw_find( (array) json_decode( $one, true ), $el )['settings'] ?? array() );
 			$now = (array) ( digi_pw_find( digi_pw_tree( $post ), $el )['settings'] ?? array() );
 			$dif = array();
@@ -639,7 +733,7 @@ function digi_pw_sweep_one( $name, $kind ) {
 			return array( 'fail' => 'deshacer los ajustes: ' . ( is_wp_error( $undo ) ? digi_pw_err( $undo ) : 'la página no quedó idéntica (' . ( $dif ? implode( ', ', array_keys( $dif ) ) : 'los mismos ajustes, en otro orden' ) . ')' ), 'dif' => $dif, 'resultado' => is_wp_error( $undo ) ? null : $undo ) + $row;
 		}
 		$again = digi_pw_call( array( 'action' => 'configure', 'post_id' => $post, 'element_id' => $el, 'settings' => $wanted ) );
-		if ( is_wp_error( $again ) || wp_json_encode( digi_pw_tree( $post ) ) !== $two ) {
+		if ( is_wp_error( $again ) || digi_pw_json( $post ) !== $two ) {
 			return array( 'fail' => 'configurar otra vez: ' . ( is_wp_error( $again ) ? digi_pw_err( $again ) : 'no quedó igual que la primera' ) ) + $row;
 		}
 	}
@@ -653,7 +747,7 @@ function digi_pw_sweep_one( $name, $kind ) {
 		return array( 'fail' => 'mover: ' . digi_pw_err( $mov ) ) + $row;
 	}
 	$rem = digi_pw_call( array( 'action' => 'remove', 'post_id' => $post, 'element_id' => (string) $dup['element_id'] ), $row['two_step'] );
-	if ( is_wp_error( $rem ) || ( $wanted ? $two : $one ) !== wp_json_encode( digi_pw_tree( $post ) ) ) {
+	if ( is_wp_error( $rem ) || ( $wanted ? $two : $one ) !== digi_pw_json( $post ) ) {
 		return array( 'fail' => 'quitar la copia: ' . ( is_wp_error( $rem ) ? digi_pw_err( $rem ) : 'la página no quedó como antes de duplicar' ) ) + $row;
 	}
 	// 5. Publicar: la página pública la pide el conductor.
@@ -672,24 +766,35 @@ function digi_pw_sweep_one( $name, $kind ) {
  * hay widgets que sólo sirven ahí. '' no cambia nada (una página corriente).
  */
 function digi_pw_context( $ctx ) {
-	global $wp_query, $wp_the_query, $post, $product;
+	global $wp_query, $wp_the_query, $post, $product, $wp;
+	$shop = (int) get_option( 'digi_pw_product' );
+	$_COOKIE['woocommerce_recently_viewed'] = (string) $shop;
 	$args = array(
-		'producto' => array( 'post_type' => 'product', 'posts_per_page' => 1, 'orderby' => 'ID', 'order' => 'ASC' ),
-		'tienda'   => array( 'post_type' => 'product', 'posts_per_page' => 12 ),
-		'entrada'  => array( 'post_type' => 'post', 'posts_per_page' => 1, 'orderby' => 'comment_count', 'order' => 'DESC' ),
-		'blog'     => array( 'post_type' => 'post', 'category_name' => 'consejos', 'posts_per_page' => 10 ),
+		'producto'  => array( 'p' => $shop, 'post_type' => 'product' ),
+		'variantes' => array( 'name' => 'pintura', 'post_type' => 'product' ),
+		'tienda'    => array( 'post_type' => 'product', 'posts_per_page' => 12 ),
+		'categoria' => array( 'post_type' => 'product', 'product_cat' => 'herramienta-manual', 'posts_per_page' => 12 ),
+		'marca'     => array( 'post_type' => 'product', 'product_brand' => 'marca-de-prueba', 'posts_per_page' => 12 ),
+		'entrada'   => array( 'p' => (int) ( get_posts( array( 'post_type' => 'post', 'posts_per_page' => 1, 'orderby' => 'comment_count', 'order' => 'DESC', 'fields' => 'ids' ) )[0] ?? 0 ) ),
+		'blog'      => array( 'post_type' => 'post', 'category_name' => 'consejos', 'posts_per_page' => 10 ),
 	);
+	if ( 'pedido' === $ctx && function_exists( 'wc_get_order' ) && wc_get_order( (int) get_option( 'digi_pw_order' ) ) ) {
+		$order                            = wc_get_order( (int) get_option( 'digi_pw_order' ) );
+		$wp->query_vars['order-received'] = $order->get_id();
+		$_GET['key']                      = $order->get_order_key();
+		return;
+	}
 	if ( ! isset( $args[ $ctx ] ) ) {
 		return;
 	}
-	if ( in_array( $ctx, array( 'producto', 'entrada' ), true ) ) {
-		$ids  = get_posts( $args[ $ctx ] + array( 'fields' => 'ids' ) );
-		$args = 'producto' === $ctx ? array( 'p' => $ids[0] ?? 0, 'post_type' => 'product' ) : array( 'p' => $ids[0] ?? 0 );
-	} else {
-		$args = $args[ $ctx ];
+	if ( 'categoria' === $ctx ) {
+		// Con un filtro puesto: hay widgets que sólo sirven para quitarlo.
+		$_GET['min_price'] = '1';
 	}
-	$wp_query     = new WP_Query( $args ); // phpcs:ignore
+	// La consulta principal de la página, como la hace WordPress (WooCommerce sólo atiende la principal).
+	$wp_query     = new WP_Query(); // phpcs:ignore
 	$wp_the_query = $wp_query; // phpcs:ignore
+	$wp_query->query( $args[ $ctx ] );
 	if ( $wp_query->have_posts() ) {
 		$post = $wp_query->posts[0]; // phpcs:ignore
 		setup_postdata( $post );
@@ -707,6 +812,16 @@ function digi_pw_content( $name, array $controls, $image ) {
 	$known = array(
 		'video' => array( 'youtube_url' => 'https://www.youtube.com/watch?v=XHOmBV4js_E' ),
 		'audio' => array( 'link' => array( 'url' => 'https://soundcloud.com/ejemplo/prueba' ) ),
+		'digitalisimo-loop-meta-filter' => array( 'selected_element' => 'pwl0001', 'meta_key' => '__custom', 'meta_key_custom' => 'dificultad', 'options' => array( array( 'value' => 'facil', 'label' => 'Fácil' ) ) ),
+		'digitalisimo-store-onepage'    => array( 'products' => array( (string) get_option( 'digi_pw_product' ) ) ),
+		'wp-widget-media_image'         => array( 'wp' => array( 'attachment_id' => $image, 'url' => $media, 'size' => 'full' ) ),
+		'wp-widget-media_gallery'       => array( 'wp' => array( 'ids' => array( $image ) ) ),
+		'wp-widget-media_video'         => array( 'wp' => array( 'url' => 'https://www.youtube.com/watch?v=XHOmBV4js_E' ) ),
+		'wp-widget-media_audio'         => array( 'wp' => array( 'attachment_id' => (int) get_option( 'digi_pw_mp3' ) ) ),
+		'wp-widget-rss'                 => array( 'wp' => array( 'url' => 'https://example.com/feed', 'items' => 3 ) ),
+		'wp-widget-nav_menu'            => array( 'wp' => array( 'nav_menu' => (int) ( wp_get_nav_menu_object( 'Principal' )->term_id ?? 0 ) ) ),
+		'wp-widget-block'               => array( 'wp' => array( 'content' => '<p>Texto de prueba</p>' ) ),
+		'wp-widget-woocommerce_layered_nav' => array( 'wp' => array( 'title' => 'Color', 'attribute' => 'color', 'display_type' => 'list', 'query_type' => 'and' ) ),
 	);
 	if ( isset( $known[ $name ] ) ) {
 		return $known[ $name ];
@@ -735,6 +850,9 @@ function digi_pw_content( $name, array $controls, $image ) {
 		if ( 'url' === $type ) {
 			return array( 'url' => $file );
 		}
+		if ( 'icons' === $type ) {
+			return array( 'value' => 'fas fa-star', 'library' => 'fa-solid' );
+		}
 		if ( in_array( $type, array( 'text', 'textarea', 'wysiwyg' ), true ) && preg_match( '/(video|audio|link|url|title|name|content|text)$/', $key ) ) {
 			return preg_match( '/(video|audio|link|url)$/', $key ) ? $file : 'Texto de prueba';
 		}
@@ -747,6 +865,30 @@ function digi_pw_content( $name, array $controls, $image ) {
 	$out = array();
 	foreach ( $S::rows( $controls ) as $key => $c ) {
 		if ( 'content' !== (string) ( $c['tab'] ?? 'content' ) || preg_match( '/^(_|digitalisimo_|element_pack_|css|custom)/', (string) $key ) || ! Digitalisimo_AI_Classic_Content::visible( $c, $base, $controls ) ) {
+			continue;
+		}
+		$options = array_map( 'strval', array_keys( $S::options( $c ) ) );
+		if ( 'selected_element' === $key ) {
+			$out[ $key ] = 'pwl0001';
+			continue;
+		}
+		if ( 'taxonomy' === $key && ! $options ) {
+			$out[ $key ] = 'category';
+			continue;
+		}
+		if ( preg_match( '/place_id$/', (string) $key ) ) {
+			$out[ $key ] = 'ChIJN1t_tDeuEmsRUsoyG83frY4';
+			continue;
+		}
+		if ( preg_match( '/post_type$/', (string) $key ) && in_array( 'post', $options, true ) ) {
+			$out[ $key ] = 'post';
+			continue;
+		}
+		if ( 'attribute' === $key && in_array( 'pa_color', $options, true ) ) {
+			$out[ $key ] = 'pa_color';
+			continue;
+		}
+		if ( preg_match( '/include|exclude|order|pagination/', (string) $key ) ) {
 			continue;
 		}
 		if ( preg_match( '/template(_id)?$/', (string) $key ) ) {
@@ -792,6 +934,13 @@ function digi_pw_in_place( WP_REST_Request $r ) {
 			$widget   = \Elementor\Plugin::$instance->widgets_manager->get_widget_types( $name );
 			$settings = $r->get_param( 'fabrica' ) ? array() : digi_pw_content( (string) $name, $S::controls( $widget ), digi_pw_image() );
 			$post     = digi_pw_page( $name, 'container' );
+			if ( preg_match( '/filter|per-page|loop-search/', (string) $name ) ) {
+				// Los que filtran un listado lo necesitan en la misma página.
+				$doc = \Elementor\Plugin::$instance->documents->get( $post, false );
+				$all = $doc->get_elements_data();
+				$all[0]['elements'][] = array( 'id' => 'pwl0001', 'elType' => 'widget', 'widgetType' => 'loop-grid', 'settings' => array( 'template_id' => (string) get_option( 'digi_pw_loop' ) ), 'elements' => array(), 'isInner' => false );
+				$doc->save( array( 'elements' => $all ) );
+			}
 			$in       = array( 'action' => 'add', 'post_id' => $post, 'widget_type' => $name, 'place' => array( 'after' => 'pwh0001' ) );
 			$add      = digi_pw_call( $in + ( $settings ? array( 'settings' => $settings ) : array() ) );
 			if ( is_wp_error( $add ) ) {
