@@ -378,35 +378,35 @@ if ( modes.includes( 'barrido' ) ) {
 	// persona les pondría y, si hace falta, pintados donde van (ficha de producto, tienda, entrada, blog). Se dice aparte.
 	const places = { '': 'página corriente', producto: 'ficha de producto', variantes: 'ficha de un producto con variantes', tienda: 'archivo de la tienda', categoria: 'categoría de la tienda, filtrada', marca: 'página de una marca', pedido: 'pedido recibido', entrada: 'entrada', blog: 'archivo del blog' };
 	const blank = rows.filter( ( row ) => ! row.niega && ( /^no pinta nada/.test( row.fail || '' ) || ( ! row.fail && row.empty ) ) );
+	// Todos los lugares en una sola petición (aquí cada arranque de WordPress cuesta segundos); si se cae, una por una.
 	const drawn = async ( list ) => {
-		for ( const ctx of Object.keys( places ) ) {
-			let left = list.filter( ( row ) => row.p2 && ! row.lugar );
-			// Primero juntas; si la petición se cae (memoria), una por una.
-			const groups = [ left ];
-			while ( groups.length ) {
-				left = groups.shift();
-				if ( ! left.length ) {
-					continue;
+		const groups = [ list.filter( ( row ) => row.p2 && ! row.lugar ) ];
+		while ( groups.length ) {
+			const left = groups.shift();
+			if ( ! left.length ) {
+				continue;
+			}
+			const got = await page( `/?digi_pw_pages=${ left.map( ( row ) => row.p2.post ).join( ',' ) }&ctx=${ Object.keys( places ).join( ',' ) }&t=${ token }`, '__lugar__' );
+			if ( got.status !== 200 || ! got.html.includes( '<!--digi-pw:end-->' ) ) {
+				if ( left.length > 1 ) {
+					groups.push( ...left.map( ( row ) => [ row ] ) );
+				} else {
+					left[ 0 ].lugar_error = `la petición no llegó entera (${ got.status })`;
 				}
-				const got = await page( `/?digi_pw_pages=${ left.map( ( row ) => row.p2.post ).join( ',' ) }&ctx=${ ctx }&t=${ token }`, '__lugar__' );
-				if ( got.status !== 200 || ! got.html.includes( '<!--digi-pw:end-->' ) ) {
-					if ( left.length > 1 ) {
-						groups.push( ...left.map( ( row ) => [ row ] ) );
-					} else {
-						left[ 0 ].lugar_error = `${ places[ ctx ] }: la petición no llegó entera (${ got.status })`;
-					}
-					continue;
-				}
-				for ( const row of left ) {
-					const from = got.html.indexOf( `<!--digi-pw:${ row.p2.post }-->` );
+				continue;
+			}
+			for ( const row of left ) {
+				for ( const ctx of Object.keys( places ) ) {
+					const from = got.html.indexOf( `<!--digi-pw:${ row.p2.post }:${ ctx }-->` );
 					const probe = { el: row.p2.el };
 					look( probe, from >= 0 ? got.html.slice( from, got.html.indexOf( '<!--digi-pw:', from + 10 ) ) : '' );
 					if ( ! probe.fail && ! probe.empty ) {
 						row.lugar = places[ ctx ];
+						break;
 					} else if ( ! probe.fail ) {
 						row.caja = row.caja || places[ ctx ];
-					} else if ( ! /^no pinta nada/.test( probe.fail || 'no pinta nada' ) ) {
-						row.lugar_error = probe.fail;
+					} else if ( ! /^no pinta nada/.test( probe.fail ) ) {
+						row.lugar_error = `${ places[ ctx ] }: ${ probe.fail }`;
 					}
 				}
 			}

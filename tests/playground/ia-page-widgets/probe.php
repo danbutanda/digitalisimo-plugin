@@ -195,16 +195,19 @@ add_action(
 		echo '</head><body>';
 		foreach ( array_filter( array_map( 'intval', explode( ',', (string) $_GET['digi_pw_pages'] ) ) ) as $id ) { // phpcs:ignore
 			$GLOBALS['digi_pw_front'] = $id;
-			echo "\n<!--digi-pw:" . $id . "-->\n";
-			$level = ob_get_level();
-			try {
-				digi_pw_context( (string) ( $_GET['ctx'] ?? '' ) ); // phpcs:ignore
-				echo \Elementor\Plugin::$instance->frontend->get_builder_content_for_display( $id ); // phpcs:ignore
-			} catch ( \Throwable $e ) {
-				while ( ob_get_level() > $level ) {
-					ob_end_clean();
+			// `ctx=,producto,tienda`: la misma página pintada en cada uno de esos lugares, en una sola petición.
+			foreach ( explode( ',', (string) ( $_GET['ctx'] ?? '' ) ) as $ctx ) { // phpcs:ignore
+				echo "\n<!--digi-pw:" . $id . ( isset( $_GET['ctx'] ) ? ':' . esc_html( $ctx ) : '' ) . "-->\n"; // phpcs:ignore
+				$level = ob_get_level();
+				try {
+					digi_pw_context( $ctx );
+					echo \Elementor\Plugin::$instance->frontend->get_builder_content_for_display( $id ); // phpcs:ignore
+				} catch ( \Throwable $e ) {
+					while ( ob_get_level() > $level ) {
+						ob_end_clean();
+					}
+					echo '<!--digi-pw-error:' . esc_html( get_class( $e ) . ': ' . $e->getMessage() . ' @ ' . basename( $e->getFile() ) . ':' . $e->getLine() ) . '-->';
 				}
-				echo '<!--digi-pw-error:' . esc_html( get_class( $e ) . ': ' . $e->getMessage() . ' @ ' . basename( $e->getFile() ) . ':' . $e->getLine() ) . '-->';
 			}
 		}
 		$GLOBALS['digi_pw_front'] = 0;
@@ -782,7 +785,11 @@ function digi_pw_context( $ctx ) {
 	global $wp_query, $wp_the_query, $post, $product, $wp;
 	$shop = (int) get_option( 'digi_pw_product' );
 	$_COOKIE['woocommerce_recently_viewed'] = (string) $shop;
+	unset( $wp->query_vars['order-received'], $_GET['key'], $_GET['min_price'] );
+	$product = null; // phpcs:ignore
 	$args = array(
+		// La de ejemplo de WordPress, no la propia: el constructor no pinta una página dentro de sí misma.
+		''          => array( 'page_id' => 2 ),
 		'producto'  => array( 'p' => $shop, 'post_type' => 'product' ),
 		'variantes' => array( 'name' => 'pintura', 'post_type' => 'product' ),
 		'tienda'    => array( 'post_type' => 'product', 'posts_per_page' => 12 ),
