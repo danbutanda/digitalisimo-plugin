@@ -56,7 +56,7 @@ function get_main_site_id() { return 1; }
 function is_main_site( $id = null ) { return 1 === (int) $id; }
 function get_current_blog_id() { return $GLOBALS['blog']; }
 function switch_to_blog( $id ) { $GLOBALS['blog_stack'][] = $GLOBALS['blog']; $GLOBALS['blog'] = (int) $id; return true; }
-function restore_current_blog() { $GLOBALS['blog'] = array_pop( $GLOBALS['blog_stack'] ); return true; }
+function restore_current_blog() { if ( ! empty( $GLOBALS['_wp_switched_stack'] ) ) array_pop( $GLOBALS['_wp_switched_stack'] ); $GLOBALS['blog'] = array_pop( $GLOBALS['blog_stack'] ); return true; }
 $GLOBALS['blog']  = 1;
 $site = function ( $id, $path, $extra = array() ) { return (object) array_merge( array( 'blog_id' => (string) $id, 'site_id' => '1', 'domain' => 'red.test', 'path' => $path, 'registered' => '2026-0' . $id . '-10 08:00:00', 'last_updated' => '2026-11-0' . $id . ' 09:00:00', 'public' => '1', 'archived' => '0', 'mature' => '0', 'spam' => '0', 'deleted' => '0' ), $extra ); };
 $GLOBALS['sites'] = array( 1 => $site( 1, '/' ), 2 => $site( 2, '/tienda/' ), 3 => $site( 3, '/blog/', array( 'archived' => '1' ) ), 4 => $site( 4, '/viejo/' ) );
@@ -118,8 +118,8 @@ function clean_user_cache( $u ) {}
 $GLOBALS['hidden'] = function ( $blog ) { $s = $GLOBALS['sites'][ (int) $blog ]; return '1' === $s->archived || '1' === $s->deleted || '1' === $s->spam; };
 function get_blogs_of_user( $id, $all = false ) { $pre = apply_filters( 'pre_get_blogs_of_user', null, $id, $all ); if ( null !== $pre ) return $pre; $out = array(); foreach ( $GLOBALS['members'] as $blog => $ids ) if ( in_array( (int) $id, $ids, true ) && isset( $GLOBALS['sites'][ $blog ] ) && ( $all || ! $GLOBALS['hidden']( $blog ) ) ) { $s = $GLOBALS['sites'][ $blog ]; $out[ $blog ] = (object) array( 'userblog_id' => $blog, 'blogname' => $GLOBALS['blog_options'][ $blog ]['blogname'], 'domain' => $s->domain, 'path' => $s->path, 'archived' => $s->archived, 'spam' => $s->spam, 'deleted' => $s->deleted ); } return $out; }
 function is_user_member_of_blog( $user, $blog ) { return in_array( (int) $user, $GLOBALS['members'][ (int) $blog ] ?? array(), true ) && ! $GLOBALS['hidden']( $blog ); }
-function remove_user_from_blog( $user, $blog = 0, $reassign = 0 ) { if ( ! empty( $GLOBALS['remove_fails'][ $blog ] ) ) return new WP_Error( 'user_does_not_exist', 'x' ); if ( $reassign ) { $GLOBALS['authored'][ (int) $reassign ][ $blog ] = ( $GLOBALS['authored'][ (int) $reassign ][ $blog ] ?? 0 ) + ( $GLOBALS['authored'][ (int) $user ][ $blog ] ?? 0 ); unset( $GLOBALS['authored'][ (int) $user ][ $blog ] ); } $GLOBALS['removed'][] = array( (int) $user, (int) $blog, (int) $reassign ); $GLOBALS['members'][ $blog ] = array_values( array_diff( $GLOBALS['members'][ $blog ], array( (int) $user ) ) ); return true; }
-function wpmu_delete_user( $id ) { $GLOBALS['delete_calls'][] = array( 'user', (int) $id ); if ( ! empty( $GLOBALS['delete_fails'] ) ) return false; foreach ( get_blogs_of_user( $id ) as $b => $blog ) unset( $GLOBALS['authored'][ (int) $id ][ $b ] ); unset( $GLOBALS['net_users'][ (int) $id ] ); foreach ( $GLOBALS['members'] as $b => $ids ) $GLOBALS['members'][ $b ] = array_values( array_diff( $ids, array( (int) $id ) ) ); return true; }
+function remove_user_from_blog( $user, $blog = 0, $reassign = 0 ) { if ( ! empty( $GLOBALS['remove_breaks'][ $blog ] ) ) { $GLOBALS['_wp_switched_stack'][] = 1; throw new RuntimeException( 'un complemento falló' ); } if ( ! empty( $GLOBALS['remove_fails'][ $blog ] ) ) return new WP_Error( 'user_does_not_exist', 'x' ); if ( $reassign ) { $GLOBALS['authored'][ (int) $reassign ][ $blog ] = ( $GLOBALS['authored'][ (int) $reassign ][ $blog ] ?? 0 ) + ( $GLOBALS['authored'][ (int) $user ][ $blog ] ?? 0 ); unset( $GLOBALS['authored'][ (int) $user ][ $blog ] ); } $GLOBALS['removed'][] = array( (int) $user, (int) $blog, (int) $reassign ); $GLOBALS['members'][ $blog ] = array_values( array_diff( $GLOBALS['members'][ $blog ], array( (int) $user ) ) ); return true; }
+function wpmu_delete_user( $id ) { if ( ! empty( $GLOBALS['delete_breaks'] ) ) throw new RuntimeException( 'un complemento falló' ); $GLOBALS['delete_calls'][] = array( 'user', (int) $id ); if ( ! empty( $GLOBALS['delete_fails'] ) ) return false; foreach ( get_blogs_of_user( $id ) as $b => $blog ) unset( $GLOBALS['authored'][ (int) $id ][ $b ] ); unset( $GLOBALS['net_users'][ (int) $id ] ); foreach ( $GLOBALS['members'] as $b => $ids ) $GLOBALS['members'][ $b ] = array_values( array_diff( $ids, array( (int) $id ) ) ); return true; }
 
 /* ---------------- Crear un sitio ---------------- */
 function get_subdirectory_reserved_names() { return array( 'page', 'comments', 'blog', 'files', 'feed', 'wp-admin', 'wp-content', 'wp-includes', 'wp-json', 'embed' ); }
@@ -350,7 +350,7 @@ check( 'red.test/cafe' === ( t_sent()['datos']['sitio']['direccion'] ?? '' ) && 
 $reset();
 $ev   = t_ask( $NAME, array( 'action' => 'site_create', 'address' => 'notas', 'title' => 'Notas', 'admin' => 'Caro Autora' ) );
 $card = t_card( $ev );
-check( $card && false !== strpos( $card['text'], 'Lo va a administrar «Caro Autora» (su usuario es caro), que ya tiene cuenta: le llega el correo de bienvenida del sitio.' ) && false === strpos( $card['text'], 'idioma' ), 'R6: con alguien que ya tiene cuenta no se crea otra: ' . ( $card['text'] ?? t_error( $ev ) ) );
+check( $card && false !== strpos( $card['text'], 'Lo va a administrar «Caro Autora» (su usuario es caro y su correo, caro@red.test), que ya tiene cuenta: le llega el correo de bienvenida del sitio.' ) && false === strpos( $card['text'], 'idioma' ), 'R6: con alguien que ya tiene cuenta no se crea otra: ' . ( $card['text'] ?? t_error( $ev ) ) );
 $count = count( $GLOBALS['net_users'] );
 $step  = t_yes( $ev );
 check( 'ok' === ( $step['status'] ?? '' ) && $count === count( $GLOBALS['net_users'] ) && 5 === ( $GLOBALS['create_calls'][0][3] ?? 0 ) && array( 'public' => 1 ) === ( $GLOBALS['create_calls'][0][4] ?? null ) && ! in_array( 'choose_password', array_column( $GLOBALS['mails'], 0 ), true ), 'R6: el sitio queda a su nombre y no sale correo de contraseña: ' . t_json( $GLOBALS['mails'] ) );
@@ -386,13 +386,13 @@ unset( $GLOBALS['blog_fails'] );
 $reset();
 $ev   = t_ask( $NAME, array( 'action' => 'user_super', 'user' => 'Caro Autora', 'grant' => true ), 'haz a Caro administradora de la red' );
 $card = t_card( $ev );
-check( $card && true === $card['ack'] && true === $card['undo'] && 'Voy a hacer a «Caro Autora» (su usuario es caro y su correo, c***@red.test) administrador de toda la red: va a poder hacer todo en todos los sitios, también crear y borrar sitios, cuentas, complementos y temas.' === $card['text'] && in_array( array( 'Usuario', 'caro' ), $card['details'], true ) && in_array( array( 'Correo', 'caro@red.test' ), $card['details'], true ) && 'Sí, que «Caro Autora» (su usuario es caro y su correo, caro@red.test) administre toda la red.' === $card['ack_label'], 'R7: dar la administración de la red pide casilla y dice quién es: ' . t_json( $card ?: t_of( $ev, 'tool' ) ) );
+check( $card && true === $card['ack'] && true === $card['undo'] && 'Voy a hacer a «Caro Autora» (su usuario es caro y su correo, caro@red.test) administrador de toda la red: va a poder hacer todo en todos los sitios, también crear y borrar sitios, cuentas, complementos y temas.' === $card['text'] && in_array( array( 'Usuario', 'caro' ), $card['details'], true ) && in_array( array( 'Correo', 'caro@red.test' ), $card['details'], true ) && 'Sí, que «Caro Autora» (su usuario es caro y su correo, caro@red.test) administre toda la red.' === $card['ack_label'], 'R7: dar la administración de la red pide casilla y dice quién es: ' . t_json( $card ?: t_of( $ev, 'tool' ) ) );
 check( $unchecked( $ev ) && ! is_super_admin( 5 ), 'R7: SIN marcar la casilla no se le da nada' );
 $step = t_yes( $ev );
 check( 'ok' === ( $step['status'] ?? '' ) && is_super_admin( 5 ) && array( 'ana', 'beto', 'caro' ) === $net( 'site_admins' ), 'R7: con la casilla, administra la red: ' . t_json( $step ) );
 $ev   = t_ask( $NAME, array( 'action' => 'undo' ), 'deshaz eso' );
 $card = t_card( $ev );
-check( $card && true === $card['ack'] && false !== strpos( $card['text'], 'Voy a quitarle a «Caro Autora» (su usuario es caro) la administración de la red' ), 'R7: deshacer también pide casilla (quita permisos): ' . t_json( $card ?: t_of( $ev, 'tool' ) ) );
+check( $card && true === $card['ack'] && false !== strpos( $card['text'], 'Voy a quitarle a «Caro Autora» (su usuario es caro y su correo, caro@red.test) la administración de la red' ), 'R7: deshacer también pide casilla (quita permisos): ' . t_json( $card ?: t_of( $ev, 'tool' ) ) );
 $step = t_yes( $ev );
 check( 'ok' === ( $step['status'] ?? '' ) && ! is_super_admin( 5 ) && array( 'ana', 'beto' ) === $net( 'site_admins' ), 'R7: deshacer la deja como estaba: ' . t_json( $step ) );
 foreach ( array(
@@ -437,7 +437,7 @@ $GLOBALS['members'][4] = array( 5, 2 );
 $ev   = t_ask( $NAME, array( 'action' => 'user_delete', 'user' => 'caro@red.test', 'content' => 'delete' ), 'borra la cuenta de Caro' );
 $card = t_card( $ev );
 $mine = array_values( array_filter( $GLOBALS['members'], function ( $ids ) { return in_array( 5, $ids, true ); } ) );
-check( $card && true === $card['ack'] && false === $card['undo'] && 'Borrar una cuenta no se puede deshacer.' === $card['final'] && 'Sí, entiendo que la cuenta de «Caro Autora» (su usuario es caro) se borra para siempre.' === $card['ack_label'] && 0 === strpos( $card['text'], 'Voy a borrar la cuenta de «Caro Autora» (su usuario es caro) de toda la red: ya no va a poder entrar a ningún sitio. Está en ' . count( $mine ) . ' sitios: ' ) && false !== strpos( $card['text'], 'se borran con la cuenta (las entradas y las páginas van a la papelera de su sitio).' ), 'R8: borrar una cuenta pide casilla y dice dónde está y qué pasa con su contenido: ' . t_json( $card ?: t_of( $ev, 'tool' ) ) );
+check( $card && true === $card['ack'] && false === $card['undo'] && 'Borrar una cuenta no se puede deshacer.' === $card['final'] && 'Sí, entiendo que la cuenta de «Caro Autora» (su usuario es caro y su correo, caro@red.test) se borra para siempre.' === $card['ack_label'] && 0 === strpos( $card['text'], 'Voy a borrar la cuenta de «Caro Autora» (su usuario es caro y su correo, caro@red.test) de toda la red: ya no va a poder entrar a ningún sitio. Está en ' . count( $mine ) . ' sitios: ' ) && false !== strpos( $card['text'], 'se borran con la cuenta (las entradas y las páginas van a la papelera de su sitio).' ), 'R8: borrar una cuenta pide casilla y dice dónde está y qué pasa con su contenido: ' . t_json( $card ?: t_of( $ev, 'tool' ) ) );
 check( $card && in_array( array( 'Usuario', 'caro' ), $card['details'], true ) && in_array( array( 'Correo', 'caro@red.test' ), $card['details'], true ) && in_array( array( 'Cuenta creada', '2025-03-05' ), $card['details'], true ) && in_array( array( 'Sitio', 'red.test/viejo («Sitio Viejo»): 2 contenidos' ), $card['details'], true ), 'R8: los detalles dicen quién es y cada sitio con su contenido: ' . t_json( $card['details'] ?? null ) );
 check( $unchecked( $ev ) && array() === $GLOBALS['delete_calls'] && isset( $GLOBALS['net_users'][5] ), 'R8: SIN marcar la casilla no se borra nada' );
 $ev2 = t_ask( $NAME, array( 'action' => 'user_delete', 'user' => 'caro', 'content' => 'reassign', 'to' => 'Sus Suscrita' ) );
@@ -457,7 +457,7 @@ foreach ( array(
 foreach ( $GLOBALS['members'] as $blog => $ids ) if ( 4 !== $blog ) $GLOBALS['members'][ $blog ] = array_values( array_diff( $ids, array( 5 ) ) );
 $ev   = t_ask( $NAME, array( 'action' => 'user_delete', 'user' => 'caro', 'content' => 'reassign', 'to' => 'eli' ) );
 $card = t_card( $ev );
-check( $card && false !== strpos( $card['text'], 'Está en un sitio: red.test/viejo («Sitio Viejo»), y tiene 2 contenidos a su nombre: pasan a «Eli Editora» (su usuario es eli) en cada sitio.' ), 'R8: reasignar dice a quién pasa: ' . ( $card['text'] ?? t_error( $ev ) ) );
+check( $card && false !== strpos( $card['text'], 'Está en un sitio: red.test/viejo («Sitio Viejo»), y tiene 2 contenidos a su nombre: pasan a «Eli Editora» (su usuario es eli y su correo, eli@red.test) en cada sitio.' ), 'R8: reasignar dice a quién pasa: ' . ( $card['text'] ?? t_error( $ev ) ) );
 $step = t_yes( $ev );
 check( 'ok' === ( $step['status'] ?? '' ) && array( array( 5, 4, 2 ) ) === $GLOBALS['removed'] && array( array( 'user', 5 ) ) === $GLOBALS['delete_calls'] && ! isset( $GLOBALS['net_users'][5] ), 'R8: con la casilla, su contenido pasa en cada sitio y la cuenta se borra: ' . t_json( $step ) . t_json( $GLOBALS['removed'] ) );
 $reset();
@@ -471,7 +471,7 @@ unset( $GLOBALS['delete_fails'] );
 $reset();
 $ev   = t_ask( $NAME, array( 'action' => 'user_spam', 'user' => 'sus', 'spam' => true ) );
 $card = t_card( $ev );
-check( $card && 'destructive' === $card['kind'] && true === $card['undo'] && empty( $card['ack'] ) && 'Voy a marcar la cuenta de «Sus Suscrita» (su usuario es sus) como spam en la red: ya no va a poder entrar a ningún sitio. Su contenido no se borra.' === $card['text'] && in_array( array( 'Usuario', 'sus' ), $card['details'], true ), 'R9: marcar como spam es un cambio importante con deshacer, y dice de quién es la cuenta: ' . t_json( $card ?: t_of( $ev, 'tool' ) ) );
+check( $card && 'destructive' === $card['kind'] && true === $card['undo'] && empty( $card['ack'] ) && 'Voy a marcar la cuenta de «Sus Suscrita» (su usuario es sus y su correo, sus@red.test) como spam en la red: ya no va a poder entrar a ningún sitio. Su contenido no se borra.' === $card['text'] && in_array( array( 'Usuario', 'sus' ), $card['details'], true ), 'R9: marcar como spam es un cambio importante con deshacer, y dice de quién es la cuenta: ' . t_json( $card ?: t_of( $ev, 'tool' ) ) );
 check( '0' === $GLOBALS['net_users'][3]['spam'], 'R9: antes de «Sí» no cambia' );
 $step = t_yes( $ev );
 check( 'ok' === ( $step['status'] ?? '' ) && '1' === $GLOBALS['net_users'][3]['spam'], 'R9: con «Sí» queda marcada: ' . t_json( $step ) );
@@ -592,7 +592,7 @@ $ev = t_ask( $NAME, array( 'action' => 'settings_update', 'set' => array( 'admin
 check( ! t_card( $ev ) && false !== strpos( t_error( $ev ), 'ya está pendiente' ), 'R12: pedir el mismo otra vez no manda otro mensaje' );
 $ev   = t_ask( $NAME, array( 'action' => 'undo' ) );
 $card = t_card( $ev );
-check( $card && false !== strpos( $card['text'], 'cancelo el cambio del correo de administración de la red a n***@red.test que estaba pendiente de confirmar' ), 'R12: deshacer cancela el pendiente: ' . t_json( $card ?: t_of( $ev, 'tool' ) ) );
+check( $card && false !== strpos( $card['text'], 'cancelo el cambio del correo de administración de la red a nueva@red.test que estaba pendiente de confirmar' ), 'R12: deshacer cancela el pendiente: ' . t_json( $card ?: t_of( $ev, 'tool' ) ) );
 $step = t_yes( $ev );
 check( 'ok' === ( $step['status'] ?? '' ) && null === $net( 'network_admin_hash' ) && null === $net( 'new_admin_email' ) && 'ana@red.test' === $net( 'admin_email' ), 'R12: y queda sin pendiente: ' . t_json( $step ) . t_json( $GLOBALS['site_options'] ) );
 $ev = t_ask( $NAME, array( 'action' => 'settings_update', 'set' => array( 'admin_email' => 'nueva@red.test' ) ) );
@@ -624,7 +624,7 @@ foreach ( array(
 	'site_delete'               => array( array( 'action' => 'site_delete', 'site' => 'viejo' ), 'Voy a borrar de tu red el sitio red.test/viejo («Sitio Viejo»)' ),
 	'user_delete'               => array( array( 'action' => 'user_delete', 'user' => 'eli', 'content' => 'delete' ), 'Voy a borrar la cuenta de «Eli Editora» (su usuario es eli) de toda la red' ),
 	'site_create'               => array( array( 'action' => 'site_create', 'address' => 'mcp', 'title' => 'Por MCP', 'admin' => 'gus@correo.test' ), 'Voy a crear un sitio nuevo en tu red' ),
-	'user_super'                => array( array( 'action' => 'user_super', 'user' => 'sus', 'grant' => true ), 'Voy a hacer a «Sus Suscrita» (su usuario es sus y su correo, s***@red.test) administrador de toda la red' ),
+	'user_super'                => array( array( 'action' => 'user_super', 'user' => 'sus', 'grant' => true ), 'Voy a hacer a «Sus Suscrita» (su usuario es sus y su correo, s***@***) administrador de toda la red' ),
 	'settings_update (correo)'  => array( array( 'action' => 'settings_update', 'set' => array( 'admin_email' => 'mcp@red.test' ) ), 'WordPress manda un mensaje a ese correo' ),
 	'settings_update (registro)' => array( array( 'action' => 'settings_update', 'set' => array( 'registration' => 'all' ) ), 'quién puede registrarse en la red' ),
 ) as $action => $case ) {
@@ -780,7 +780,7 @@ check( '0' === $GLOBALS['net_users'][5]['spam'] && Digitalisimo_AI_Confirm::is_p
 t_mcp( $AB, array( 'action' => 'undo', 'confirm_code' => is_array( $first ) ? ( $first['confirm_code'] ?? '' ) : '' ) );
 check( '1' === $GLOBALS['net_users'][5]['spam'], 'R16: y con el código se hace' );
 $first = t_mcp( $AB, array( 'action' => 'user_super', 'user' => 'eli', 'grant' => true ) );
-check( false === strpos( t_json( $first ), 'eli@red.test' ) && false !== strpos( t_json( $first ), 'e***@red.test' ), 'R16: fuera del chat el correo va tapado hasta en los detalles: ' . t_json( $first ) );
+check( false === strpos( t_json( $first ), 'eli@red.test' ) && false !== strpos( t_json( $first ), 'e***@' ), 'R16: fuera del chat el correo va tapado hasta en los detalles: ' . t_json( $first ) );
 
 /* ---------------- R17: a qué sitio y a quién ---------------- */
 $fresh();
@@ -800,7 +800,7 @@ check( false !== strpos( $text( array( 'action' => 'site_delete', 'site' => 'red
 $GLOBALS['net_users'][6] = array( 'login' => 'juanperez', 'name' => 'Juan Pérez', 'email' => 'jp@red.test', 'spam' => '0' );
 $GLOBALS['net_users'][7] = array( 'login' => 'suscriptor99', 'name' => 'Juan', 'email' => 's99@red.test', 'spam' => '0' );
 $GLOBALS['net_users'][8] = array( 'login' => 'otra8', 'name' => 'caro', 'email' => 'otra8@red.test', 'spam' => '0' );
-check( false !== strpos( $text( array( 'action' => 'user_super', 'user' => 'Juan', 'grant' => true ) ), '«Juan» (su usuario es suscriptor99 y su correo, s***@red.test)' ), 'R17: el nombre exacto primero, y la tarjeta dice usuario y correo' );
+check( false !== strpos( $text( array( 'action' => 'user_super', 'user' => 'Juan', 'grant' => true ) ), '«Juan» (su usuario es suscriptor99 y su correo, s99@red.test)' ), 'R17: el nombre exacto primero, y la tarjeta dice usuario y correo' );
 $say = $text( array( 'action' => 'user_super', 'user' => 'caro', 'grant' => true ) );
 check( false !== strpos( $say, 'Hay dos que coinciden' ) && false !== strpos( $say, '(su usuario es caro)' ) && false !== strpos( $say, '(su usuario es otra8)' ), 'R17: el usuario de una y el nombre visible de otra: se pregunta: ' . $say );
 check( false !== strpos( $text( array( 'action' => 'user_super', 'user' => '@caro', 'grant' => true ) ), '«Caro Autora» (su usuario es caro y' ), 'R17: con @ se busca sólo por usuario' );
@@ -824,7 +824,7 @@ $ev = t_ask( $NAME, array( 'action' => 'settings' ) );
 check( false === strpos( t_json( t_sent() ), 'ana@red.test' ) && false === strpos( t_json( t_sent() ), 'dueno@red.test' ) && 'a***@red.test' === ( t_sent()['datos']['ajustes_de_la_red']['admin_email'] ?? '' ), 'R18: settings tampoco: ' . t_json( t_sent()['datos']['ajustes_de_la_red'] ?? null ) );
 $ev   = t_ask( $NAME, array( 'action' => 'settings_update', 'set' => array( 'first_comment_email' => 'hola@red.test' ) ) );
 $card = t_card( $ev );
-check( $card && false !== strpos( $card['text'], 'de d***@red.test a hola@red.test' ) && in_array( 'dueno@red.test', array_column( $card['details'], 1 ), true ), 'R18: el de antes, tapado en la frase y completo en los detalles: ' . t_json( $card ) );
+check( $card && false !== strpos( $card['text'], 'de dueno@red.test a hola@red.test' ) && in_array( 'dueno@red.test', array_column( $card['details'], 1 ), true ), 'R18: el de antes, completo en la tarjeta que ve la persona: ' . t_json( $card ) );
 t_yes( $ev );
 check( false !== strpos( (string) ( t_sent()['datos']['hecho'] ?? '' ), 'a h***@red.test' ), 'R18: el resultado va tapado: ' . t_json( t_sent() ) );
 
@@ -850,6 +850,36 @@ $card = t_card( $ev );
 check( $card && false !== strpos( $card['text'], 'no vuelve a quedar pendiente' ), 'R19: la tarjeta avisa que el pedido anterior no vuelve: ' . t_json( $card ) );
 t_yes( $ev );
 check( null === $net( 'network_admin_hash' ) && null === $net( 'new_admin_email' ), 'R19: y deshacer cancela el pendiente' );
+
+/* ---------------- R20: un complemento que falla a media baja, y dos personas con el mismo nombre ---------------- */
+$fresh();
+$GLOBALS['net_users'][5]['name'] = 'Caro Autora';
+$where = array_keys( get_blogs_of_user( 5, true ) );
+foreach ( $where as $b ) if ( ! in_array( 2, $GLOBALS['members'][ $b ], true ) ) $GLOBALS['members'][ $b ][] = 2;
+$GLOBALS['_wp_switched_stack'] = array();
+$GLOBALS['remove_breaks']      = array( end( $where ) => true );
+$ev   = t_ask( $NAME, array( 'action' => 'user_delete', 'user' => 'caro', 'content' => 'reassign', 'to' => 'eli' ) );
+$step = t_yes( $ev );
+check( count( $where ) > 1 && 'ok' !== ( $step['status'] ?? 'ok' ) && false !== strpos( (string) ( $step['detail'] ?? '' ), 'así que no borré su cuenta' ) && false !== strpos( (string) ( $step['detail'] ?? '' ), 'su contenido ya pasó' ) && isset( $GLOBALS['net_users'][5] ) && array() === $GLOBALS['delete_calls'], 'R20: si algo falla a media baja, se dice qué quedó hecho y la cuenta sigue: ' . t_json( $step ) );
+check( array() === $GLOBALS['_wp_switched_stack'], 'R20: y se vuelve al sitio en que se estaba' );
+$GLOBALS['remove_breaks'] = array();
+$GLOBALS['delete_breaks'] = true;
+$step = t_yes( t_ask( $NAME, array( 'action' => 'user_delete', 'user' => 'caro', 'content' => 'reassign', 'to' => 'eli' ) ) );
+check( 'ok' !== ( $step['status'] ?? 'ok' ) && false !== strpos( (string) ( $step['detail'] ?? '' ), 'No pude terminar de borrar la cuenta' ) && isset( $GLOBALS['net_users'][5] ), 'R20: igual si falla al borrar la cuenta: ' . t_json( $step ) );
+$GLOBALS['delete_breaks'] = false;
+$step = t_yes( t_ask( $NAME, array( 'action' => 'user_delete', 'user' => 'caro', 'content' => 'reassign', 'to' => 'eli' ) ) );
+check( 'ok' === ( $step['status'] ?? '' ) && ! isset( $GLOBALS['net_users'][5] ), 'R20: sin la falla, volver a pedirlo termina: ' . t_json( $step ) );
+$fresh();
+$seen = array();
+foreach ( array( 11 => 'jose.ruiz@correo.test', 12 => 'juana.perez@correo.test' ) as $id => $m ) {
+	$GLOBALS['net_users'][ $id ] = array( 'login' => $m, 'name' => $m, 'email' => $m, 'spam' => '0' );
+	$card        = t_card( t_ask( $NAME, array( 'action' => 'user_super', 'user' => 'cuenta ' . $id, 'grant' => true ) ) );
+	$seen[ $id ] = $card ? $card['text'] : '';
+	check( $card && false !== strpos( $card['text'], '(su usuario es ' . $m . ' y su correo, ' . $m . ')' ) && false !== strpos( $card['ack_label'], $m ), 'R20: la tarjeta y su casilla dicen quién es, completo: ' . t_json( $card ) );
+}
+check( $seen[11] !== $seen[12], 'R20: dos personas distintas, dos tarjetas distintas' );
+t_ask( $NAME, array( 'action' => 'users', 'search' => 'juana.perez@correo.test' ) );
+check( false === strpos( t_json( t_sent() ), 'juana.perez@' ) && 'cuenta 12' === ( t_sent()['datos']['usuarios'][0]['usuario'] ?? '' ), 'R20: la lista la nombra por su número de cuenta: ' . t_json( t_sent() ) );
 
 if ( ! empty( $GLOBALS['fallas'] ) ) { echo 'Fallas: ' . $GLOBALS['fallas'] . "\n"; exit( 1 ); }
 echo "Asistente IA, red de sitios: $checks comprobaciones correctas.\n";

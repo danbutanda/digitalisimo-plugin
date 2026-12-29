@@ -167,9 +167,16 @@ final class Digitalisimo_AI_Admin_Profile extends Digitalisimo_AI_Admin_Tool {
 			return $me;
 		}
 		if ( ! current_user_can( 'list_users' ) ) {
+			if ( Digitalisimo_AI_Users::by_number( $text ) === $me ) {
+				return $me;
+			}
 			$mine = get_user_by( 'id', $me );
 			$own  = is_object( $mine ) ? array_map( array( __CLASS__, 'norm' ), array( $mine->display_name ?? '', $mine->user_login ?? '', $mine->user_nicename ?? '', $mine->user_email ?? '' ) ) : array();
 			return in_array( $key, $own, true ) ? $me : self::forbidden( 'Tu usuario sólo puede ver y cambiar su propio perfil.' );
+		}
+		$number = Digitalisimo_AI_Users::by_number( $text );
+		if ( $number && is_object( get_user_by( 'id', $number ) ) && self::is_member( $number ) ) {
+			return $number;
 		}
 		$found = get_users( array( 'number' => 100, 'search' => '*' . $text . '*', 'search_columns' => array( 'user_login', 'user_email', 'user_nicename', 'display_name' ) ) );
 		$pool  = $found ? $found : get_users( array( 'number' => 200, 'orderby' => 'display_name' ) );
@@ -180,7 +187,7 @@ final class Digitalisimo_AI_Admin_Profile extends Digitalisimo_AI_Admin_Tool {
 				continue;
 			}
 			$names[ (int) $user->ID ] = array( (string) ( $user->display_name ?? '' ), (string) ( $user->user_login ?? '' ), (string) ( $user->user_nicename ?? '' ), (string) ( $user->user_email ?? '' ) );
-			$shown[ (int) $user->ID ] = '«' . self::foreign( (string) ( $user->display_name ?? '' ) ) . '» (su usuario es ' . self::clip( self::handle( $user ) ) . ')';
+			$shown[ (int) $user->ID ] = '«' . self::foreign( (string) ( $user->display_name ?? '' ), 60, $user ) . '» (su usuario es ' . self::clip( self::handle( $user ) ) . ')';
 		}
 		$hit = self::pick( $text, $names, 'a nadie en tu sitio', $shown );
 		return is_wp_error( $hit ) ? $hit : (int) $hit;
@@ -209,7 +216,19 @@ final class Digitalisimo_AI_Admin_Profile extends Digitalisimo_AI_Admin_Tool {
 		if ( '' === $name ) {
 			$name = is_object( $user ) ? self::handle( $user ) : '';
 		}
-		return '' !== $name ? '«' . self::foreign( self::plain_text( $name ) ) . '»' : 'esa persona';
+		return '' !== $name ? '«' . self::foreign( self::plain_text( $name ), 60, $user ) . '»' : 'esa persona';
+	}
+
+	/** Como who(), la primera vez que la nombra una tarjeta: con su usuario y su correo (Digitalisimo_AI_Users::person()). */
+	private static function whom( $id ) {
+		$user = get_user_by( 'id', (int) $id );
+		return is_object( $user ) ? Digitalisimo_AI_Users::person( $user, '«', '»' ) : 'esa persona';
+	}
+
+	/** Un texto del perfil como se le dice al modelo: sin correos completos. */
+	private static function safe( $text, $id ) {
+		$user = get_user_by( 'id', (int) $id );
+		return Digitalisimo_AI_Users::hide_emails( $text, is_object( $user ) ? $user : null );
 	}
 
 	/** «tu cuenta» o «la cuenta de «Ana López»». */
@@ -281,7 +300,16 @@ final class Digitalisimo_AI_Admin_Profile extends Digitalisimo_AI_Admin_Tool {
 			$out['nombre apellido'] = $first . ' ' . $last;
 			$out['apellido nombre'] = $last . ' ' . $first;
 		}
-		return array_unique( array_filter( array_map( 'trim', $out ), 'strlen' ) );
+		return array_filter( array_map( 'trim', $out ), 'strlen' );
+	}
+
+	/** Esas combinaciones como se le ofrecen al modelo: la que lleva un correo, con la palabra con que se pide («usuario»). */
+	private static function shown_options( array $options ) {
+		$out = array();
+		foreach ( array_unique( $options ) as $word => $text ) {
+			$out[] = Digitalisimo_AI_Users::hide_emails( $text ) === $text ? $text : (string) $word;
+		}
+		return $out;
 	}
 
 	private static function login( $id ) {
@@ -318,11 +346,11 @@ final class Digitalisimo_AI_Admin_Profile extends Digitalisimo_AI_Admin_Tool {
 			return $id;
 		}
 		$now     = self::current( $id );
-		$options = array_values( self::display_options( $now, self::login( $id ) ) );
+		$options = self::shown_options( self::display_options( $now, self::login( $id ) ) );
 		if ( 'options' === $action ) {
 			$mine = self::is_me( $id );
 			return array(
-				'persona' => self::plain_text( $now['display_name'] ),
+				'persona' => self::safe( $now['display_name'], $id ),
 				'claves'  => array(
 					'first_name'          => 'el nombre (texto; vacío lo quita)',
 					'last_name'           => 'el apellido (texto; vacío lo quita)',
@@ -343,16 +371,16 @@ final class Digitalisimo_AI_Admin_Profile extends Digitalisimo_AI_Admin_Tool {
 		$pending = self::pending( $id );
 		$out     = array(
 			'perfil' => array(
-				'persona'             => self::plain_text( $now['display_name'] ),
+				'persona'             => self::safe( $now['display_name'], $id ),
 				'usuario'             => self::handle( get_user_by( 'id', $id ) ),
 				'es_tu_usuario'       => self::is_me( $id ),
-				'first_name'          => $now['first_name'],
-				'last_name'           => $now['last_name'],
-				'nickname'            => $now['nickname'],
-				'display_name'        => array( 'actual' => $now['display_name'], 'opciones' => $options ),
-				'email'               => array( 'actual' => Digitalisimo_AI_Users::masked_email( $now['user_email'] ) ) + ( '' !== $pending ? array( 'pendiente_de_confirmar' => Digitalisimo_AI_Users::masked_email( $pending ) ) : array() ),
-				'website'             => $now['user_url'],
-				'bio'                 => Digitalisimo_AI_Assistant_Tools::clip( $now['description'], 1500 ),
+				'first_name'          => self::safe( $now['first_name'], $id ),
+				'last_name'           => self::safe( $now['last_name'], $id ),
+				'nickname'            => self::safe( $now['nickname'], $id ),
+				'display_name'        => array( 'actual' => self::safe( $now['display_name'], $id ), 'opciones' => $options ),
+				'email'               => array( 'actual' => Digitalisimo_AI_Users::masked_email( $now['user_email'], get_user_by( 'id', $id ) ) ) + ( '' !== $pending ? array( 'pendiente_de_confirmar' => Digitalisimo_AI_Users::masked_email( $pending, get_user_by( 'id', $id ) ) ) : array() ),
+				'website'             => self::safe( $now['user_url'], $id ),
+				'bio'                 => Digitalisimo_AI_Assistant_Tools::clip( self::safe( $now['description'], $id ), 1500 ),
 				'language'            => '' === $now['locale'] ? 'sitio' : $now['locale'],
 				'show_toolbar'        => 'true' === $now['show_admin_bar_front'],
 				'visual_editor'       => 'true' === $now['rich_editing'],
@@ -377,7 +405,7 @@ final class Digitalisimo_AI_Admin_Profile extends Digitalisimo_AI_Admin_Tool {
 		$rows = array();
 		foreach ( self::app_items( $id ) as $item ) {
 			$row = array(
-				'nombre'     => self::clip( $item['name'] ),
+				'nombre'     => self::clip( self::safe( $item['name'], $id ) ),
 				'creada'     => self::stamp( $item['created'] ),
 				'ultimo_uso' => $item['last_used'] ? self::stamp( $item['last_used'], 'Y-m-d' ) : 'nunca',
 			);
@@ -514,6 +542,9 @@ final class Digitalisimo_AI_Admin_Profile extends Digitalisimo_AI_Admin_Tool {
 					if ( is_wp_error( $clean ) ) {
 						return $clean;
 					}
+					if ( Digitalisimo_AI_Users::kept_mask( $clean, $now[ $f['f'] ], get_user_by( 'id', $id ) ) ) {
+						return self::error( 'masked_email', ucfirst( $f['say'] ) . ' lleva hoy un correo que te di tapado: si lo guardo así, se pierde el de verdad. Pídele a la persona el texto con su correo completo, o quítalo.', 422 );
+					}
 					$next[ $f['f'] ] = $clean;
 			}
 		}
@@ -629,7 +660,7 @@ final class Digitalisimo_AI_Admin_Profile extends Digitalisimo_AI_Admin_Tool {
 		if ( isset( $options[ $word ] ) ) {
 			return $options[ $word ];
 		}
-		return self::error( 'value', 'El nombre que se muestra sólo puede ser uno de estos: ' . self::join( array_map( function ( $o ) { return '«' . self::clip( $o ) . '»'; }, array_values( $options ) ), ' o ' ) . ' (se arma con el alias, el usuario, el nombre y el apellido).' );
+		return self::error( 'value', 'El nombre que se muestra sólo puede ser uno de estos: ' . self::join( array_map( function ( $o ) { return '«' . self::clip( $o ) . '»'; }, self::shown_options( $options ) ), ' o ' ) . ' (se arma con el alias, el usuario, el nombre y el apellido).' );
 	}
 
 	/** El nombre de una contraseña de aplicación como lo dijo la persona, sin las comillas de alrededor. */
@@ -681,16 +712,18 @@ final class Digitalisimo_AI_Admin_Profile extends Digitalisimo_AI_Admin_Tool {
 		if ( ! $items ) {
 			return self::error( 'nothing', ucfirst( self::account( $id ) ) . ' no tiene contraseñas de aplicación: no hay nada que revocar.' );
 		}
-		$label = function ( array $item ) {
-			return '«' . self::clip( $item['name'] ) . '» (creada el ' . self::stamp( $item['created'] ) . ')';
+		$label = function ( array $item ) use ( $id ) {
+			return '«' . self::clip( self::safe( $item['name'], $id ) ) . '» (creada el ' . self::stamp( $item['created'] ) . ')';
 		};
 		if ( ! $all ) {
-			if ( '' === $name ) {
+			$when = self::clean( $input['created'] ?? '' );
+			if ( '' === $name && '' === $when ) {
 				return self::error( 'name', 'Falta name (cuál revocar) o all true (todas). Hay: ' . self::join( array_map( $label, array_slice( $items, 0, 12 ) ) ) . '.' );
 			}
-			$hits  = self::matches( $name, array_column( $items, 'name' ) );
-			$items = array_values( array_intersect_key( $items, array_flip( $hits ) ) );
-			$when  = self::clean( $input['created'] ?? '' );
+			// Sin nombre pero con su fecha y hora: así se señala la que tiene por nombre un correo, que se lee tapado.
+			if ( '' !== $name ) {
+				$items = array_values( array_intersect_key( $items, array_flip( self::matches( $name, array_column( $items, 'name' ) ) ) ) );
+			}
 			if ( '' !== $when ) {
 				$items = array_values(
 					array_filter(
@@ -702,10 +735,10 @@ final class Digitalisimo_AI_Admin_Profile extends Digitalisimo_AI_Admin_Tool {
 				);
 			}
 			if ( ! $items ) {
-				return self::error( 'not_found', 'No encontré una contraseña de aplicación que se llame «' . self::clip( $name ) . '»' . ( '' !== $when ? ' creada el ' . self::clip( $when ) : '' ) . ' en ' . self::account( $id ) . '. Hay: ' . self::join( array_map( $label, array_slice( self::app_items( $id ), 0, 12 ) ) ) . '.' );
+				return self::error( 'not_found', 'No encontré una contraseña de aplicación' . ( '' !== $name ? ' que se llame «' . self::clip( $name ) . '»' : '' ) . ( '' !== $when ? ' creada el ' . self::clip( $when ) : '' ) . ' en ' . self::account( $id ) . '. Hay: ' . self::join( array_map( $label, array_slice( self::app_items( $id ), 0, 12 ) ) ) . '.' );
 			}
 			if ( count( $items ) > 1 ) {
-				return self::error( 'ambiguous', 'Hay ' . self::count_words( count( $items ) ) . ' que coinciden con «' . self::clip( $name ) . '»: ' . self::join( array_map( $label, array_slice( $items, 0, 8 ) ) ) . '. Hace falta saber cuál es: dilo con created (la fecha y la hora de arriba).' );
+				return self::error( 'ambiguous', 'Hay ' . self::count_words( count( $items ) ) . ' que coinciden' . ( '' !== $name ? ' con «' . self::clip( $name ) . '»' : ' con esa fecha' ) . ': ' . self::join( array_map( $label, array_slice( $items, 0, 8 ) ) ) . '. Hace falta saber cuál es: dilo con created (la fecha y la hora de arriba).' );
 			}
 		}
 		return self::revoke_plan( $id, $items, $all );
@@ -947,12 +980,12 @@ final class Digitalisimo_AI_Admin_Profile extends Digitalisimo_AI_Admin_Tool {
 			$gone = WP_Application_Passwords::delete_application_password( $id, (string) $item['uuid'] );
 			if ( true !== $gone ) {
 				if ( ! $done ) {
-					return self::error( 'not_revoked', 'WordPress no dejó revocar la contraseña de aplicación «' . self::clip( $item['name'] ) . '». No cambié nada.', 422 );
+					return self::error( 'not_revoked', 'WordPress no dejó revocar la contraseña de aplicación «' . self::clip( self::safe( $item['name'], $id ) ) . '». No cambié nada.', 422 );
 				}
-				return self::error( 'apply_partial', 'Revoqué ' . self::join( $done ) . ', pero no pude revocar «' . self::clip( $item['name'] ) . '». Revísalo en ' . self::profile_link( $id ), 500 );
+				return self::error( 'apply_partial', 'Revoqué ' . self::join( $done ) . ', pero no pude revocar «' . self::clip( self::safe( $item['name'], $id ) ) . '». Revísalo en ' . self::profile_link( $id ), 500 );
 			}
 			delete_transient( self::box_name( $item['uuid'] ) );
-			$done[] = '«' . self::clip( $item['name'] ) . '»';
+			$done[] = '«' . self::clip( self::safe( $item['name'], $id ) ) . '»';
 		}
 		return array(
 			'ok'    => true,
@@ -1162,9 +1195,10 @@ final class Digitalisimo_AI_Admin_Profile extends Digitalisimo_AI_Admin_Tool {
 
 	private static function card_of( array $plan, $undo ) {
 		$id = (int) $plan['user'];
+		$of = self::is_me( $id ) ? 'tu cuenta' : 'la cuenta de ' . self::whom( $id );
 		if ( 'app_create' === $plan['kind'] ) {
 			return array(
-				'text'      => 'Voy a crear una contraseña de aplicación llamada «' . self::clip( $plan['name'] ) . '» para ' . self::account( $id ) . '. Con esa contraseña un programa entra a tu sitio ' . ( $plan['self'] ? 'con tu cuenta, con todo lo que tú puedes hacer' : 'como ' . self::who( $id ) . ', con todo lo que esa persona puede hacer' ) . '. No te la voy a decir aquí: te doy un enlace donde la ves una sola vez.',
+				'text'      => 'Voy a crear una contraseña de aplicación llamada «' . self::clip( $plan['name'] ) . '» para ' . $of . '. Con esa contraseña un programa entra a tu sitio ' . ( $plan['self'] ? 'con tu cuenta, con todo lo que tú puedes hacer' : 'como ' . self::who( $id ) . ', con todo lo que esa persona puede hacer' ) . '. No te la voy a decir aquí: te doy un enlace donde la ves una sola vez.',
 				'undo'      => true,
 				'details'   => array(),
 				'ack'       => true,
@@ -1176,14 +1210,14 @@ final class Digitalisimo_AI_Admin_Profile extends Digitalisimo_AI_Admin_Tool {
 			$many  = count( $items ) > 1;
 			$names = array_map(
 				function ( $item ) {
-					return '«' . self::clip( $item['name'] ) . '»';
+					return '«' . self::clip( Digitalisimo_AI_Users::shown_text( $item['name'] ) ) . '»';
 				},
 				array_slice( $items, 0, 12 )
 			);
 			if ( $many ) {
-				$text = 'Voy a revocar las ' . self::count_words( count( $items ) ) . ' contraseñas de aplicación de ' . self::account( $id ) . ': ' . self::join( $names ) . ( count( $items ) > 12 ? ' y las demás' : '' ) . '.';
+				$text = 'Voy a revocar las ' . self::count_words( count( $items ) ) . ' contraseñas de aplicación de ' . $of . ': ' . self::join( $names ) . ( count( $items ) > 12 ? ' y las demás' : '' ) . '.';
 			} else {
-				$text = 'Voy a revocar la contraseña de aplicación ' . $names[0] . ( ! empty( $plan['mine'] ) ? ' que creé para ' . self::account( $id ) : ' de ' . self::account( $id ) . ', creada el ' . self::stamp( $items[0]['created'], 'j \d\e F \d\e Y' ) ) . '.';
+				$text = 'Voy a revocar la contraseña de aplicación ' . $names[0] . ( ! empty( $plan['mine'] ) ? ' que creé para ' . $of : ' de ' . $of . ', creada el ' . self::stamp( $items[0]['created'], 'j \d\e F \d\e Y' ) ) . '.';
 			}
 			if ( ! empty( $plan['current'] ) ) {
 				$text .= ( $many ? ' Una de ellas es' : ' Es' ) . ' la contraseña con la que está conectado este programa: al revocarla, este programa deja de poder entrar a tu sitio.';
@@ -1198,7 +1232,7 @@ final class Digitalisimo_AI_Admin_Profile extends Digitalisimo_AI_Admin_Tool {
 			);
 		}
 		$says  = self::sentences( $plan, $undo );
-		$whose = $plan['self'] ? 'tu perfil' : 'el perfil de ' . self::who( $id );
+		$whose = $plan['self'] ? 'tu perfil' : 'el perfil de ' . self::whom( $id );
 		$card  = array( 'text' => ( $undo ? 'Voy a dejar ' . $whose . ' como estaba antes de mi cambio: ' : 'En ' . $whose . ': ' ) . implode( ' ', $says['lines'] ), 'undo' => ! $undo, 'details' => self::email_rows( $plan, $undo ) );
 		return '' !== $says['ack'] ? $card + array( 'ack' => true, 'ack_label' => $says['ack'] ) : $card + array( 'ack' => false );
 	}
@@ -1206,21 +1240,24 @@ final class Digitalisimo_AI_Admin_Profile extends Digitalisimo_AI_Admin_Tool {
 	/**
 	 * Una frase por dato que cambia, de la diferencia entre el perfil de hoy y el que quedaría, y la casilla si cambia
 	 * el correo de otra persona. `$undo`: es un deshacer (el correo pendiente se cancela). `$done`: es el resultado. Los
-	 * correos van tapados, menos el que se pidió en esta misma llamada; completos, en «Ver detalles» (email_rows()).
+	 * correos van completos en la tarjeta que ve la persona y tapados en lo que vuelve al modelo (shown_email()), menos el
+	 * que se pidió en esta misma llamada.
 	 *
 	 * @return array{lines:string[],ack:string}
 	 */
 	private static function sentences( array $plan, $undo = false, $done = false ) {
-		$veil  = function ( $email ) {
-			return '«' . self::clip( Digitalisimo_AI_Users::masked_email( $email ) ) . '»';
+		$user  = get_user_by( 'id', (int) $plan['user'] );
+		$user  = is_object( $user ) ? $user : null;
+		$veil  = function ( $email ) use ( $user ) {
+			return '«' . self::clip( Digitalisimo_AI_Users::shown_email( $email, $user ), 160 ) . '»';
 		};
 		$given = function ( $email ) use ( $veil, $undo, $done ) {
 			return $undo || $done ? $veil( $email ) : '«' . self::clip( $email, 160 ) . '»';
 		};
 		$lines = array();
 		$ack   = '';
-		$quote = function ( $text, $none, $max = 80 ) {
-			return '' === trim( (string) $text ) ? $none : '«' . self::clip( self::plain_text( $text ), $max ) . '»';
+		$quote = function ( $text, $none, $max = 80 ) use ( $user ) {
+			return '' === trim( (string) $text ) ? $none : '«' . self::clip( Digitalisimo_AI_Users::shown_text( self::plain_text( $text ), $user ), $max ) . '»';
 		};
 		$named = array( 'first_name' => array( 'El nombre', 'nada', 'se quita' ), 'last_name' => array( 'El apellido', 'nada', 'se quita' ), 'nickname' => array( 'El alias', 'nada', 'se quita' ), 'display_name' => array( 'El nombre que se muestra en el sitio', 'nada', 'se quita' ), 'user_url' => array( 'La página web', 'ninguna', 'se quita' ) );
 		$turns = array(
@@ -1265,7 +1302,7 @@ final class Digitalisimo_AI_Admin_Profile extends Digitalisimo_AI_Admin_Tool {
 		return array( array( $undo ? 'Correo al que vuelve' : 'Correo nuevo', $undo ? self::email_for_person( $new ) : self::clip( (string) $new, 160 ) ), array( 'Correo de hoy', self::email_for_person( $old ) ) );
 	}
 
-	/** Con qué usuario se nombra a esa persona ante el modelo: el suyo, o su versión para direcciones si es un correo. */
+	/** Con qué usuario se nombra a esa persona ante el modelo: el suyo, o su número de cuenta si es un correo. */
 	private static function handle( $user ) {
 		return is_object( $user ) ? Digitalisimo_AI_Users::handle( $user ) : '';
 	}
