@@ -265,7 +265,7 @@ final class Digitalisimo_AI_Post_Terms {
 			$match           = self::author_matches( $author, $type );
 			$out['autores']  = array_map(
 				function ( $user ) {
-					return array( 'nombre' => (string) $user->display_name, 'usuario' => (string) $user->user_nicename );
+					return array( 'nombre' => class_exists( 'Digitalisimo_AI_Users' ) ? Digitalisimo_AI_Users::hide_emails( $user->display_name, $user ) : (string) $user->display_name, 'usuario' => self::handle( $user ) );
 				},
 				array_slice( $match, 0, 10 )
 			);
@@ -601,7 +601,7 @@ final class Digitalisimo_AI_Post_Terms {
 		$remove = array();
 		$new    = array();
 		if ( $plan['author'] ) {
-			$put[] = 'a ' . self::clip( $plan['author']['name'] ) . ' como autor';
+			$put[] = 'a ' . self::person( (int) $plan['author']['to'], $plan['author']['name'] ) . ' como autor';
 		}
 		foreach ( $plan['taxes'] as $t ) {
 			$added   = array_merge( self::term_names( array_diff( $t['after'], $t['before'] ) ), $t['create'] );
@@ -657,7 +657,7 @@ final class Digitalisimo_AI_Post_Terms {
 		}
 		$back = array();
 		if ( is_array( $plan['entry']['author'] ) ) {
-			$back[] = self::clip( self::user_name( (int) $plan['entry']['author'][0] ) ) . ' como autor';
+			$back[] = self::person( (int) $plan['entry']['author'][0], self::user_name( (int) $plan['entry']['author'][0] ) ) . ' como autor';
 		}
 		foreach ( $plan['taxes'] as $t ) {
 			$names  = self::term_names( $t['before'] );
@@ -794,6 +794,14 @@ final class Digitalisimo_AI_Post_Terms {
 		if ( ! $others ) {
 			$args['include'] = array( (int) get_current_user_id() );
 		}
+		// «cuenta 12»: como se nombra ante el modelo a quien tiene un correo por usuario (Digitalisimo_AI_Users::handle()).
+		$number = class_exists( 'Digitalisimo_AI_Users' ) ? Digitalisimo_AI_Users::by_number( $name ) : 0;
+		if ( $number && ( $others || (int) get_current_user_id() === $number ) ) {
+			$named = array_values( array_filter( (array) get_users( array_merge( $args, array( 'include' => array( $number ) ) ) ), function ( $user ) use ( $number ) { return is_object( $user ) && (int) $user->ID === $number; } ) );
+			if ( $named ) {
+				return $named;
+			}
+		}
 		$key   = self::norm( $name );
 		$tight = str_replace( ' ', '', $key );
 		$pick  = function ( $users ) use ( $key, $tight, $emails ) {
@@ -821,6 +829,16 @@ final class Digitalisimo_AI_Post_Terms {
 		return $found ? $found : $pick( get_users( $args ) );
 	}
 
+	/** A quién se pone de autor, para la tarjeta: con su usuario y su correo, porque el nombre puede repetirse. */
+	private static function person( $id, $name ) {
+		$user = class_exists( 'Digitalisimo_AI_Users' ) && $id > 0 ? get_userdata( $id ) : null;
+		return $user ? Digitalisimo_AI_Users::person( $user ) : self::clip( $name );
+	}
+
+	private static function handle( $user ) {
+		return class_exists( 'Digitalisimo_AI_Users' ) ? Digitalisimo_AI_Users::handle( $user ) : (string) $user->user_nicename;
+	}
+
 	private static function find_author( $name, $post_type ) {
 		$users = self::author_matches( $name, $post_type );
 		if ( 1 === count( $users ) ) {
@@ -834,7 +852,7 @@ final class Digitalisimo_AI_Post_Terms {
 		}
 		$names = array();
 		foreach ( array_slice( $users, 0, 6 ) as $user ) {
-			$names[] = self::clip( (string) $user->display_name ) . ' (su usuario es ' . self::clip( (string) $user->user_nicename ) . ')';
+			$names[] = class_exists( 'Digitalisimo_AI_Users' ) ? self::clip( Digitalisimo_AI_Users::hide_emails( $user->display_name, $user ) ) . ' (su usuario es ' . self::handle( $user ) . ')' : self::clip( (string) $user->display_name ) . ' (su usuario es ' . self::clip( (string) $user->user_nicename ) . ')';
 		}
 		return self::error( 'ambiguous_author', 'Hay ' . count( $users ) . ' personas que coinciden con «' . self::clip( $name ) . '»: ' . self::join( $names ) . '. Hace falta saber cuál es.' );
 	}
@@ -2168,7 +2186,10 @@ final class Digitalisimo_AI_Post_Terms {
 
 	private static function user_name( $id ) {
 		$user = $id > 0 ? get_userdata( $id ) : null;
-		return $user ? (string) $user->display_name : '';
+		if ( ! $user ) {
+			return '';
+		}
+		return class_exists( 'Digitalisimo_AI_Users' ) ? Digitalisimo_AI_Users::hide_emails( $user->display_name, $user ) : (string) $user->display_name;
 	}
 
 	private static function term_names( $ids ) {

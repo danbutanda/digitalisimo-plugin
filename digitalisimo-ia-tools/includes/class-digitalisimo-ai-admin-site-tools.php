@@ -203,7 +203,7 @@ final class Digitalisimo_AI_Admin_Site_Tools extends Digitalisimo_AI_Admin_Tool 
 				return $user;
 			}
 			$filters['author'] = (int) $user->ID;
-			$said['autor']     = (string) $user->display_name;
+			$said['autor']     = Digitalisimo_AI_Users::hide_emails( $user->display_name, $user );
 			$query['author']   = (int) $user->ID;
 		}
 		foreach ( array( 'from' => 'desde', 'to' => 'hasta' ) as $key => $word ) {
@@ -339,7 +339,13 @@ final class Digitalisimo_AI_Admin_Site_Tools extends Digitalisimo_AI_Admin_Tool 
 				$byid[ (int) $user->ID ]  = $user;
 			}
 		}
-		$id = self::pick( $text, $names, 'a ninguna persona de tu sitio' );
+		$number = Digitalisimo_AI_Users::by_number( $text );
+		$named  = $number && is_user_member_of_blog( $number ) ? get_user_by( 'id', $number ) : null;
+		if ( $named ) {
+			return $named;
+		}
+		$shown = array_map( function ( $user ) { return '«' . self::foreign( $user->display_name, 60, $user ) . '» (su usuario es ' . Digitalisimo_AI_Users::handle( $user ) . ')'; }, $byid );
+		$id    = self::pick( $text, $names, 'a ninguna persona de tu sitio', $shown );
 		return is_wp_error( $id ) ? $id : $byid[ $id ];
 	}
 

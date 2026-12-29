@@ -1240,8 +1240,9 @@ final class Digitalisimo_AI_Post_Manage {
 					'details'   => array(),
 				);
 			case 'restore_revision':
-				$who  = self::user_name( (int) $plan['revision']->post_author );
-				$text = $it . ' vuelve a la versión ' . self::when( self::post_time( $plan['revision'], 'post_modified' ), 'del' ) . ( '' !== $who ? ', que guardó ' . self::clip( $who ) : '' ) . '. La versión de ahora queda guardada en su historial.';
+				$who  = (int) $plan['revision']->post_author > 0 ? get_userdata( (int) $plan['revision']->post_author ) : null;
+				$who  = $who ? ( class_exists( 'Digitalisimo_AI_Users' ) ? Digitalisimo_AI_Users::person( $who ) : self::clip( (string) $who->display_name ) ) : '';
+				$text = $it . ' vuelve a la versión ' . self::when( self::post_time( $plan['revision'], 'post_modified' ), 'del' ) . ( '' !== $who ? ', que guardó ' . $who : '' ) . '. La versión de ahora queda guardada en su historial.';
 				break;
 			case 'featured_image':
 				$text = 'Voy a poner la imagen «' . self::clip( self::image_name( $plan['image'] ) ) . '» como imagen principal de ' . $it . '.';
@@ -1966,7 +1967,10 @@ final class Digitalisimo_AI_Post_Manage {
 
 	private static function user_name( $id ) {
 		$user = $id > 0 ? get_userdata( $id ) : null;
-		return $user ? (string) $user->display_name : '';
+		if ( ! $user ) {
+			return '';
+		}
+		return class_exists( 'Digitalisimo_AI_Users' ) ? Digitalisimo_AI_Users::hide_emails( $user->display_name, $user ) : (string) $user->display_name;
 	}
 
 	/** Lo que escribió la persona, sin comillas alrededor ni espacios de más. */

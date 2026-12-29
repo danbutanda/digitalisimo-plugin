@@ -387,7 +387,10 @@ final class Digitalisimo_AI_Post_Create {
 
 	private static function user_name( $id ) {
 		$user = $id > 0 ? get_userdata( $id ) : null;
-		return $user ? (string) $user->display_name : '';
+		if ( ! $user ) {
+			return '';
+		}
+		return class_exists( 'Digitalisimo_AI_Users' ) ? Digitalisimo_AI_Users::hide_emails( $user->display_name, $user ) : (string) $user->display_name;
 	}
 
 	private static function clean( $text, $max = 100 ) {
