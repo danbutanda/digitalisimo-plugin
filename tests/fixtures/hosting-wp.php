@@ -71,6 +71,7 @@ function get_transient( $k ) { if ( empty( $GLOBALS['real_transients'] ) || ! is
 function set_transient( $k = '', $v = null, $ttl = 0 ) { if ( ! empty( $GLOBALS['real_transients'] ) ) $GLOBALS['transients'][ $k ] = array( $v, $ttl ? time() + (int) ( $GLOBALS['now_offset'] ?? 0 ) + (int) $ttl : 0 ); return true; }
 function delete_transient( $k ) { unset( $GLOBALS['transients'][ $k ] ); return true; }
 function get_site_transient( $k ) { return get_transient( 'site:' . $k ); } function set_site_transient( $k = '', $v = null, $ttl = 0 ) { return set_transient( 'site:' . $k, $v, $ttl ); }
+function delete_site_transient( $k ) { return delete_transient( 'site:' . $k ); }
 function get_bloginfo( $k = '' ) { return get_option( 'blogname', 'Tienda' ); }
 
 // ── Utilidades de WordPress ─────────────────────────────────────────────────────────────────────────────────
@@ -495,7 +496,7 @@ function digi_store_settings( array $extra = array() ) {
 
 define( 'DIGITALISIMO_HOSTING_URL', 'https://tienda.test/wp-content/plugins/digitalisimo-hosting/' );
 define( 'DIGITALISIMO_HOSTING_VERSION', '9.9.9' );
-foreach ( array( 'class-hosting', 'class-hosting-products', 'class-hosting-lists', 'class-hosting-product-editor', 'class-hosting-checkout', 'class-hosting-webuzo', 'class-hosting-namecheap', 'class-hosting-pricing', 'class-hosting-provisioning', 'class-hosting-mercadopago', 'class-hosting-chargers', 'class-hosting-subscriptions', 'class-hosting-services-page', 'class-hosting-finder' ) as $digi_file ) { $digi_path = __DIR__ . '/../../digitalisimo-hosting/includes/' . $digi_file . '.php'; if ( is_file( $digi_path ) ) require $digi_path; } // un archivo que no existe (código anterior, para la evidencia) no detiene el arnés
+foreach ( array( 'class-hosting', 'class-hosting-products', 'class-hosting-lists', 'class-hosting-product-editor', 'class-hosting-checkout', 'class-hosting-webuzo', 'class-hosting-namecheap', 'class-hosting-pricing', 'class-hosting-provisioning', 'class-hosting-mercadopago', 'class-hosting-chargers', 'class-hosting-subscriptions', 'class-hosting-services-page', 'class-hosting-finder', 'class-hosting-whois' ) as $digi_file ) { $digi_path = __DIR__ . '/../../digitalisimo-hosting/includes/' . $digi_file . '.php'; if ( is_file( $digi_path ) ) require $digi_path; } // un archivo que no existe (código anterior, para la evidencia) no detiene el arnés
 Digitalisimo_Hosting_Provisioning::init();
 digi_product( 14693, 'Web Hosting Starter', 970, 'digitalisimo_starter' );
 digi_product( 14696, 'Web Hosting Pro', 5850, 'digitalisimo_pro' );

@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Consulta WHOIS (prueba)</title>
+<link rel="stylesheet" href="../../digitalisimo-hosting/assets/finder.css">
+<link rel="stylesheet" href="../../digitalisimo-hosting/assets/whois.css">
+<!-- Los colores de fábrica de un kit nuevo (acento verde claro y texto gris); ?oscuro=1: página oscura. -->
+<style>:root{--e-global-color-accent:#61CE70;--e-global-color-primary:#6EC1E4;--e-global-color-text:#5A5A5A}body{margin:0;padding:16px;font:16px/1.4 sans-serif;color:var(--e-global-color-text)}body.oscuro{--e-global-color-text:#eee;background:#111}</style>
+<script>
+  const q = new URLSearchParams(location.search);
+  // Lo que pone Digitalisimo_Hosting_Whois::footer() delante del script.
+  window.digitalisimoWhois = { endpoint: 'https://tienda.test/wp-json/digitalisimo-hosting/v1/whois', nonce: 'n-whois' };
+  window.digitalisimoFinder = { endpoint: 'https://tienda.test/wp-json/digitalisimo-hosting/v1/finder', nonce: 'n-finder', store: 'https://tienda.test/wp-json/wc/store/v1/', storeNonce: 'x', checkout: '', cart: '', taxIncluded: false };
+  // El servidor simulado, con la forma de Digitalisimo_Hosting_Whois::present().
+  window.log = [];
+  const day = (date, text) => ({ date, text });
+  const base = (d) => ({ domain: d, display: d, ext: d.slice(d.indexOf('.')), status: 'registered', partial: false, retry: false, registry_url: '', headline: 'Este dominio ya está registrado', message: '', registrar: '', created: null, expires: null, updated: null, nameservers: [], dnssec: { state: 'unknown', title: 'El registro no lo informa', text: '' }, states: [], technical: [], offers: {} });
+  const none = { registrar: '', dnssec: null };
+  const EVIL = '<img src=x onerror="window.pwned=1"><script>window.pwned=1<\/script>';
+  let fails = 0;
+  const whois = (d) => {
+    if (d === 'malo') return [400, { code: 'digitalisimo_whois_invalid', message: 'Escribe el dominio completo, con su extensión, por ejemplo ejemplo.com o ejemplo.com.mx.' }];
+    if (d === 'muchas.com') return [429, { code: 'digitalisimo_whois_rate', message: 'Hiciste muchas consultas seguidas. Espera un minuto e intenta de nuevo.' }];
+    if (d === 'roto.com') return [500, null];
+    if (d === 'libre.com') return [200, { ...base(d), ...none, status: 'available', headline: 'Este dominio no está registrado', message: 'Parece que lo puedes registrar.', technical: [{ label: 'Fuente', value: 'RDAP de rdap.verisign.com' }], offers: { register: true } }];
+    if (d === 'libre.es') return [200, { ...base(d), ...none, status: 'unsupported', headline: 'La extensión .es no tiene consulta pública', message: 'No sabemos si el dominio está registrado.', registry_url: 'https://www.dominios.es/' }];
+    if (d === 'caido.mx') return [200, fails++ ? base(d) : { ...base(d), ...none, status: 'error', retry: true, headline: 'No pudimos consultar este dominio', message: 'Esto no quiere decir que esté libre. Intenta de nuevo en un minuto.', registry_url: 'https://www.registry.mx/' }];
+    if (d === 'parcial.mx') return [200, { ...base(d), partial: true, dnssec: null, message: 'El registro no contestó, así que faltan el registrador y las fechas.', nameservers: ['ns1.x.mx'] }];
+    if (d === 'evil.com') return [200, { ...base(d), display: EVIL, registrar: EVIL, nameservers: [EVIL], states: [{ title: EVIL, text: EVIL }], technical: [{ label: EVIL, value: EVIL }], registry_url: 'javascript:window.pwned=1', offers: { transfer: { url: 'javascript:window.pwned=1', price_text: EVIL } } }];
+    if (d === 'peñanevada.mx') return [200, { ...base('xn--peanevada-m6a.mx'), display: d }];
+    return [200, { ...base(d), registrar: 'Registrador de Ejemplo, Inc.', created: day('1995-08-14', '14 de agosto de 1995'), updated: day('2026-08-14', '14 de agosto de 2026'), expires: { ...day('2027-01-10', '10 de enero de 2027'), days: 12, days_text: 'Faltan 12 días', state: 'soon' }, nameservers: ['ns1.un-servidor-con-un-nombre-larguisimo-de-verdad.ejemplo.net', 'ns2.ejemplo.net'], dnssec: { state: 'on', title: 'Activo', text: 'Las respuestas de su DNS van firmadas y es más difícil suplantarlo.' }, states: [{ title: 'Protegido contra transferencias', text: 'No se puede cambiar de empresa registradora mientras tenga este candado.' }], technical: [{ label: 'Dominio consultado', value: d }, { label: 'Registro DS', value: '370 13 2 BE74359954660069D5C63D200C39F5603827D7DD02B56F120EE9F3A86764247C' }], offers: { others: true, transfer: { url: 'https://tienda.test/transferir/', price_text: '$250' } } }];
+  };
+  window.fetch = async (url, opts = {}) => {
+    const u = String(url); const body = opts.body ? JSON.parse(opts.body) : null;
+    window.log.push({ url: u, method: opts.method, body, headers: opts.headers || {} });
+    await new Promise((r) => setTimeout(r, body && body.q === 'lento.com' ? 500 : 20));
+    if (body && body.q === 'sinred.com') throw new TypeError('Failed to fetch');
+    if (u.endsWith('/whois')) { const [s, d] = whois(body.q); return { ok: s === 200, status: s, headers: { get: () => null }, json: async () => { if (d === null) throw new SyntaxError('x'); return d; } }; }
+    if (u.endsWith('/finder')) { const l = body.q.replace(/\..*$/, ''); return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ query: l, notice: '', main: { domain: `${l}.com`, display: '', ext: '.com', status: 'available', product_id: 20, requirement: '', price_text: '$309', renewal_text: '$509' }, instead_of: '', reason: '', taken: null, rows: [], suggestions: [], alternatives: [], together: [], partial: false }) }; }
+    return { ok: false, status: 404, headers: { get: () => null }, json: async () => ({}) };
+  };
+</script>
+</head>
+<body>
+<script>if (q.get('oscuro') === '1') document.body.className = 'oscuro';</script>
+<h1>¿De quién es un dominio?</h1>
+<!-- Lo que pinta [digitalisimo_whois] (Digitalisimo_Hosting_Whois::html()). -->
+<div class="digitalisimo-whois" data-digitalisimo-whois><form class="digitalisimo-whois__form" role="search" method="get" action=""><label class="digitalisimo-whois__label" for="dhw-1">¿Qué dominio quieres consultar?</label><div class="digitalisimo-whois__bar"><input id="dhw-1" class="digitalisimo-whois__input" type="search" name="dominio" value="" placeholder="ejemplo.com" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="253" required aria-describedby="dhw-1-hint"><button class="digitalisimo-whois__submit" type="submit">Consultar</button></div><p class="digitalisimo-whois__hint" id="dhw-1-hint">Escríbelo completo, con su extensión: ejemplo.com o ejemplo.com.mx.</p></form><div class="digitalisimo-whois__status" role="status" aria-live="polite"></div><div class="digitalisimo-whois__results" aria-busy="false"></div></div>
+<template id="digitalisimo-whois-finder"><div class="digitalisimo-finder" data-digitalisimo-finder><form class="digitalisimo-finder__form" role="search" method="get" action=""><label class="digitalisimo-finder__label" for="dhf-1">Busca tu dominio</label><div class="digitalisimo-finder__bar"><input id="dhf-1" class="digitalisimo-finder__input" type="search" name="dominio" value="" maxlength="253" required><button class="digitalisimo-finder__submit" type="submit">Buscar</button></div></form><div class="digitalisimo-finder__status" role="status" aria-live="polite"></div><div class="digitalisimo-finder__results" aria-busy="false"></div></div></template>
+<script src="../../digitalisimo-hosting/assets/whois.js"></script>
+<script src="../../digitalisimo-hosting/assets/finder.js"></script>
+</body>
+</html>

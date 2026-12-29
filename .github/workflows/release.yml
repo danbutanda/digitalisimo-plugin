@@ -414,6 +414,7 @@ jobs:
           php tests/hosting-mcp-settings.php
           php tests/hosting-domain-checkout.php
           php tests/hosting-domain-finder.php
+          php tests/hosting-whois.php
           php tests/hosting-dynadot.php
           php tests/hosting-namecheap-getinfo.php
           php tests/hosting-periods.php
@@ -810,6 +811,7 @@ jobs:
           node tests/elements-badge-chrome.mjs
           node tests/hosting-domain-search-chrome.mjs
           node tests/hosting-domain-finder-chrome.mjs
+          node tests/hosting-whois-chrome.mjs
           php tests/elements-shortcode-guard.php
           php tests/elements-text-relief.php
           node tests/elements-text-relief-chrome.mjs

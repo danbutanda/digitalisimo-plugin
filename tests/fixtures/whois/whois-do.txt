@@ -1,0 +1,11 @@
+Domain Name: ejemplo.do
+Updated Date: 2026-08-25T15:33:20Z
+Creation Date: 1995-08-29T04:00:00Z
+Registry Expiry Date: 2027-07-27T14:55:36Z
+Registrar: Registrador Ejemplo RD
+Domain Status: active https://icann.org/epp#active
+Registrant Name: Persona Titular Ejemplo
+Registrant Email: titular@correo-titular.test
+Name Server: ns1.dns-ejemplo.net
+Name Server: ns2.dns-ejemplo.net
+DNSSEC: unsigned

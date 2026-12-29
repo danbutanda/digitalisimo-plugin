@@ -1,0 +1,20 @@
+Registrant name: Persona Titular Ejemplo
+Registrant organisation: 
+Registrar name: Registrador Ejemplo Chile
+Registrar URL: https://www.nic.cl
+Creation date: 1997-08-29 00:00:00 CLST
+Expiration date: 2030-02-08 21:00:00 CLST
+Name server: a.dns-ejemplo.net (192.0.2.10)
+Name server: a.dns-ejemplo.net (2001:db8::10)
+Name server: b.dns-ejemplo.net (192.0.2.10)
+Name server: b.dns-ejemplo.net (2001:db8::10)
+Name server: c.dns-ejemplo.net (192.0.2.10)
+Name server: c.dns-ejemplo.net (2001:db8::10)
+Name server: ns9.dns-ejemplo.net
+
+%%
+%% For communication with domain contacts please use website.
+%% See https://www.nic.cl/registry/Whois.do?d=ejemplo.cl
+%%
+%% Registry Abuse Contact Email: abuse@registro.test
+%%

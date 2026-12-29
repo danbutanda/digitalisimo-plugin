@@ -1,0 +1,295 @@
+{
+ "objectClassName": "domain",
+ "handle": "D1-CNIC",
+ "ldhName": "negocio.lat",
+ "status": [
+  "ok"
+ ],
+ "entities": [
+  {
+   "objectClassName": "entity",
+   "handle": "TIT-1",
+   "roles": [
+    "registrant"
+   ],
+   "vcardArray": [
+    "vcard",
+    [
+     [
+      "version",
+      {},
+      "text",
+      "4.0"
+     ],
+     [
+      "fn",
+      {},
+      "text",
+      "Persona Titular Ejemplo"
+     ],
+     [
+      "org",
+      {},
+      "text",
+      "Empresa Titular Ejemplo"
+     ],
+     [
+      "adr",
+      {},
+      "text",
+      [
+       "",
+       "",
+       "Calle Privada 123",
+       "Ciudad Ejemplo",
+       "Estado Ejemplo",
+       "01234",
+       "MX"
+      ]
+     ],
+     [
+      "tel",
+      {
+       "type": "voice"
+      },
+      "uri",
+      "tel:+525500001234"
+     ],
+     [
+      "email",
+      {},
+      "text",
+      "titular@correo-titular.test"
+     ]
+    ]
+   ]
+  },
+  {
+   "objectClassName": "entity",
+   "handle": "299",
+   "roles": [
+    "registrar"
+   ],
+   "publicIds": [
+    {
+     "type": "IANA Registrar ID",
+     "identifier": "299"
+    }
+   ],
+   "vcardArray": [
+    "vcard",
+    [
+     [
+      "version",
+      {},
+      "text",
+      "4.0"
+     ],
+     [
+      "fn",
+      {},
+      "text",
+      "Otro Registrador S.A. de C.V."
+     ]
+    ]
+   ],
+   "entities": [
+    {
+     "objectClassName": "entity",
+     "roles": [
+      "abuse"
+     ],
+     "vcardArray": [
+      "vcard",
+      [
+       [
+        "version",
+        {},
+        "text",
+        "4.0"
+       ],
+       [
+        "fn",
+        {},
+        "text",
+        ""
+       ],
+       [
+        "tel",
+        {
+         "type": "voice"
+        },
+        "uri",
+        "tel:+15550001111"
+       ],
+       [
+        "email",
+        {},
+        "text",
+        "abuse@registrador.test"
+       ]
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "objectClassName": "entity",
+   "handle": "TIT-1",
+   "roles": [
+    "administrative"
+   ],
+   "vcardArray": [
+    "vcard",
+    [
+     [
+      "version",
+      {},
+      "text",
+      "4.0"
+     ],
+     [
+      "fn",
+      {},
+      "text",
+      "Persona Titular Ejemplo"
+     ],
+     [
+      "org",
+      {},
+      "text",
+      "Empresa Titular Ejemplo"
+     ],
+     [
+      "adr",
+      {},
+      "text",
+      [
+       "",
+       "",
+       "Calle Privada 123",
+       "Ciudad Ejemplo",
+       "Estado Ejemplo",
+       "01234",
+       "MX"
+      ]
+     ],
+     [
+      "tel",
+      {
+       "type": "voice"
+      },
+      "uri",
+      "tel:+525500001234"
+     ],
+     [
+      "email",
+      {},
+      "text",
+      "titular@correo-titular.test"
+     ]
+    ]
+   ]
+  },
+  {
+   "objectClassName": "entity",
+   "handle": "TIT-1",
+   "roles": [
+    "technical"
+   ],
+   "vcardArray": [
+    "vcard",
+    [
+     [
+      "version",
+      {},
+      "text",
+      "4.0"
+     ],
+     [
+      "fn",
+      {},
+      "text",
+      "Persona Titular Ejemplo"
+     ],
+     [
+      "org",
+      {},
+      "text",
+      "Empresa Titular Ejemplo"
+     ],
+     [
+      "adr",
+      {},
+      "text",
+      [
+       "",
+       "",
+       "Calle Privada 123",
+       "Ciudad Ejemplo",
+       "Estado Ejemplo",
+       "01234",
+       "MX"
+      ]
+     ],
+     [
+      "tel",
+      {
+       "type": "voice"
+      },
+      "uri",
+      "tel:+525500001234"
+     ],
+     [
+      "email",
+      {},
+      "text",
+      "titular@correo-titular.test"
+     ]
+    ]
+   ]
+  }
+ ],
+ "events": [
+  {
+   "eventAction": "registration",
+   "eventDate": "2020-02-14T00:06:25.0Z"
+  },
+  {
+   "eventAction": "expiration",
+   "eventDate": "2027-01-05T23:59:59.0Z"
+  },
+  {
+   "eventAction": "last update of RDAP database",
+   "eventDate": "2026-12-29T20:52:19Z"
+  },
+  {
+   "eventAction": "last changed",
+   "eventDate": "2026-02-08T00:07:15.0Z"
+  }
+ ],
+ "secureDNS": {
+  "delegationSigned": false
+ },
+ "nameservers": [
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "ns1.dns-ejemplo.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "ns2.dns-ejemplo.net"
+  }
+ ],
+ "remarks": [
+  {
+   "title": "Titular",
+   "description": [
+    "Persona Titular Ejemplo, titular@correo-titular.test"
+   ]
+  }
+ ],
+ "rdapConformance": [
+  "rdap_level_0"
+ ]
+}

@@ -35,5 +35,7 @@ require_once __DIR__ . '/includes/class-hosting-chargers.php';
 require_once __DIR__ . '/includes/class-hosting-subscriptions.php';
 require_once __DIR__ . '/includes/class-hosting-services-page.php';
 require_once __DIR__ . '/includes/class-hosting-finder.php';
+// Consulta WHOIS pública (RDAP y puerto 43): shortcode, elemento atómico y su ruta.
+require_once __DIR__ . '/includes/class-hosting-whois.php';
 require_once __DIR__ . '/includes/class-digitalisimo-updater.php';
 add_action( 'plugins_loaded', function() { Digitalisimo_Core::boot( 'hosting', 'Hosting', array( 'Digitalisimo_Hosting', 'page' ), array( 'Digitalisimo_Hosting', 'network_page' ) ); Digitalisimo_Updater::register( DIGITALISIMO_HOSTING_FILE, DIGITALISIMO_HOSTING_VERSION, 'digitalisimo-hosting' ); Digitalisimo_Hosting::init(); } );

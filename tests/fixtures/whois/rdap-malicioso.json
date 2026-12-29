@@ -1,0 +1,727 @@
+{
+ "objectClassName": "domain",
+ "ldhName": "malo.store",
+ "status": [
+  "<script>alert(1)</script>",
+  "client hold",
+  "estado raro del registro",
+  {
+   "a": 1
+  },
+  null,
+  "raro 0",
+  "raro 1",
+  "raro 2",
+  "raro 3",
+  "raro 4",
+  "raro 5",
+  "raro 6",
+  "raro 7",
+  "raro 8",
+  "raro 9",
+  "raro 10",
+  "raro 11",
+  "raro 12",
+  "raro 13",
+  "raro 14",
+  "raro 15",
+  "raro 16",
+  "raro 17",
+  "raro 18",
+  "raro 19",
+  "raro 20",
+  "raro 21",
+  "raro 22",
+  "raro 23",
+  "raro 24",
+  "raro 25",
+  "raro 26",
+  "raro 27",
+  "raro 28",
+  "raro 29",
+  "raro 30",
+  "raro 31",
+  "raro 32",
+  "raro 33",
+  "raro 34",
+  "raro 35",
+  "raro 36",
+  "raro 37",
+  "raro 38",
+  "raro 39",
+  "raro 40",
+  "raro 41",
+  "raro 42",
+  "raro 43",
+  "raro 44",
+  "raro 45",
+  "raro 46",
+  "raro 47",
+  "raro 48",
+  "raro 49",
+  "raro 50",
+  "raro 51",
+  "raro 52",
+  "raro 53",
+  "raro 54",
+  "raro 55",
+  "raro 56",
+  "raro 57",
+  "raro 58",
+  "raro 59",
+  "raro 60",
+  "raro 61",
+  "raro 62",
+  "raro 63",
+  "raro 64",
+  "raro 65",
+  "raro 66",
+  "raro 67",
+  "raro 68",
+  "raro 69",
+  "raro 70",
+  "raro 71",
+  "raro 72",
+  "raro 73",
+  "raro 74",
+  "raro 75",
+  "raro 76",
+  "raro 77",
+  "raro 78",
+  "raro 79",
+  "raro 80",
+  "raro 81",
+  "raro 82",
+  "raro 83",
+  "raro 84",
+  "raro 85",
+  "raro 86",
+  "raro 87",
+  "raro 88",
+  "raro 89",
+  "raro 90",
+  "raro 91",
+  "raro 92",
+  "raro 93",
+  "raro 94",
+  "raro 95",
+  "raro 96",
+  "raro 97",
+  "raro 98",
+  "raro 99",
+  "raro 100",
+  "raro 101",
+  "raro 102",
+  "raro 103",
+  "raro 104",
+  "raro 105",
+  "raro 106",
+  "raro 107",
+  "raro 108",
+  "raro 109",
+  "raro 110",
+  "raro 111",
+  "raro 112",
+  "raro 113",
+  "raro 114",
+  "raro 115",
+  "raro 116",
+  "raro 117",
+  "raro 118",
+  "raro 119",
+  "raro 120",
+  "raro 121",
+  "raro 122",
+  "raro 123",
+  "raro 124",
+  "raro 125",
+  "raro 126",
+  "raro 127",
+  "raro 128",
+  "raro 129",
+  "raro 130",
+  "raro 131",
+  "raro 132",
+  "raro 133",
+  "raro 134",
+  "raro 135",
+  "raro 136",
+  "raro 137",
+  "raro 138",
+  "raro 139",
+  "raro 140",
+  "raro 141",
+  "raro 142",
+  "raro 143",
+  "raro 144",
+  "raro 145",
+  "raro 146",
+  "raro 147",
+  "raro 148",
+  "raro 149",
+  "raro 150",
+  "raro 151",
+  "raro 152",
+  "raro 153",
+  "raro 154",
+  "raro 155",
+  "raro 156",
+  "raro 157",
+  "raro 158",
+  "raro 159",
+  "raro 160",
+  "raro 161",
+  "raro 162",
+  "raro 163",
+  "raro 164",
+  "raro 165",
+  "raro 166",
+  "raro 167",
+  "raro 168",
+  "raro 169",
+  "raro 170",
+  "raro 171",
+  "raro 172",
+  "raro 173",
+  "raro 174",
+  "raro 175",
+  "raro 176",
+  "raro 177",
+  "raro 178",
+  "raro 179",
+  "raro 180",
+  "raro 181",
+  "raro 182",
+  "raro 183",
+  "raro 184",
+  "raro 185",
+  "raro 186",
+  "raro 187",
+  "raro 188",
+  "raro 189",
+  "raro 190",
+  "raro 191",
+  "raro 192",
+  "raro 193",
+  "raro 194",
+  "raro 195",
+  "raro 196",
+  "raro 197",
+  "raro 198",
+  "raro 199"
+ ],
+ "entities": [
+  {
+   "objectClassName": "entity",
+   "handle": "299",
+   "roles": [
+    "registrar"
+   ],
+   "publicIds": [
+    {
+     "type": "IANA Registrar ID",
+     "identifier": "299"
+    }
+   ],
+   "vcardArray": [
+    "vcard",
+    [
+     [
+      "version",
+      {},
+      "text",
+      "4.0"
+     ],
+     [
+      "fn",
+      {},
+      "text",
+      "<img src=x onerror=alert(1)>Registrador ‮odasrever\u0007 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+     ]
+    ]
+   ],
+   "entities": [
+    {
+     "objectClassName": "entity",
+     "roles": [
+      "abuse"
+     ],
+     "vcardArray": [
+      "vcard",
+      [
+       [
+        "version",
+        {},
+        "text",
+        "4.0"
+       ],
+       [
+        "fn",
+        {},
+        "text",
+        ""
+       ],
+       [
+        "tel",
+        {
+         "type": "voice"
+        },
+        "uri",
+        "tel:+15550001111"
+       ],
+       [
+        "email",
+        {},
+        "text",
+        "abuse@registrador.test"
+       ]
+      ]
+     ]
+    }
+   ]
+  },
+  "texto",
+  null,
+  {
+   "roles": "registrar"
+  }
+ ],
+ "events": [
+  {
+   "eventAction": "registration",
+   "eventDate": "no es una fecha"
+  },
+  {
+   "eventAction": "expiration",
+   "eventDate": [
+    "2027"
+   ]
+  },
+  {
+   "eventAction": "last changed",
+   "eventDate": "99999-01-01T00:00:00Z"
+  },
+  7
+ ],
+ "secureDNS": "si",
+ "nameservers": [
+  {
+   "ldhName": "javascript:alert(1)"
+  },
+  {
+   "ldhName": "<b>ns</b>.malo.store"
+  },
+  {
+   "ldhName": [
+    "x"
+   ]
+  },
+  "y",
+  {
+   "ldhName": "ns1.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n0.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n1.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n2.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n3.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n4.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n5.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n6.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n7.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n8.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n9.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n10.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n11.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n12.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n13.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n14.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n15.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n16.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n17.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n18.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n19.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n20.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n21.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n22.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n23.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n24.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n25.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n26.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n27.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n28.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n29.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n30.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n31.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n32.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n33.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n34.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n35.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n36.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n37.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n38.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n39.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n40.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n41.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n42.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n43.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n44.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n45.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n46.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n47.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n48.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n49.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n50.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n51.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n52.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n53.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n54.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n55.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n56.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n57.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n58.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n59.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n60.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n61.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n62.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n63.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n64.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n65.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n66.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n67.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n68.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n69.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n70.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n71.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n72.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n73.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n74.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n75.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n76.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n77.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n78.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n79.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n80.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n81.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n82.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n83.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n84.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n85.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n86.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n87.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n88.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n89.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n90.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n91.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n92.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n93.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n94.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n95.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n96.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n97.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n98.valido.net"
+  },
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "n99.valido.net"
+  }
+ ],
+ "rdapConformance": [
+  "rdap_level_0"
+ ]
+}

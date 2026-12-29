@@ -37,6 +37,8 @@ class Digitalisimo_Hosting {
 		if ( class_exists( 'Digitalisimo_Hosting_Product_Editor' ) && is_admin() ) Digitalisimo_Hosting_Product_Editor::init();
 		// Buscador de dominios estilo registrador: shortcode, elemento atómico, carrito vacío y su ruta pública.
 		if ( class_exists( 'Digitalisimo_Hosting_Finder' ) ) Digitalisimo_Hosting_Finder::init();
+		// Consulta WHOIS: shortcode, elemento atómico y su ruta pública.
+		if ( class_exists( 'Digitalisimo_Hosting_Whois' ) ) Digitalisimo_Hosting_Whois::init();
 	}
 
 	private static function defaults() {
@@ -324,6 +326,8 @@ class Digitalisimo_Hosting {
 			echo '<h2>Buscador de dominios</h2>';
 			echo '<p class="description">Ponlo con el shortcode <code>[digitalisimo_buscador_dominios]</code> o con el elemento «Buscador de dominios» del editor. Busca a la vez todas las extensiones con producto y agrega al carrito sin salir de la página. El carrito vacío también lo muestra.</p>';
 			self::finder_fields( $o );
+			echo '<h2>Consulta WHOIS</h2>';
+			echo '<p class="description">Ponla con el shortcode <code>[digitalisimo_whois]</code> o con el elemento «Consulta WHOIS» del editor: dice si un dominio está registrado, con qué registrador, cuándo vence y sus DNS, sin mostrar datos del titular. Usa fuentes gratuitas de los registros, no tu cuenta del registrador. Los dominios .mx se consultan por el puerto 43: si tu servidor bloquea esa salida, la consulta lo dice y sólo puede confirmar los que tienen DNS activo; pide a tu hosting abrir la salida TCP al puerto 43 de whois.mx. Los botones para registrar o transferir salen solos de tus productos marcados como «Dominio».</p>';
 			echo '<h2>Formulario de DIGITALÍSIMO Elements</h2>';
 			self::field( 'form_selector', 'Selector CSS del formulario', $o ); self::field( 'domain_field', 'Campo dominio', $o ); self::field( 'extension_field', 'Campo extensión', $o );
 			echo '<p>Usa <code>[resultado_dominio]</code> en el widget Formulario de DIGITALÍSIMO Elements. El shortcode anterior <code>[digitalisimo_domain_search]</code> se conserva para páginas existentes.</p>';

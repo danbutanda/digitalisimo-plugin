@@ -316,12 +316,23 @@
     }
   }, true);
 
+  // Un buscador que se agrega después de cargar la página (el que abre la consulta WHOIS) avisa con este evento.
+  document.addEventListener('digitalisimo-finder:mount', (event) => {
+    const root = event.target;
+    if (!root || !root.matches || !root.matches(ROOT)) return;
+    tune(root, root.querySelector('.digitalisimo-finder__submit'));
+    const i = root.querySelector('input[name="dominio"]');
+    if (i && i.value.trim()) search(root, i.value);
+  });
+
   const init = () => {
     const roots = document.querySelectorAll(ROOT);
     if (!roots.length) return;
     roots.forEach((root) => tune(root, root.querySelector('.digitalisimo-finder__submit')));
     // Con artículos en el carrito (cookie de WooCommerce), la barra aparece desde el principio.
     if (/(^|;\s*)woocommerce_items_in_cart=1/.test(document.cookie)) loadCart();
+    // En una página con la consulta WHOIS, ?dominio= es para ella: el buscador no gasta una búsqueda que nadie pidió.
+    if (document.querySelector('[data-digitalisimo-whois]')) return;
     // ?dominio= (sin JavaScript el formulario recarga con lo escrito; también sirve como enlace compartible).
     let linked = '';
     try { linked = new URL(window.location.href).searchParams.get('dominio') || ''; } catch (e) { linked = ''; }
