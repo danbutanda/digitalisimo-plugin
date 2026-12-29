@@ -655,4 +655,45 @@ foreach ( array(
 	check( ! $asked['card'] && $by( 'Guías de compra' ) && false !== strpos( (string) ( $asked['tool']['detail'] ?? '' ), 'valen' ), 'M24: ' . $what . ' no hace nada y dice qué vale: ' . json_encode( $asked['tool']['detail'] ?? $asked['tool'], JSON_UNESCAPED_UNICODE ) );
 }
 
+/* ================= Revisión del 2026-12-28 ================= */
+$X   = 'Digitalisimo_AI_Post_Terms';
+$say = function ( $r ) { return is_wp_error( $r ) ? $r->get_error_code() . ': ' . $r->get_error_message() : json_encode( $r, JSON_UNESCAPED_UNICODE ); };
+$see = function () { return serialize( array( $GLOBALS['terms'], $GLOBALS['rel'], $GLOBALS['tmeta'] ?? null ) ); };
+$uno = make_term( 'Consejos', 'category' );
+$dos = make_term( 'Recomendaciones', 'category' );
+$GLOBALS['rel'][ $pid ]['category'] = array( $uno );
+
+/* ---------------- M25: el sello y el candado, en todas las acciones (create_term se comprueba sola: si alguien la creó antes, no hace nada) ---------------- */
+foreach ( array(
+	'update'      => array( array( 'action' => 'update', 'post_id' => $pid, 'terms' => array( array( 'taxonomy' => 'categoría', 'names' => array( 'Recomendaciones' ) ) ) ), function () use ( $pid ) { $GLOBALS['posts'][ $pid ]->post_title .= ' (nueva)'; } ),
+	'edit_term'   => array( array( 'action' => 'edit_term', 'taxonomy' => 'categoría', 'term_id' => $uno, 'new_name' => 'Tips' ), function () use ( $uno ) { $GLOBALS['terms'][ $uno ]->description = 'Lo que alguien escribió'; } ),
+	'merge_term'  => array( array( 'action' => 'merge_term', 'taxonomy' => 'categoría', 'term_id' => $uno, 'into_id' => $dos ), function () use ( $dos ) { $GLOBALS['terms'][ $dos ]->name = 'Otra cosa'; } ),
+	'delete_term' => array( array( 'action' => 'delete_term', 'taxonomy' => 'categoría', 'term_id' => $uno ), function () use ( $uno ) { $GLOBALS['terms'][ $uno ]->name = 'Consejos del taller'; } ),
+) as $what => $case ) {
+	$asked = $ask( $case[0] );
+	$case[1]();
+	$was = $see();
+	$yes( $asked );
+	check( $asked['card'] && $was === $see() && false !== strpos( json_encode( $sent(), JSON_UNESCAPED_UNICODE ), 'la tarjeta' ), 'M25: ' . $what . ': si algo cambió después de la tarjeta, no se hace: ' . json_encode( $sent(), JSON_UNESCAPED_UNICODE ) );
+}
+$GLOBALS['terms'][ $dos ]->name = 'Recomendaciones';
+$held = Digitalisimo_AI_Assistant_Guard::lock( 'obj_' . substr( md5( 'tax|category' ), 0, 16 ) );
+$was  = $see();
+$r    = $X::execute( array( 'action' => 'delete_term', 'taxonomy' => 'categoría', 'term_id' => $uno ) );
+Digitalisimo_AI_Assistant_Guard::unlock( $held );
+check( is_wp_error( $r ) && 'digitalisimo_ia_post_terms_busy' === $r->get_error_code() && Digitalisimo_AI_Assistant_Tools::not_applied( $r ) && $was === $see(), 'M25: dos cambios a la vez no se pisan: ' . $say( $r ) );
+
+/* ---------------- M26: un deshacer a medias no cuenta como deshecho ---------------- */
+$GLOBALS['posts'][ $pid ]->post_author = 1;
+$did = $X::execute( array( 'action' => 'update', 'post_id' => $pid, 'terms' => array( array( 'taxonomy' => 'categoría', 'mode' => 'replace', 'names' => array( 'Tornillería' ) ), array( 'taxonomy' => 'etiqueta', 'names' => array( 'Rebajas de enero' ) ) ) ) );
+$key = is_array( $did ) ? $did['change_id'] : '';
+$tag = $by( 'Rebajas de enero', 'post_tag' );
+$GLOBALS['fail_set'] = array( $pid );
+$r   = $X::execute( array( 'action' => 'undo', 'change_id' => $key ) );
+$GLOBALS['fail_set'] = array();
+check( $tag && is_wp_error( $r ) && 'digitalisimo_ia_post_terms_undo_partial' === $r->get_error_code() && empty( $X::get( $key )['undone'] ), 'M26: a medias, se dice y no se marca: ' . $say( $did ) . $say( $r ) );
+$GLOBALS['rel'][ $pid ]['category'] = array( $uno ); // La mitad ya había regresado.
+$r = $X::execute( array( 'action' => 'undo', 'change_id' => $key ) );
+check( is_array( $r ) && array( $uno ) === array_values( $GLOBALS['rel'][ $pid ]['category'] ) && ! empty( $X::get( $key )['undone'] ), 'M26: pedido otra vez, termina aunque una parte ya estuviera: ' . $say( $r ) );
+
 echo "OK ia-assistant-terminos: {$checks} comprobaciones\n";

@@ -704,6 +704,18 @@ check( $card && 0 === strpos( $card['text'], 'Voy a sacar de la papelera de medi
 t_yes( $ev );
 check( 'inherit' === $P( $mostrador )->post_status, 'M10: deshacer lo regresa a la biblioteca' );
 
+/* ---------------- R9: al desinstalar se van las copias y sus registros, y nada más ---------------- */
+@mkdir( UPLOADS . '/digitalisimo-ai-undo/abc', 0777, true );
+file_put_contents( UPLOADS . '/digitalisimo-ai-undo/abc/foto.jpg', 'x' );
+file_put_contents( UPLOADS . '/digitalisimo-ai-undo/index.php', 'x' );
+file_put_contents( DIR . 'queda.jpg', 'x' );
+$GLOBALS['wpdb'] = new class { public $prefix = 'wp_'; public function query( $sql ) { return 0; } };
+if ( ! function_exists( 'wp_clear_scheduled_hook' ) ) { function wp_clear_scheduled_hook( $h ) { return 0; } }
+if ( ! function_exists( 'delete_option' ) ) { function delete_option( $k ) { unset( $GLOBALS['options'][ $k ] ); return true; } }
+define( 'WP_UNINSTALL_PLUGIN', true );
+include dirname( __DIR__ ) . '/digitalisimo-ia-tools/uninstall.php';
+check( ! file_exists( UPLOADS . '/digitalisimo-ai-undo' ) && ! isset( $GLOBALS['options'][ Digitalisimo_AI_Content_Media::CHANGES ] ) && is_file( DIR . 'queda.jpg' ), 'R9: desinstalar borra las copias para deshacer y su registro, no los archivos del sitio' );
+
 // Limpieza de la carpeta temporal.
 foreach ( array_merge( glob( DIR . '*' ), glob( UPLOADS . '/digitalisimo-ai-undo/*/*' ), glob( UPLOADS . '/digitalisimo-ai-undo/*' ) ) as $f ) is_dir( $f ) ? @rmdir( $f ) : @unlink( $f );
 

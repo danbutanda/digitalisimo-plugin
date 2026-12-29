@@ -1,5 +1,6 @@
 <?php
 defined( 'ABSPATH' ) || exit;
+require_once __DIR__ . '/class-digitalisimo-ai-sealed-tool.php';
 
 // Publicado en IA Tools 1.0.91.
 /**
@@ -31,7 +32,8 @@ defined( 'ABSPATH' ) || exit;
  * cuál en lugar de proponer un cambio que fallaría. Permisos: `edit_post` de esa entrada, `edit_others_posts` del tipo
  * para poner a otra persona como autor, `assign_terms` de la taxonomía y `edit_terms` (en categorías y etiquetas,
  * `manage_categories`) para crear un término. La tarjeta del Asistente la arma card() en llano, sin números ni nombres
- * internos (Digitalisimo_AI_Assistant_Card). El registro para deshacer (CHANGES, sin carga automática) guarda sólo
+ * internos (Digitalisimo_AI_Assistant_Card), y va sellada: al confirmar, lo que dice se vuelve a comprobar (seal()) y el
+ * cambio corre con el candado de lo que toca (locks()), como en Digitalisimo_AI_Sealed_Tool. El registro para deshacer (CHANGES, sin carga automática) guarda sólo
  * números: entrada, usuarios y términos de antes y de después.
  */
 final class Digitalisimo_AI_Post_Terms {
@@ -144,6 +146,7 @@ final class Digitalisimo_AI_Post_Terms {
 					'limit'       => array( 'type' => 'integer', 'minimum' => 1, 'maximum' => self::LIST_MAX, 'description' => 'search con term: cuántas entradas (20 si no se dice).' ),
 					'offset'      => array( 'type' => 'integer', 'minimum' => 0 ),
 					'include'     => array( 'type' => 'array', 'maxItems' => 2, 'items' => array( 'type' => 'string', 'enum' => self::LIST_EXTRAS ), 'description' => 'search con term: imagen (su dirección y su id en la biblioteca, imagen_id) o extracto de cada entrada, sólo si los necesitas.' ),
+					'seal'        => array( 'type' => 'string', 'maxLength' => 64 ),
 					'page'        => array( 'type' => 'integer', 'minimum' => 1, 'description' => 'search con term: la página de entradas (1, 2…).' ),
 				),
 				'additionalProperties' => false,
@@ -172,36 +175,127 @@ final class Digitalisimo_AI_Post_Terms {
 		if ( 'search' === $action ) {
 			return true;
 		}
-		if ( in_array( $action, self::TERM_ACTIONS, true ) ) {
-			$plan = self::term_plan( $input );
-		} else {
-			$plan = 'undo' === $action ? self::undo_plan( $input ) : self::plan( $input );
-		}
+		$plan = self::plan_of( $action, $input );
 		return is_wp_error( $plan ) ? $plan : true;
+	}
+
+	/** El plan de cualquier acción que cambia algo. */
+	private static function plan_of( $action, array $input ) {
+		if ( in_array( $action, self::TERM_ACTIONS, true ) ) {
+			return self::term_plan( $input );
+		}
+		return 'undo' === $action ? self::undo_plan( $input ) : self::plan( $input );
+	}
+
+	/** Lo que la tarjeta dice y el plan guarda sólo por su número: con otro nombre o en otro estado ya no es lo mismo. */
+	private static function seal( array $plan ) {
+		unset( $plan['tax'], $plan['type'] );
+		if ( 'edit_term' === ( $plan['action'] ?? '' ) ) {
+			unset( $plan['objects'] ); // Cambiar su nombre no depende de cuántas entradas tiene.
+		}
+		$is = array();
+		foreach ( array( 'term', 'into', 'default' ) as $key ) {
+			if ( isset( $plan[ $key ] ) && is_object( $plan[ $key ] ) ) {
+				$is[ $key ] = array_diff_key( self::snapshot( $plan[ $key ] ), array( 'meta' => 1 ) );
+			}
+		}
+		if ( isset( $plan['post'] ) && is_object( $plan['post'] ) ) {
+			$is['post'] = array( (string) $plan['post']->post_title, (string) $plan['post']->post_status, (int) $plan['post']->post_author );
+		}
+		return Digitalisimo_AI_Sealed_Tool::fingerprint_of( self::NAME, array( $plan, $is ) );
+	}
+
+	/** Lo que toca un plan: la entrada y las clasificaciones, y los menús si lleva o llevaba enlaces. @return string[] */
+	private static function locks( array $plan ) {
+		$out = array();
+		if ( isset( $plan['post'] ) && is_object( $plan['post'] ) ) {
+			$out[] = 'post|' . (int) $plan['post']->ID;
+		}
+		foreach ( array_merge( array_keys( (array) ( $plan['taxes'] ?? array() ) ), isset( $plan['tax'] ) && is_object( $plan['tax'] ) ? array( $plan['tax']->name ) : array() ) as $tax ) {
+			$out[] = 'tax|' . $tax;
+		}
+		if ( ! empty( $plan['menus'] ) || ! empty( $plan['entry']['menus'] ) ) {
+			$out[] = 'menus|todos';
+		}
+		return array_values( array_unique( $out ) );
+	}
+
+	/** Con el candado puesto, lo siguiente se lee de la base. */
+	private static function refresh( array $plan ) {
+		Digitalisimo_AI_Change_Tool::reread( self::CHANGES );
+		Digitalisimo_AI_Change_Tool::reread( self::REMAP );
+		if ( ! function_exists( 'wp_cache_delete' ) || ! function_exists( 'wp_cache_set' ) ) {
+			return;
+		}
+		if ( isset( $plan['post'] ) && is_object( $plan['post'] ) ) {
+			wp_cache_delete( (int) $plan['post']->ID, 'posts' );
+			foreach ( array_keys( (array) ( $plan['taxes'] ?? array() ) ) as $tax ) {
+				wp_cache_delete( (int) $plan['post']->ID, $tax . '_relationships' );
+			}
+		}
+		foreach ( array( 'term', 'into', 'default' ) as $key ) {
+			if ( isset( $plan[ $key ] ) && is_object( $plan[ $key ] ) ) {
+				wp_cache_delete( (int) $plan[ $key ]->term_id, 'terms' );
+				wp_cache_delete( (int) $plan[ $key ]->term_id, 'term_meta' );
+			}
+		}
+		wp_cache_set( 'last_changed', microtime(), 'posts' );
+		wp_cache_set( 'last_changed', microtime(), 'terms' );
 	}
 
 	public static function execute( $input = null ) {
 		$input  = is_array( $input ) ? $input : array();
 		$action = (string) ( $input['action'] ?? '' );
+		$seal   = is_string( $input['seal'] ?? null ) ? $input['seal'] : '';
 		if ( 'search' === $action ) {
-			return self::search( $input );
+			return self::open( self::search( $input ) );
 		}
-		if ( 'undo' === $action ) {
-			$plan = self::undo_plan( $input );
+		if ( ! isset( self::KEYS[ $action ] ) ) {
+			return self::error( 'action', 'Esa acción no existe: usa search, update, edit_term, create_term, merge_term, delete_term o undo.' );
+		}
+		$plan = self::plan_of( $action, $input );
+		if ( is_wp_error( $plan ) ) {
+			return $plan;
+		}
+		if ( isset( $plan['nothing'] ) ) {
+			return self::unchanged( $plan );
+		}
+		$print = self::seal( $plan );
+		if ( '' !== $seal && ! hash_equals( $print, $seal ) ) {
+			return self::error( 'changed', Digitalisimo_AI_Sealed_Tool::CHANGED, 412 );
+		}
+		$held = array();
+		try {
+			foreach ( self::locks( $plan ) as $name ) {
+				$key = Digitalisimo_AI_Change_Tool::hold( 'obj_' . substr( md5( $name ), 0, 16 ), Digitalisimo_AI_Sealed_Tool::HOLD, 2 );
+				if ( false === $key ) {
+					return self::error( 'busy', Digitalisimo_AI_Sealed_Tool::BUSY, 423 );
+				}
+				$held[] = $key;
+			}
+			self::refresh( $plan );
+			$plan = self::plan_of( $action, $input );
 			if ( is_wp_error( $plan ) ) {
 				return $plan;
 			}
-			return isset( $plan['op'] ) ? self::apply_term_undo( $plan ) : self::apply_undo( $plan );
+			if ( isset( $plan['nothing'] ) ) {
+				return self::unchanged( $plan );
+			}
+			if ( ! hash_equals( $print, self::seal( $plan ) ) ) {
+				return self::error( 'changed', Digitalisimo_AI_Sealed_Tool::CHANGED, 412 );
+			}
+			if ( 'undo' === $action ) {
+				return self::open( isset( $plan['op'] ) ? self::apply_term_undo( $plan ) : self::apply_undo( $plan ) );
+			}
+			return self::open( 'update' === $action ? self::apply( $plan ) : self::apply_term( $plan ) );
+		} finally {
+			array_map( array( 'Digitalisimo_AI_Change_Tool', 'let_go' ), $held );
 		}
-		if ( in_array( $action, self::TERM_ACTIONS, true ) ) {
-			$plan = self::term_plan( $input );
-			return is_wp_error( $plan ) ? $plan : ( isset( $plan['nothing'] ) ? self::unchanged( $plan ) : self::apply_term( $plan ) );
-		}
-		if ( 'update' !== $action ) {
-			return self::error( 'action', 'Esa acción no existe: usa search, update, edit_term, create_term, merge_term, delete_term o undo.' );
-		}
-		$plan = self::plan( $input );
-		return is_wp_error( $plan ) ? $plan : ( isset( $plan['nothing'] ) ? self::unchanged( $plan ) : self::apply( $plan ) );
+	}
+
+	/** Lo que sale hacia el modelo o el MCP, sin claves a la vista (una descripción puede llevar una). */
+	private static function open( $result ) {
+		return is_array( $result ) ? Digitalisimo_AI_Content_Secrets::filter( $result, '', false ) : $result;
 	}
 
 	/**
@@ -215,7 +309,7 @@ final class Digitalisimo_AI_Post_Terms {
 			return null;
 		}
 		foreach ( $input as $key => $value ) {
-			if ( 'action' === $key || 'confirm_code' === $key || in_array( $key, $valid, true ) || null === $value || '' === $value || false === $value || array() === $value ) {
+			if ( 'action' === $key || 'confirm_code' === $key || 'seal' === $key || in_array( $key, $valid, true ) || null === $value || '' === $value || false === $value || array() === $value ) {
 				continue;
 			}
 			$why = 'create_term' === $action && in_array( $key, array( 'post', 'post_id', 'terms' ), true ) ? ' create_term sólo la crea, sin ponerla en nada; para ponérsela a una entrada usa update (si falta, la crea).' : '';
@@ -541,8 +635,9 @@ final class Digitalisimo_AI_Post_Terms {
 		}
 		$type    = get_post_type_object( $post->post_type );
 		$changed = array();
+		$half    = ! empty( $entry['half'] ); // Uno que se quedó a medias: lo que ya regresó no es un cambio de alguien.
 		if ( is_array( $entry['author'] ) ) {
-			if ( (int) $post->post_author !== (int) $entry['author'][1] ) {
+			if ( (int) $post->post_author !== (int) $entry['author'][1] && ! ( $half && (int) $post->post_author === (int) $entry['author'][0] ) ) {
 				$changed[] = 'el autor';
 			} elseif ( (int) $entry['author'][0] !== (int) get_current_user_id() && ! current_user_can( self::cap( $type, 'edit_others_posts' ) ) ) {
 				return self::error( 'author_forbidden', 'Tu usuario no puede poner a otra persona como autor (eso lo puede hacer quien edita o administra el sitio).', 403 );
@@ -560,18 +655,19 @@ final class Digitalisimo_AI_Post_Terms {
 			// Un término que se borró y se recreó al deshacer tiene otro número (live()).
 			$after  = array_map( array( __CLASS__, 'live' ), (array) $pair['after'] );
 			$before = array_map( array( __CLASS__, 'live' ), (array) $pair['before'] );
-			if ( self::differs( self::current( $post->ID, $key ), $after ) ) {
+			$now = self::current( $post->ID, $key );
+			if ( self::differs( $now, $after ) && ! ( $half && ! self::differs( $now, $before ) ) ) {
 				$changed[] = self::tax_word( $tax, true );
 			}
 			foreach ( $before as $id ) {
 				if ( ! is_object( get_term( $id, $key ) ) ) {
-					return self::error( 'term_gone', 'Una de ' . self::tax_word( $tax, true ) . ' que tenía ' . self::post_phrase( $post ) . ' ya no existe: no lo deshago para no dejarla sin ella.', 409 );
+					return self::error( 'term_gone', 'Una de ' . self::tax_word( $tax, true ) . ' que tenía ' . self::post_phrase( $post ) . ' ya no existe: no lo deshago para no dejarla sin ella.', 412 );
 				}
 			}
 			$taxes[ $key ] = array( 'tax' => $tax, 'before' => $before );
 		}
 		if ( $changed ) {
-			return self::error( 'changed_since', 'Después de ese cambio alguien cambió ' . self::join( array_unique( $changed ) ) . ' de ' . self::post_phrase( $post ) . ': no lo deshago para no borrar ese cambio.', 409 );
+			return self::error( 'changed_since', 'Después de ese cambio alguien cambió ' . self::join( array_unique( $changed ) ) . ' de ' . self::post_phrase( $post ) . ': no lo deshago para no borrar ese cambio.', 412 );
 		}
 		// Los términos que creó ese cambio se borran si, al deshacerlo, ya nada los usa ni tienen hijos.
 		$drop = array();
@@ -595,16 +691,20 @@ final class Digitalisimo_AI_Post_Terms {
 	private static function apply_undo( array $plan ) {
 		$post  = $plan['post'];
 		$entry = $plan['entry'];
+		$stop  = function ( $what ) use ( $entry ) {
+			self::set_entry( (string) $entry['id'], array( 'half' => 1 ) );
+			return self::error( 'undo_partial', 'No pude regresar ' . $what . '. Lo de antes sigue guardado: puedes pedir otra vez que lo deshaga.', 500 );
+		};
 		if ( is_array( $entry['author'] ) ) {
 			$done = wp_update_post( array( 'ID' => (int) $post->ID, 'post_author' => (int) $entry['author'][0] ), true );
 			if ( is_wp_error( $done ) || ! $done ) {
-				return self::error( 'author_failed', 'No pude regresar el autor. No cambié nada.', 500 );
+				return $stop( 'el autor' );
 			}
 		}
 		foreach ( $plan['taxes'] as $key => $t ) {
 			$set = wp_set_object_terms( (int) $post->ID, $t['before'], $key, false );
-			if ( is_wp_error( $set ) ) {
-				return self::error( 'terms_failed', 'No pude regresar ' . self::tax_word( $t['tax'], true ) . '. Revisa la entrada antes de repetir.', 500 );
+			if ( is_wp_error( $set ) || self::differs( self::current( $post->ID, $key ), $t['before'] ) ) {
+				return $stop( self::tax_word( $t['tax'], true ) );
 			}
 		}
 		self::drop_terms( $plan['drop'] );
@@ -619,8 +719,21 @@ final class Digitalisimo_AI_Post_Terms {
 	/* La tarjeta del Asistente, en llano.                                  */
 	/* ------------------------------------------------------------------ */
 
-	/** @return array|null `text` y `undo` (null si no se puede armar: la tarjeta genérica). */
+	/** @return array|null `text`, `undo` y su sello (null si no se puede armar: la tarjeta genérica). */
 	public static function card( array $input ) {
+		$card = self::words_of( $input );
+		if ( ! is_array( $card ) ) {
+			return $card;
+		}
+		$plan = self::plan_of( (string) ( $input['action'] ?? '' ), $input );
+		if ( is_array( $plan ) && ! isset( $plan['nothing'] ) ) {
+			$card['server_input'] = array( 'seal' => self::seal( $plan ) );
+		}
+		$card['text'] = Digitalisimo_AI_Content_Secrets::text( $card['text'] ?? '' );
+		return $card;
+	}
+
+	private static function words_of( array $input ) {
 		$action = (string) ( $input['action'] ?? '' );
 		if ( 'undo' === $action ) {
 			return self::undo_card( $input );
@@ -1173,7 +1286,7 @@ final class Digitalisimo_AI_Post_Terms {
 		// Una fusión o un borrado de ésta que se cortó a la mitad: repetirlo partiría el registro en dos; primero se deshace.
 		foreach ( self::entries() as $row ) {
 			if ( ! empty( $row['pending'] ) && empty( $row['undone'] ) && (string) ( $row['tax'] ?? '' ) === $tax->name && self::live( (int) ( $row['term'] ?? 0 ) ) === (int) $term->term_id ) {
-				return self::error( 'pending', 'La vez pasada ' . ( 'merge' === $row['op'] ? 'juntar' : 'borrar' ) . ' ' . self::term_phrase( $tax, $term->name ) . ' se cortó a la mitad. Primero hay que deshacer ese cambio (action undo con change_id ' . $row['id'] . ') para dejarla como estaba; después se puede repetir.', 409 );
+				return self::error( 'pending', 'La vez pasada ' . ( 'merge' === $row['op'] ? 'juntar' : 'borrar' ) . ' ' . self::term_phrase( $tax, $term->name ) . ' se cortó a la mitad. Primero hay que deshacer ese cambio (action undo con change_id ' . $row['id'] . ') para dejarla como estaba; después se puede repetir.', 412 );
 			}
 		}
 		if ( self::is_default( $term, $tax ) ) {
@@ -1603,10 +1716,15 @@ final class Digitalisimo_AI_Post_Terms {
 	}
 
 	private static function remap( $old, $new ) {
-		$map         = get_option( self::REMAP, array() );
-		$map         = is_array( $map ) ? $map : array();
-		$map[ $old ] = (int) $new;
-		update_option( self::REMAP, array_slice( $map, -500, null, true ), false );
+		self::rewrite(
+			self::REMAP,
+			function () use ( $old, $new ) {
+				$map         = get_option( self::REMAP, array() );
+				$map         = is_array( $map ) ? $map : array();
+				$map[ $old ] = (int) $new;
+				return array_slice( $map, -500, null, true );
+			}
+		);
 	}
 
 	/** Deshacer edit_term, merge_term o delete_term: qué se regresa, comprobado antes de escribir. */
@@ -1633,16 +1751,16 @@ final class Digitalisimo_AI_Post_Terms {
 			$now = self::snapshot( $term );
 			foreach ( array( 'name' => 'el nombre', 'slug' => 'la dirección', 'description' => 'la descripción', 'parent' => 'dónde está', 'meta' => 'sus datos' ) as $key => $word ) {
 				if ( ( $now[ $key ] ?? null ) != ( $snap[ $key ] ?? null ) ) { // phpcs:ignore Universal.Operators.StrictComparisons -- los datos propios se comparan por valor.
-					return self::error( 'changed_since', 'Después de crear ' . $what . ' alguien le cambió ' . $word . ': no la borro para no perder ese cambio.', 409 );
+					return self::error( 'changed_since', 'Después de crear ' . $what . ' alguien le cambió ' . $word . ': no la borro para no perder ese cambio.', 412 );
 				}
 			}
 			$used = get_objects_in_term( (int) $term->term_id, $tax->name );
 			$kids = ! empty( $tax->hierarchical ) ? get_terms( array( 'taxonomy' => $tax->name, 'parent' => (int) $term->term_id, 'hide_empty' => false, 'fields' => 'ids' ) ) : array();
 			if ( is_wp_error( $used ) || ! is_array( $used ) || $used ) {
-				return self::error( 'in_use', 'Después de crear ' . $what . ' ya se puso en ' . ( is_array( $used ) && $used ? self::things( count( $used ), $plan['type'] ) : 'algún contenido' ) . ': no la borro. Si de verdad quieres borrarla, pídelo (delete_term).', 409 );
+				return self::error( 'in_use', 'Después de crear ' . $what . ' ya se puso en ' . ( is_array( $used ) && $used ? self::things( count( $used ), $plan['type'] ) : 'algún contenido' ) . ': no la borro. Si de verdad quieres borrarla, pídelo (delete_term).', 412 );
 			}
 			if ( ( is_array( $kids ) && $kids ) || self::menu_links( $term ) || self::is_default( $term, $tax ) ) {
-				return self::error( 'in_use', 'Después de crear ' . $what . ' ya se usa en tu sitio (tiene otras dentro, está en un menú o es la de base): no la borro. Si de verdad quieres borrarla, pídelo (delete_term).', 409 );
+				return self::error( 'in_use', 'Después de crear ' . $what . ' ya se usa en tu sitio (tiene otras dentro, está en un menú o es la de base): no la borro. Si de verdad quieres borrarla, pídelo (delete_term).', 412 );
 			}
 			$plan['term'] = $term;
 			return $plan;
@@ -1669,12 +1787,12 @@ final class Digitalisimo_AI_Post_Terms {
 					$then         = (string) $pair[1];
 					$back[ $key ] = (string) $pair[0];
 				}
-				if ( $now !== $then ) {
+				if ( $now !== $then && ( empty( $entry['half'] ) || $now !== $back[ $key ] ) ) {
 					$changed[] = $words[ $key ] ?? $key;
 				}
 			}
 			if ( $changed ) {
-				return self::error( 'changed_since', 'Después de ese cambio alguien cambió ' . self::join( $changed ) . ' de ' . self::term_phrase( $tax, $term->name ) . ': no lo deshago para no borrar ese cambio.', 409 );
+				return self::error( 'changed_since', 'Después de ese cambio alguien cambió ' . self::join( $changed ) . ' de ' . self::term_phrase( $tax, $term->name ) . ': no lo deshago para no borrar ese cambio.', 412 );
 			}
 			$plan['term'] = $term;
 			$plan['back'] = $back;
@@ -1696,7 +1814,7 @@ final class Digitalisimo_AI_Post_Terms {
 			$new    = array_diff( self::homonyms( $name, $tax ), $before );
 			$slugs  = '' !== $slug ? get_terms( array( 'taxonomy' => $tax->name, 'slug' => $slug, 'hide_empty' => false, 'number' => 1 ) ) : array();
 			if ( '' === $name || $new || ( is_array( $slugs ) && $slugs ) ) {
-				return self::error( 'name_taken', 'Después de ese cambio alguien creó otra ' . self::tax_word( $tax ) . ' «' . self::clip( $name ) . '» (o con su misma dirección): no la regreso para no mezclarlas.', 409 );
+				return self::error( 'name_taken', 'Después de ese cambio alguien creó otra ' . self::tax_word( $tax ) . ' «' . self::clip( $name ) . '» (o con su misma dirección): no la regreso para no mezclarlas.', 412 );
 			}
 		}
 		$parent              = self::live( (int) ( $snap['parent'] ?? 0 ) );
@@ -1744,6 +1862,13 @@ final class Digitalisimo_AI_Post_Terms {
 			if ( is_wp_error( $done ) || ! $done ) {
 				return self::error( 'undo_failed', 'No pude regresar ' . self::term_phrase( $tax, $plan['term']->name ) . '. No cambié nada.', 500 );
 			}
+			$now = get_term( (int) $plan['term']->term_id, $tax->name );
+			foreach ( $plan['back'] as $key => $value ) {
+				if ( ! is_object( $now ) || (string) ( $now->$key ?? '' ) !== (string) $value ) {
+					self::set_entry( (string) $entry['id'], array( 'half' => 1 ) );
+					return self::error( 'undo_partial', self::ucfirst( self::term_phrase( $tax, $snap['name'] ) ) . ' no quedó como estaba. Lo de antes sigue guardado: puedes pedir otra vez que lo deshaga.', 500 );
+				}
+			}
 			self::mark_undone( (string) $entry['id'] );
 			return array( 'ok' => true, 'nombre' => (string) get_term( (int) $plan['term']->term_id, $tax->name )->name );
 		}
@@ -1770,6 +1895,7 @@ final class Digitalisimo_AI_Post_Terms {
 		$into    = $plan['into'] ? (int) $plan['into']->term_id : 0;
 		$default = $plan['default'] ? (int) $plan['default']->term_id : 0;
 		$failed = 0;
+		$lost   = 0; // Las de adentro y los enlaces del menú que no regresaron.
 		foreach ( $plan['objects'] as $obj ) {
 			if ( is_wp_error( wp_set_object_terms( $obj, array( $new ), $tax->name, true ) ) ) {
 				++$failed;
@@ -1791,7 +1917,7 @@ final class Digitalisimo_AI_Post_Terms {
 		foreach ( (array) ( $entry['children'] ?? array() ) as $child ) {
 			$kid = get_term( self::live( (int) $child ), $tax->name );
 			if ( is_object( $kid ) && (int) $kid->parent === $moved && (int) $kid->term_id !== $new ) {
-				wp_update_term( (int) $kid->term_id, $tax->name, array( 'parent' => $new ) );
+				$lost += is_wp_error( wp_update_term( (int) $kid->term_id, $tax->name, array( 'parent' => $new ) ) ) ? 1 : 0;
 			}
 		}
 		if ( 'merge' === $plan['op'] ) {
@@ -1826,6 +1952,7 @@ final class Digitalisimo_AI_Post_Terms {
 					)
 				);
 				if ( is_wp_error( $item ) || ! $item ) {
+					++$lost;
 					continue;
 				}
 				$entry['links'][ (int) $link['id'] ] = (int) $item;
@@ -1851,6 +1978,9 @@ final class Digitalisimo_AI_Post_Terms {
 		if ( $failed ) {
 			// Sin marcarlo como deshecho: otro intento sigue sobre la recreada y termina lo que falta.
 			return self::error( 'undo_partial', 'Regresé ' . self::term_phrase( $tax, $snap['name'] ) . ', pero ' . ( 1 === $failed ? 'una de sus entradas no se dejó' : $failed . ' de sus entradas no se dejaron' ) . ' regresar. Vuelve a deshacerlo para terminar.', 500 );
+		}
+		if ( $lost ) {
+			return self::error( 'undo_partial', 'Regresé ' . self::term_phrase( $tax, $snap['name'] ) . ' con sus entradas, pero no ' . ( 1 === $lost ? 'una de las que tenía adentro o de sus enlaces del menú' : $lost . ' de las que tenía adentro o de sus enlaces del menú' ) . '. Vuelve a deshacerlo para terminar.', 500 );
 		}
 		self::mark_undone( (string) $entry['id'] );
 		return array( 'ok' => true, 'nombre' => (string) $snap['name'], 'contenidos' => count( $plan['objects'] ) );
@@ -2264,48 +2394,41 @@ final class Digitalisimo_AI_Post_Terms {
 		return null;
 	}
 
+	/** El registro es un solo dato para todos: se cambia con su candado y leyéndolo de la base en ese momento. */
+	private static function rewrite( $option, callable $change ) {
+		$key = Digitalisimo_AI_Change_Tool::hold( 'reg_' . substr( md5( $option ), 0, 12 ), 10, 12 );
+		Digitalisimo_AI_Change_Tool::reread( $option );
+		update_option( $option, $change(), false );
+		Digitalisimo_AI_Change_Tool::let_go( $key );
+	}
+
 	private static function add( array $entry ) {
-		$rows   = self::entries();
-		$rows[] = $entry;
-		update_option( self::CHANGES, array_slice( $rows, - self::MAX ), false );
+		self::rewrite( self::CHANGES, function () use ( $entry ) { return array_slice( array_merge( self::entries(), array( $entry ) ), - self::MAX ); } );
 	}
 
 	/** Cambia campos de un registro (pendiente, recreado…). */
 	private static function set_entry( $id, array $fields ) {
-		$rows = self::entries();
-		foreach ( $rows as $i => $row ) {
-			if ( (string) $row['id'] === (string) $id ) {
-				$rows[ $i ] = array_merge( $row, $fields );
+		self::rewrite(
+			self::CHANGES,
+			function () use ( $id, $fields ) {
+				$rows = self::entries();
+				foreach ( $rows as $i => $row ) {
+					if ( (string) $row['id'] === (string) $id ) {
+						$rows[ $i ] = array_merge( $row, $fields );
+					}
+				}
+				return $rows;
 			}
-		}
-		update_option( self::CHANGES, $rows, false );
+		);
 	}
 
 	/** Quita un registro que no llegó a cambiar nada. */
 	private static function forget( $id ) {
-		update_option(
-			self::CHANGES,
-			array_values(
-				array_filter(
-					self::entries(),
-					function ( $row ) use ( $id ) {
-						return (string) $row['id'] !== (string) $id;
-					}
-				)
-			),
-			false
-		);
+		self::rewrite( self::CHANGES, function () use ( $id ) { return array_values( array_filter( self::entries(), function ( $row ) use ( $id ) { return (string) $row['id'] !== (string) $id; } ) ); } );
 	}
 
 	private static function mark_undone( $id ) {
-		$rows = self::entries();
-		foreach ( $rows as $i => $row ) {
-			if ( (string) $row['id'] === (string) $id ) {
-				$rows[ $i ]['undone']  = time();
-				$rows[ $i ]['pending'] = 0;
-			}
-		}
-		update_option( self::CHANGES, $rows, false );
+		self::set_entry( $id, array( 'undone' => time(), 'pending' => 0 ) );
 	}
 
 	private static function drop_terms( array $terms ) {
