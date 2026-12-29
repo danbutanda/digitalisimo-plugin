@@ -415,6 +415,7 @@ jobs:
           php tests/hosting-domain-checkout.php
           php tests/hosting-domain-finder.php
           php tests/hosting-whois.php
+          php tests/hosting-whois-curl.php
           php tests/hosting-dynadot.php
           php tests/hosting-namecheap-getinfo.php
           php tests/hosting-periods.php

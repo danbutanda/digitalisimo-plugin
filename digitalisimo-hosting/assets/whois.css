@@ -6,7 +6,7 @@
 .digitalisimo-whois__label{display:block;font-family:var(--e-global-typography-primary-font-family,inherit);font-weight:600;font-size:1.125rem;margin:0 0 .5rem}
 .digitalisimo-whois__bar{display:flex;flex-direction:column;gap:.5rem}
 .digitalisimo-whois .digitalisimo-whois__input{width:100%;min-height:52px;padding:.75rem 1rem;font:inherit;font-size:1.125rem;border:1px solid var(--dhw-line);border-radius:6px;background:transparent;color:inherit}
-.digitalisimo-whois__input:focus-visible,.digitalisimo-whois button:focus-visible,.digitalisimo-whois a:focus-visible,.digitalisimo-whois summary:focus-visible{outline:3px solid var(--dhw-accent);outline-offset:2px}
+.digitalisimo-whois__input:focus-visible,.digitalisimo-whois button:focus-visible,.digitalisimo-whois a:focus-visible,.digitalisimo-whois summary:focus-visible,.digitalisimo-whois__card:focus-visible{outline:3px solid var(--dhw-accent);outline-offset:2px}
 .digitalisimo-whois .digitalisimo-whois__submit,.digitalisimo-whois .digitalisimo-whois__action,.digitalisimo-whois .digitalisimo-whois__action-alt{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:.625rem 1.25rem;font:inherit;font-weight:600;line-height:1.25;text-align:center;text-decoration:none;border:0;border-radius:6px;background:var(--dhw-accent);color:var(--dhw-on-accent);box-shadow:none;cursor:pointer}
 .digitalisimo-whois .digitalisimo-whois__action-alt{background:transparent;color:inherit;box-shadow:inset 0 0 0 2px currentColor}
 .digitalisimo-whois :is(.digitalisimo-whois__submit,.digitalisimo-whois__action):is(:hover,:focus){background:var(--dhw-accent);color:var(--dhw-on-accent);opacity:.9}

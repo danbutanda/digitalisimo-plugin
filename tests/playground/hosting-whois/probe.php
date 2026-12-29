@@ -4,7 +4,7 @@
  * Namecheap para el buscador; con el modo real (opción digi_hw_real) las consultas salen a los registros, y las IP que
  * PHP.wasm no puede resolver salen de /digi-probe/ips.txt (el plugin comprueba que sean públicas, igual que en un sitio).
  * `?digi_hw=<paso>&token=…`: `store` (tienda con dominios .com y .mx, transferencia, y las dos páginas), `mode&real=0|1&rate=N`
- * (y vacía los límites y la caché) y `stored` (lo que quedó guardado de las consultas).
+ * (y vacía los límites y la caché) `login` (sesión de admin) y `stored` (lo que quedó guardado de las consultas).
  */
 if ( ! defined( 'ABSPATH' ) ) exit;
 const DIGI_HW_DIR = '/digi-probe';
@@ -21,6 +21,7 @@ set_error_handler( static function ( $severity, $message, $file ) {
 add_filter( 'digitalisimo_hosting_whois_rate', static function ( $n ) { return (int) get_option( 'digi_hw_rate' ) ?: $n; } );
 add_filter( 'pre_wp_mail', '__return_true' );
 
+add_filter( 'digitalisimo_hosting_whois_registry_rate', static function ( $n ) { return get_option( 'digi_hw_rate' ) ? 4 : $n; } );
 function digi_hw_real() { return (bool) get_option( 'digi_hw_real' ); }
 function digi_hw_sample( $f ) { return (string) file_get_contents( DIGI_HW_DIR . '/samples/' . $f ); }
 function digi_hw_answer( $code, $body, $type = 'application/rdap+json' ) { return array( 'response' => array( 'code' => $code, 'message' => '' ), 'headers' => array( 'content-type' => $type ), 'cookies' => array(), 'filename' => null, 'body' => $body ); }
@@ -87,6 +88,9 @@ add_action( 'init', static function () {
 			$wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE '%transient%digitalisimo%' OR option_name LIKE '%digitalisimo_hosting_rdap_directory%'" ); // phpcs:ignore WordPress.DB
 			wp_cache_flush();
 			digi_hw_out( array( 'real' => digi_hw_real() ) );
+		case 'login':
+			wp_set_auth_cookie( get_user_by( 'login', 'admin' )->ID );
+			digi_hw_out( array( 'ok' => true ) );
 		case 'stored':
 			$rows = $wpdb->get_results( "SELECT option_name, option_value FROM {$wpdb->options} WHERE option_name LIKE '%whois%'", ARRAY_A ); // phpcs:ignore WordPress.DB
 			digi_hw_out( array( 'rows' => $rows, 'directory' => count( (array) ( get_site_option( 'digitalisimo_hosting_rdap_directory' )['map'] ?? array() ) ) ) );

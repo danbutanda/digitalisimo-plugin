@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="../../digitalisimo-hosting/assets/finder.css">
 <link rel="stylesheet" href="../../digitalisimo-hosting/assets/whois.css">
 <!-- Los colores de fábrica de un kit nuevo (acento verde claro y texto gris); ?oscuro=1: página oscura. -->
-<style>:root{--e-global-color-accent:#61CE70;--e-global-color-primary:#6EC1E4;--e-global-color-text:#5A5A5A}body{margin:0;padding:16px;font:16px/1.4 sans-serif;color:var(--e-global-color-text)}body.oscuro{--e-global-color-text:#eee;background:#111}</style>
+<style>:root{--e-global-color-accent:#61CE70;--e-global-color-primary:#6EC1E4;--e-global-color-text:#7A7A7A}body{margin:0;padding:16px;font:16px/1.4 sans-serif;color:var(--e-global-color-text)}body.oscuro{--e-global-color-text:#eee;background:#111}</style>
 <script>
   const q = new URLSearchParams(location.search);
   // Lo que pone Digitalisimo_Hosting_Whois::footer() delante del script.
@@ -15,6 +15,8 @@
   window.digitalisimoFinder = { endpoint: 'https://tienda.test/wp-json/digitalisimo-hosting/v1/finder', nonce: 'n-finder', store: 'https://tienda.test/wp-json/wc/store/v1/', storeNonce: 'x', checkout: '', cart: '', taxIncluded: false };
   // El servidor simulado, con la forma de Digitalisimo_Hosting_Whois::present().
   window.log = [];
+  // ?carrito=1: el visitante ya tiene artículos (la cookie de WooCommerce).
+  if (q.get('carrito') === '1') Object.defineProperty(document, 'cookie', { get: () => 'woocommerce_items_in_cart=1' });
   const day = (date, text) => ({ date, text });
   const base = (d) => ({ domain: d, display: d, ext: d.slice(d.indexOf('.')), status: 'registered', partial: false, retry: false, registry_url: '', headline: 'Este dominio ya está registrado', message: '', registrar: '', created: null, expires: null, updated: null, nameservers: [], dnssec: { state: 'unknown', title: 'El registro no lo informa', text: '' }, states: [], technical: [], offers: {} });
   const none = { registrar: '', dnssec: null };
@@ -25,7 +27,7 @@
     if (d === 'muchas.com') return [429, { code: 'digitalisimo_whois_rate', message: 'Hiciste muchas consultas seguidas. Espera un minuto e intenta de nuevo.' }];
     if (d === 'roto.com') return [500, null];
     if (d === 'libre.com') return [200, { ...base(d), ...none, status: 'available', headline: 'Este dominio no está registrado', message: 'Parece que lo puedes registrar.', technical: [{ label: 'Fuente', value: 'RDAP de rdap.verisign.com' }], offers: { register: true } }];
-    if (d === 'libre.es') return [200, { ...base(d), ...none, status: 'unsupported', headline: 'La extensión .es no tiene consulta pública', message: 'No sabemos si el dominio está registrado.', registry_url: 'https://www.dominios.es/' }];
+    if (d === 'libre.es') return [200, { ...base(d), ...none, status: 'unsupported', headline: 'Todavía no podemos consultar la extensión .es', message: 'No sabemos si el dominio está registrado.', registry_url: 'https://www.dominios.es/' }];
     if (d === 'caido.mx') return [200, fails++ ? base(d) : { ...base(d), ...none, status: 'error', retry: true, headline: 'No pudimos consultar este dominio', message: 'Esto no quiere decir que esté libre. Intenta de nuevo en un minuto.', registry_url: 'https://www.registry.mx/' }];
     if (d === 'parcial.mx') return [200, { ...base(d), partial: true, dnssec: null, message: 'El registro no contestó, así que faltan el registrador y las fechas.', nameservers: ['ns1.x.mx'] }];
     if (d === 'evil.com') return [200, { ...base(d), display: EVIL, registrar: EVIL, nameservers: [EVIL], states: [{ title: EVIL, text: EVIL }], technical: [{ label: EVIL, value: EVIL }], registry_url: 'javascript:window.pwned=1', offers: { transfer: { url: 'javascript:window.pwned=1', price_text: EVIL } } }];
@@ -39,6 +41,7 @@
     if (body && body.q === 'sinred.com') throw new TypeError('Failed to fetch');
     if (u.endsWith('/whois')) { const [s, d] = whois(body.q); return { ok: s === 200, status: s, headers: { get: () => null }, json: async () => { if (d === null) throw new SyntaxError('x'); return d; } }; }
     if (u.endsWith('/finder')) { const l = body.q.replace(/\..*$/, ''); return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ query: l, notice: '', main: { domain: `${l}.com`, display: '', ext: '.com', status: 'available', product_id: 20, requirement: '', price_text: '$309', renewal_text: '$509' }, instead_of: '', reason: '', taken: null, rows: [], suggestions: [], alternatives: [], together: [], partial: false }) }; }
+    if (u.endsWith('/cart')) return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ items: [{ id: 20, name: 'Dominio .com', quantity: 1, item_data: [{ name: 'Dominio', value: 'yaestaba.com' }] }], totals: { total_items: '30900', total_items_tax: '0', currency_minor_unit: 2, currency_prefix: '$', currency_suffix: '' } }) };
     return { ok: false, status: 404, headers: { get: () => null }, json: async () => ({}) };
   };
 </script>

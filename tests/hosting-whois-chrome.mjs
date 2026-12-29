@@ -1,7 +1,8 @@
 // Consulta WHOIS de DIGITALÍSIMO Hosting en Chrome real (sin interfaz), a 375 px, sobre tests/fixtures/hosting-whois.html
 // (el marcado de [digitalisimo_whois], sus hojas y sus scripts, con el servidor simulado): resultado sin recargar, las
 // cuatro respuestas distintas, un fallo jamás se ve como libre, «Intentar de nuevo», el buscador que se abre ahí mismo,
-// ?dominio= en la dirección, lo recibido se pinta como texto, contraste de 4.5:1 en claro y en oscuro, sin desbordar.
+// ?dominio= en la dirección, lo recibido se pinta como texto, contraste de 4.5:1 en claro (con el gris de fábrica del kit,
+// #7A7A7A) y en oscuro, sin desbordar; el foco del teclado pasa al resultado y el buscador abierto aquí carga el carrito.
 // Sin Chrome o sin puppeteer-core (CI), se salta con un aviso. CHROME_PATH y PUPPETEER_PATH cambian las rutas.
 // Uso: timeout 180 node tests/hosting-whois-chrome.mjs
 import assert from 'node:assert/strict';
@@ -95,8 +96,8 @@ try {
   ok((await page.$(`${C}card.is-error`)) && !(await page.$(`${C}card.is-available`)) && (await text(page, `${C}message`)).includes('no quiere decir que esté libre') && JSON.stringify(await labels(page)) === '["Intentar de nuevo","Consultarlo en el sitio del registro"]', 'Sin respuesta del registro: lo dice, permite reintentar y enlaza al registro');
   await page.click(`${C}action`); await waitText(page, `${C}status`, 'ya está registrado');
   ok((await text(page, `${C}facts`)).includes('El registro no lo informa'), '«Intentar de nuevo» repite la consulta; un dato que falta se dice');
-  await ask(page, 'libre.es', 'no tiene consulta pública');
-  ok((await page.$(`${C}card.is-unsupported`)) && (await page.$eval('a.digitalisimo-whois__action', (a) => a.href + a.rel)) === 'https://www.dominios.es/noopener nofollow', 'Extensión sin consulta pública: respuesta propia');
+  await ask(page, 'libre.es', 'Todavía no podemos consultar');
+  ok((await page.$(`${C}card.is-unsupported`)) && (await page.$eval('a.digitalisimo-whois__action', (a) => a.href + a.rel)) === 'https://www.dominios.es/noopener nofollow', 'Extensión que no se puede consultar: respuesta propia');
   await ask(page, 'parcial.mx', 'ya está registrado');
   ok((await text(page, `${C}message`)).includes('no contestó') && !(await text(page, `${C}facts`)).includes('Vence'), 'Confirmado sólo por DNS: no inventa fechas ni registrador');
   for (const [q, t] of [['malo', 'Escribe el dominio completo'], ['muchas.com', 'Espera un minuto'], ['roto.com', 'No pudimos consultar'], ['sinred.com', 'Revisa tu conexión']]) {
@@ -114,9 +115,34 @@ try {
   await ask(page, 'evil.com', 'ya está registrado');
   ok(!(await page.$('.digitalisimo-whois img, .digitalisimo-whois script, .digitalisimo-whois a')) && !(await page.evaluate(() => window.pwned)) && (await wide()) <= 375, 'HTML del registro se pinta como texto y una dirección javascript: no se enlaza');
 
+  // Con el teclado: el foco va al resultado, y no se le quita a quien ya está escribiendo otra cosa.
+  const keys = await open();
+  const active = () => keys.evaluate(() => { const a = document.activeElement; return `${a.tagName} ${a.className}`; });
+  const settle = () => new Promise((r) => setTimeout(r, 150));
+  await keys.type('#dhw-1', 'caido.mx'); await keys.keyboard.press('Tab'); await keys.keyboard.press('Enter'); await waitText(keys, `${C}status`, 'No pudimos'); await settle();
+  ok((await active()).includes('digitalisimo-whois__card'), `Tras consultar con el teclado, el foco está en el resultado (${await active()})`);
+  ok((await keys.$eval(`${C}card`, (e) => e.getAttribute('tabindex') === '-1' && document.getElementById(e.getAttribute('aria-labelledby'))?.textContent === 'caido.mx')), 'El resultado se anuncia con el nombre del dominio y no agrega una parada al Tab');
+  await keys.keyboard.press('Tab');
+  ok((await keys.evaluate(() => document.activeElement.textContent)) === 'Intentar de nuevo', 'El siguiente Tab llega a su primer botón');
+  await keys.keyboard.press('Enter'); await waitText(keys, `${C}status`, 'ya está registrado'); await settle();
+  ok((await active()).includes('digitalisimo-whois__card'), `Tras «Intentar de nuevo», también (${await active()})`);
+  await keys.$eval('#dhw-1', (i) => { i.value = 'malo'; i.focus(); }); await keys.keyboard.press('Enter'); await waitText(keys, `${C}status`, 'Escribe el dominio completo'); await settle();
+  ok((await active()).includes('digitalisimo-whois__input'), 'Si no se pudo consultar lo escrito, el foco vuelve al cuadro');
+  await keys.$eval('#dhw-1', (i) => { i.value = 'lento.com'; i.focus(); }); await keys.keyboard.press('Enter'); await keys.keyboard.type('x'); await waitText(keys, `${C}status`, 'ya está registrado'); await settle();
+  ok((await active()).includes('digitalisimo-whois__input'), 'Quien siguió escribiendo no pierde el cuadro');
+
+  // El buscador que se abre aquí conoce el carrito que ya había.
+  const cart = await open('?carrito=1');
+  await ask(cart, 'libre.com', 'no está registrado');
+  ok(!(await cart.evaluate(() => window.log.some((x) => x.url.endsWith('/cart')))), 'Mientras el buscador no se abre, no se pide el carrito');
+  await cart.click(`${C}action`); await cart.waitForSelector('.digitalisimo-finder-cartbar:not([hidden])', { timeout: 5000 });
+  ok((await text(cart, '.digitalisimo-finder-cartbar')).includes('1 artículo'), 'Al abrirlo aparece la barra con lo que ya estaba en el carrito');
+  bad = await low(cart); ok(!bad.length, `El buscador abierto aquí también tiene contraste de 4.5:1 ${bad}`);
+
   const linked = await open('?dominio=ejemplo.com');
   await waitText(linked, `${C}status`, 'ejemplo.com');
   ok((await linked.$eval('#dhw-1', (i) => i.value)) === 'ejemplo.com' && (await linked.evaluate(() => window.log.length)) === 1, '?dominio= llena el cuadro y consulta una sola vez');
+  ok((await linked.evaluate(() => document.activeElement.tagName)) === 'BODY', 'Al cargar con ?dominio= no se mueve el foco ni la página');
 
   const dark = await open('?oscuro=1', 1200);
   await ask(dark, 'ejemplo.com', 'ya está registrado'); bad = await low(dark);

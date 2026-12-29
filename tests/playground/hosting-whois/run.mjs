@@ -45,13 +45,13 @@ check(r.code === 200 && r.d.status === 'registered' && r.d.registrar && r.d.expi
 r = await ask('un-nombre-libre.com'); check(r.d.status === 'available' && r.d.offers.register === true, 'Libre y a la venta', JSON.stringify(r.d));
 r = await ask('negocio.com.mx'); check(r.d.status === 'registered' && r.d.expires && r.d.created, '.com.mx por el puerto 43', JSON.stringify(r.d));
 r = await ask('caido.mx'); check(r.d.status === 'error' && r.d.retry && !Object.keys(r.d.offers).length, 'Registro caído: «no pudimos consultar», sin botones de compra', JSON.stringify(r.d));
-r = await ask('algo.noexiste'); check(r.d.status === 'unsupported', 'Extensión sin consulta pública', JSON.stringify(r.d));
+r = await ask('algo.noexiste'); check(r.d.status === 'unsupported' && /^Todavía no podemos consultar/.test(r.d.headline), 'Extensión que no se puede consultar', JSON.stringify(r.d));
 r = await ask('tienda.ejemplo.com'); check(r.code === 400 && /dominio principal/.test(r.d.message), 'Un subdominio se explica', JSON.stringify(r.d));
 const kept = JSON.stringify((await probe('stored')).rows);
 check(kept.length > 100 && !/ejemplo\.com|un-nombre-libre|negocio\.com|caido\.mx|127\.0\.0\.1/.test(kept), 'Lo guardado en la base no dice qué dominios se buscaron ni quién', kept);
-await probe('mode', { real: '0', rate: '2' }); // Playground tarda segundos por petición: con el tope de 10 pasaría el minuto
-let last; for (let i = 0; i < 3; i++) last = await ask('ejemplo.com');
-check(last.code === 429 && /Espera un minuto/.test(last.d.message), 'El visitante que insiste recibe 429', JSON.stringify(last));
+await probe('mode', { real: '0', rate: '1' }); // ritmo de 1 por minuto y cupo de 4 por registro: Playground tarda segundos por petición
+let last; for (let i = 0; i < 4; i++) last = await ask(`insiste-${i}.com`);
+check(last.code === 429 && /Espera un minuto/.test(last.d.message) && (await ask('negocio.com.mx')).code === 200, 'El visitante que insiste con .com recibe 429; .mx sigue', JSON.stringify(last));
 
 log('== C');
 const chrome = process.env.CHROME_PATH || '/usr/bin/google-chrome';
@@ -86,6 +86,10 @@ if (browser) {
     check(await fits(p), `${device}: registrar abre el buscador con el dominio y su precio`); await shot(p, `${device}-7-registrar`);
     await p.close();
   }
+  await probe('mode', { real: '0' });
+  const admin = await browser.newPage(); await admin.goto(`${base}/?${new URLSearchParams({ digi_hw: 'login', token })}`, { waitUntil: 'load', timeout: 400000 });
+  await admin.goto(`${base}/?page_id=${store.pages.shortcode}&dominio=ejemplo.com`, { waitUntil: 'load', timeout: 400000 }); await wait(admin, '.digitalisimo-whois__status', 'ya está registrado');
+  check((await admin.$('#wpadminbar')) && (await admin.evaluate(() => window.digitalisimoWhois.nonce)) === nonce, 'Con la sesión iniciada consulta igual, y la ficha de la página es la misma que vale sin sesión');
   check(!errors.length, 'Sin errores de JavaScript', errors.join(' | '));
 }
 

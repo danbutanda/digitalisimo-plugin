@@ -66,9 +66,10 @@ class Digitalisimo_Hosting_Finder {
 	 * array( 'label' => 'minegocio', 'ext' => '.mx' (la escrita, se venda o no; '' si no escribió), 'display' => lo que se
 	 * muestra (Unicode en un nombre con acentos o ñ), 'error' => '' ); con 'subdomain' si el error es por un subdominio (lo
 	 * usa la consulta WHOIS para explicarlo). Un nombre con acentos o ñ (IDN) se convierte a su
-	 * forma xn-- con idn_to_ascii (UTS #46); sin la extensión intl de PHP se pide sin acentos.
+	 * forma xn-- con idn_to_ascii (UTS #46); sin la extensión intl de PHP se pide sin acentos. $suffixes: sufijos de dos
+	 * niveles que se aceptan además de los de la venta (la consulta WHOIS admite dominios que aquí no se venden).
 	 */
-	public static function parse( $raw ) {
+	public static function parse( $raw, array $suffixes = array() ) {
 		$raw = (string) $raw;
 		$fail = function ( $m ) { return array( 'label' => '', 'ext' => '', 'display' => '', 'error' => $m ); };
 		if ( strlen( $raw ) > 300 ) return $fail( 'El nombre es demasiado largo: un dominio tiene como máximo 63 letras antes de la extensión.' );
@@ -92,7 +93,7 @@ class Digitalisimo_Hosting_Finder {
 			$ext = Digitalisimo_Hosting_Products::normalize( substr( $q, strpos( $q, '.' ) ) );
 			if ( '' === $ext ) return $fail( 'Escribe sólo el nombre (minegocio) o el nombre con su extensión (minegocio.mx).' );
 			// Dos niveles sólo si es un sufijo conocido (.com.mx); si no, es un subdominio (sub.minegocio.com).
-			if ( false !== strpos( ltrim( $ext, '.' ), '.' ) && ! in_array( ltrim( $ext, '.' ), Digitalisimo_Hosting_Provisioning::SECOND_LEVEL, true ) ) return $fail( 'Escribe sólo el nombre (minegocio) o el nombre con su extensión (minegocio.mx), sin subdominios.' ) + array( 'subdomain' => true );
+			if ( false !== strpos( ltrim( $ext, '.' ), '.' ) && ! in_array( ltrim( $ext, '.' ), array_merge( Digitalisimo_Hosting_Provisioning::SECOND_LEVEL, $suffixes ), true ) ) return $fail( 'Escribe sólo el nombre (minegocio) o el nombre con su extensión (minegocio.mx), sin subdominios.' ) + array( 'subdomain' => true );
 		}
 		if ( false !== strpos( $label, '.' ) ) return $fail( 'Escribe sólo el nombre (minegocio) o el nombre con su extensión (minegocio.mx), sin subdominios.' ) + array( 'subdomain' => true );
 		if ( strlen( $label ) > 63 ) return $fail( 'El nombre es demasiado largo: un dominio tiene como máximo 63 letras antes de la extensión.' );

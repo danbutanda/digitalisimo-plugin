@@ -8,15 +8,17 @@ require_once __DIR__ . '/class-hosting-whois-lookup.php';
  *
  * - **Qué dice:** registrado o sin registrar, registrador, alta, vencimiento (con los días que faltan) y última
  *   modificación, servidores DNS, DNSSEC y los estados en palabras sencillas; el detalle técnico va plegado. Tres
- *   respuestas que nunca se confunden: «no está registrado», «no se pudo consultar» y «esa extensión no tiene consulta
- *   pública». De dónde salen y cuándo se da por libre un dominio: class-hosting-whois-lookup.php.
+ *   respuestas que nunca se confunden: «no está registrado», «no se pudo consultar» y «todavía no podemos consultar esa
+ *   extensión». De dónde salen y cuándo se da por libre un dominio: class-hosting-whois-lookup.php.
  * - **Privacidad:** nunca muestra al titular ni sus contactos (no se leen). Lo consultado se guarda poco tiempo con una
  *   clave irreversible y sin el nombre del dominio; no hay historial de lo que busca cada visitante.
  * - **Qué ofrece:** sólo lo que ya se vende (productos marcados como «Dominio» y su registrador): registrarlo u otras
  *   extensiones con el buscador de siempre, que se abre ahí mismo, o el producto de transferencia. Sin nada configurado no
  *   hay botones. Esta consulta no llama al registrador.
- * - **Punto público** POST digitalisimo-hosting/v1/whois: nonce o, en una página en caché, la cabecera propia desde el
- *   mismo sitio; límite por visitante y del sitio.
+ * - **Punto público** POST digitalisimo-hosting/v1/whois: la ficha de la página o, en una página en caché, la cabecera
+ *   propia desde el mismo sitio. Cada registro recibe hasta REGISTRY_RATE consultas por minuto; un visitante que pasa de su
+ *   ritmo (o una petición sin ficha) sólo usa la primera mitad, así que ni una persona insistente ni muchos visitantes tras
+ *   un mismo proxy dejan sin consulta a los demás. Hasta SLOTS consultas a la vez. Lo que sale de la caché no gasta cupo.
  * - **Dónde se pone:** [digitalisimo_whois] y el elemento «Consulta WHOIS» del editor atómico (`e-digitalisimo-whois`).
  *   `?dominio=ejemplo.com` abre la consulta hecha; esas direcciones llevan noindex.
  */
@@ -25,16 +27,30 @@ class Digitalisimo_Hosting_Whois {
 	const HANDLE = 'digitalisimo-hosting-whois';
 	/** Cabecera propia: un navegador en otro sitio no la puede mandar sin el permiso CORS que la REST no da. */
 	const HEADER = 'x-digitalisimo-whois';
-	/** Consultas por minuto y por hora de un visitante (IP; en IPv6, su /64). */
+	/** Ritmo normal de un visitante (IP; en IPv6, su /64) por minuto y por hora. */
 	const RATE = 10;
 	const RATE_HOUR = 60;
-	/** Consultas a los registros por minuto y por hora de TODO el sitio (las que no salen de la caché). */
-	const GLOBAL_MINUTE = 30;
-	const GLOBAL_HOUR   = 400;
+	/** Y el de las redes IPv6 más grandes que puede tener una sola persona: bits => por minuto, por hora. */
+	const WIDE = array( 56 => array( 20, 120 ), 48 => array( 40, 240 ) );
+	/** Consultas por minuto que se le hacen a UN registro desde todo el sitio. */
+	const REGISTRY_RATE = 60;
+	/** Consultas a los registros al mismo tiempo: cada una ocupa un proceso de PHP mientras espera. */
+	const SLOTS = 4;
 	/** Cuánto vale una respuesta: un registro cambia poco; uno libre lo puede tomar alguien. Los fallos no se guardan. */
 	const KEEP = array( 'registered' => HOUR_IN_SECONDS, 'available' => 300 );
-	/** Lo que es parte de una extensión de país y no un dominio (gob.ar, com.tr), además de los sufijos conocidos. */
-	const SUFFIX_LABELS = array( 'com', 'net', 'org', 'edu', 'gob', 'gov', 'gub', 'mil', 'nom', 'co', 'ac' );
+	/** Segundo nivel de cada país (ejemplo.gob.pe es un dominio, gob.pe no), además de los sufijos de la venta. */
+	const SUFFIXES = array(
+		'mx' => 'com org net edu gob', 'ar' => 'com org net gob gov edu int mil tur coop mutual', 'bo' => 'com net org edu gob mil int tv web', 'br' => 'com net org gov edu mil art blog eco ind adv eng med tv wiki',
+		'cl' => 'gob gov mil co', 'co' => 'com net org nom edu gov mil', 'cr' => 'co or fi go ed sa ac', 'cu' => 'com net org edu gob inf nat', 'do' => 'com net org gob gov edu mil art sld web', 'ec' => 'com net org edu gob gov mil info fin med pro',
+		'es' => 'com nom org gob edu', 'gt' => 'com net org edu gob mil ind', 'hn' => 'com net org edu gob mil', 'ni' => 'com net org edu gob mil nom co ac biz info web in', 'pa' => 'com net org edu gob ac sld med nom ing abo', 'pe' => 'com net org nom gob edu mil',
+		'pr' => 'com net org edu gov isla pro biz info name', 'py' => 'com net org edu gov mil coop una', 'sv' => 'com org edu gob red', 'uy' => 'com net org edu gub mil', 've' => 'com net org co info web edu gob gov mil arts bib firm int nom rar rec store tec',
+		'ae' => 'co net org sch ac gov mil', 'au' => 'com net org edu gov asn id', 'cn' => 'com net org gov edu ac mil', 'eg' => 'com net org edu gov', 'gr' => 'com net org edu gov', 'hk' => 'com net org edu gov idv', 'id' => 'co or ac go web sch net my biz', 'il' => 'co org net ac gov muni',
+		'in' => 'co net org gen firm ind ac edu res gov mil', 'it' => 'gov edu', 'jp' => 'co or ne ac ad ed go gr lg', 'ke' => 'co or ne go ac sc', 'kr' => 'co or ne re pe go ac', 'my' => 'com net org edu gov mil name biz', 'ng' => 'com net org edu gov mil name sch', 'nz' => 'co net org govt ac geek gen school',
+		'ph' => 'com net org edu gov mil', 'pk' => 'com net org edu gov', 'pt' => 'com org edu gov', 'sa' => 'com net org edu gov med sch', 'sg' => 'com net org edu gov per', 'th' => 'co or ac go in net mi', 'tr' => 'com net org gov edu gen web info biz name tel bel pol k12 av dr bbs tv', 'tw' => 'com net org edu gov idv mil',
+		'ua' => 'com net org edu gov in', 'uk' => 'co org me ltd plc net sch ac gov nhs', 'vn' => 'com net org edu gov int ac biz info name', 'za' => 'co net org gov ac web nom law edu',
+	);
+	/** Extensiones reservadas a instituciones: nunca se ofrece registrarlas ni transferirlas. */
+	const INSTITUTIONAL = '/^\.(gob|gov|gub|go|govt|edu|ed|ac|mil|sch|k12)\.[a-z]{2}$/';
 	const MONTHS = array( 1 => 'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre' );
 
 	/** Estado (sin client/server, que sólo dicen quién lo puso) => array( título, explicación ). */
@@ -83,12 +99,21 @@ class Digitalisimo_Hosting_Whois {
 		$ask = 'Escribe el dominio completo, con su extensión, por ejemplo ejemplo.com o ejemplo.com.mx.';
 		$raw = (string) $raw;
 		if ( '' === trim( $raw ) ) return $fail( $ask );
-		$p = Digitalisimo_Hosting_Finder::parse( $raw );
+		$suffixes = self::suffixes();
+		$p = Digitalisimo_Hosting_Finder::parse( $raw, $suffixes );
 		if ( '' !== $p['error'] ) return $fail( ! empty( $p['subdomain'] ) ? 'Escribe sólo el dominio principal, sin lo que va antes: ejemplo.com en lugar de tienda.ejemplo.com.' : ( strlen( $raw ) <= 300 && false === strpos( $raw, '.' ) ? $ask : $p['error'] ) );
 		if ( '' === $p['ext'] || ! preg_match( '/^(\.[a-z0-9][a-z0-9-]*)?\.(?!\d+$)[a-z0-9][a-z0-9-]*[a-z0-9]$/', $p['ext'] ) ) return $fail( $ask );
 		$domain = $p['label'] . $p['ext'];
-		if ( in_array( $domain, Digitalisimo_Hosting_Provisioning::SECOND_LEVEL, true ) || ( 1 === substr_count( $domain, '.' ) && 3 === strlen( $p['ext'] ) && in_array( $p['label'], self::SUFFIX_LABELS, true ) ) ) return $fail( '«' . $domain . '» es una extensión, no un dominio. ' . $ask );
+		if ( in_array( $domain, $suffixes, true ) ) return $fail( '«' . $domain . '» es una extensión, no un dominio. ' . $ask );
 		return array( 'domain' => $domain, 'ext' => $p['ext'], 'display' => '' !== $p['display'] ? $p['display'] . $p['ext'] : $domain, 'error' => '' );
+	}
+
+	private static function suffixes() {
+		static $all = null;
+		if ( null !== $all ) return $all;
+		$all = Digitalisimo_Hosting_Provisioning::SECOND_LEVEL;
+		foreach ( self::SUFFIXES as $tld => $labels ) foreach ( explode( ' ', $labels ) as $l ) $all[] = $l . '.' . $tld;
+		return $all;
 	}
 
 	// ── La consulta ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -110,28 +135,71 @@ class Digitalisimo_Hosting_Whois {
 		set_site_transient( self::cache_key( $domain ), $rec, $ttl );
 	}
 
-	/** Cupo del sitio para preguntar a los registros; sin el nonce de la consulta sólo se usa la mitad. */
-	private static function global_slot( $trusted ) {
-		$limits = (array) apply_filters( 'digitalisimo_hosting_whois_global', array( 'minute' => self::GLOBAL_MINUTE, 'hour' => self::GLOBAL_HOUR ) );
-		$now = array();
-		foreach ( array( 'minute' => MINUTE_IN_SECONDS, 'hour' => HOUR_IN_SECONDS ) as $k => $ttl ) {
-			$v = get_site_transient( 'digitalisimo_whois_slot_' . $k );
-			$now[ $k ] = is_array( $v ) ? $v : array( 'n' => 0, 'until' => time() + $ttl );
-			$limit = (int) ( $limits[ $k ] ?? PHP_INT_MAX );
-			if ( (int) $now[ $k ]['n'] >= ( $trusted ? $limit : (int) floor( $limit / 2 ) ) ) return false;
+	/** ¿El visitante va a su ritmo normal? Se cuentan todas las redes aunque una ya se haya pasado. */
+	private static function at_pace() {
+		$ok = Digitalisimo_Hosting::rate_limit( 'whois', (int) apply_filters( 'digitalisimo_hosting_whois_rate', self::RATE ) );
+		$ok = Digitalisimo_Hosting::rate_limit( 'whois-hour', (int) apply_filters( 'digitalisimo_hosting_whois_rate_hour', self::RATE_HOUR ), HOUR_IN_SECONDS ) && $ok;
+		if ( false !== strpos( Digitalisimo_Hosting::visitor_ip(), ':' ) ) foreach ( self::WIDE as $bits => $max ) {
+			$ok = Digitalisimo_Hosting::rate_limit( 'whois-' . $bits, $max[0], MINUTE_IN_SECONDS, $bits ) && $ok;
+			$ok = Digitalisimo_Hosting::rate_limit( 'whois-hour-' . $bits, $max[1], HOUR_IN_SECONDS, $bits ) && $ok;
 		}
-		foreach ( $now as $k => $v ) { $v['n']++; set_site_transient( 'digitalisimo_whois_slot_' . $k, $v, max( 1, (int) $v['until'] - time() ) ); }
+		return $ok;
+	}
+
+	/** Cupo de este minuto para preguntarle a un registro; $full: puede usar también la mitad reservada. */
+	private static function registry_slot( $host, $full ) {
+		$limit = (int) apply_filters( 'digitalisimo_hosting_whois_registry_rate', self::REGISTRY_RATE, $host );
+		$key = 'digitalisimo_whois_slot_' . md5( $host );
+		$v = get_site_transient( $key );
+		$v = is_array( $v ) ? $v : array( 'n' => 0, 'until' => time() + MINUTE_IN_SECONDS );
+		if ( (int) $v['n'] >= ( $full ? $limit : (int) floor( $limit / 2 ) ) ) return false;
+		$v['n']++;
+		set_site_transient( $key, $v, max( 1, (int) $v['until'] - time() ) );
 		return true;
 	}
 
-	/** La respuesta para lo escrito, lista para pintarse como texto, o WP_Error si no es un dominio o no hay cupo. */
+	/**
+	 * Un lugar entre las consultas en curso: el archivo bloqueado (se suelta al cerrarlo o al morir el proceso), false si
+	 * están todos ocupados, o null si este servidor no puede bloquear archivos (entonces no hay tope: vale más consultar).
+	 * Sin $full sólo se usa la mitad: con un registro lento, un solo visitante no ocupa todos los lugares.
+	 */
+	private static function slot( $full = true ) {
+		$n = max( 1, (int) apply_filters( 'digitalisimo_hosting_whois_slots', self::SLOTS ) );
+		if ( ! $full ) $n = max( 1, intdiv( $n, 2 ) );
+		$busy = false;
+		$path = get_temp_dir() . 'digi-whois-' . substr( hash_hmac( 'sha256', ABSPATH, wp_salt( 'nonce' ) ), 0, 24 ) . '-';
+		for ( $i = 0; $i < $n; $i++ ) {
+			$f = @fopen( $path . $i . '.lock', 'c' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+			if ( ! $f ) continue;
+			if ( flock( $f, LOCK_EX | LOCK_NB, $taken ) ) return $f;
+			fclose( $f );
+			if ( $taken ) $busy = true;
+		}
+		return $busy ? false : null;
+	}
+
+	/** La respuesta para lo escrito, lista para pintarse como texto, o WP_Error si no es un dominio o no hay cupo. $trusted: con ficha. */
 	public static function search( $raw, $trusted = true ) {
 		$p = self::parse( $raw );
 		if ( '' !== $p['error'] ) return new WP_Error( 'digitalisimo_whois_invalid', $p['error'], array( 'status' => 400 ) );
 		$rec = self::cached( $p['domain'] );
 		if ( ! $rec ) {
-			if ( ! self::global_slot( $trusted ) ) return new WP_Error( 'digitalisimo_whois_busy', 'Hay muchas consultas en este momento. Intenta de nuevo en un minuto.', array( 'status' => 429 ) );
-			$rec = Digitalisimo_Hosting_Whois_Lookup::lookup( $p['domain'] );
+			$ext = strrchr( $p['domain'], '.' );
+			$host = Digitalisimo_Hosting_Whois_Lookup::source( $p['domain'] );
+			$slot = null;
+			if ( '' !== $host ) {
+				$pace = self::at_pace();
+				$slot = self::slot( $trusted && $pace );
+				if ( false === $slot ) return new WP_Error( 'digitalisimo_whois_busy', 'Hay varias consultas al mismo tiempo. Intenta de nuevo en unos segundos.', array( 'status' => 429 ) );
+			}
+			try {
+				if ( '' !== $host && ! self::registry_slot( $host, $trusted && $pace ) ) return $pace
+					? new WP_Error( 'digitalisimo_whois_busy', 'Hay muchas consultas de dominios ' . $ext . ' en este momento. Intenta de nuevo en un minuto.', array( 'status' => 429 ) )
+					: new WP_Error( 'digitalisimo_whois_rate', 'Desde tu conexión se hicieron muchas consultas seguidas de dominios ' . $ext . '. Espera un minuto e intenta de nuevo.', array( 'status' => 429 ) );
+				$rec = Digitalisimo_Hosting_Whois_Lookup::lookup( $p['domain'] );
+			} finally {
+				if ( $slot ) fclose( $slot );
+			}
 			self::remember( $p['domain'], $rec );
 		}
 		return self::present( $p, $rec );
@@ -153,7 +221,16 @@ class Digitalisimo_Hosting_Whois {
 		return self::date_out( $ymd ) + array( 'days' => $days, 'days_text' => $text, 'state' => $days < 0 ? 'past' : ( $days <= 30 ? 'soon' : 'ok' ) );
 	}
 
-	private static function states( array $codes ) {
+	/** Los estados explicados, sin los que contradicen a otro dato (el código completo sigue en el detalle técnico). */
+	private static function states( array $codes, $has_ns ) {
+		$is = array();
+		foreach ( $codes as $c ) $is[ $c ] = preg_replace( '/^(client|server)/', '', strtolower( $c ) );
+		// «Funciona con normalidad y no tiene bloqueos» sólo si es lo único que dice el registro.
+		if ( array_diff( $is, array( 'ok', 'active', 'connect' ) ) ) $is = array_diff( $is, array( 'ok', 'active', 'connect' ) );
+		// En rescate el registro manda también pendingDelete, pero todavía no se libera.
+		if ( array_intersect( $is, array( 'redemptionperiod', 'pendingrestore' ) ) ) $is = array_diff( $is, array( 'pendingdelete' ) );
+		if ( $has_ns ) $is = array_diff( $is, array( 'inactive' ) );
+		$codes = array_keys( $is );
 		$out = array();
 		foreach ( $codes as $c ) {
 			$s = self::STATES[ preg_replace( '/^(client|server)/', '', strtolower( $c ) ) ] ?? array( 'Otro estado del registro', 'El registro usa un estado propio; su nombre está en el detalle técnico.' );
@@ -169,7 +246,7 @@ class Digitalisimo_Hosting_Whois {
 		$out = array(
 			'domain' => $p['domain'], 'display' => $name, 'ext' => $p['ext'], 'status' => $rec['status'], 'partial' => (bool) $rec['partial'], 'retry' => false, 'registry_url' => '',
 			'headline' => '', 'message' => '', 'registrar' => $rec['registrar'], 'created' => self::date_out( $rec['created'] ), 'expires' => self::expiry( $rec['expires'] ), 'updated' => self::date_out( $rec['updated'] ),
-			'nameservers' => $rec['ns'], 'dnssec' => null, 'states' => self::states( $rec['codes'] ), 'technical' => array(), 'offers' => array(),
+			'nameservers' => $rec['ns'], 'dnssec' => null, 'states' => self::states( $rec['codes'], (bool) $rec['ns'] ), 'technical' => array(), 'offers' => array(),
 		);
 		if ( $registered ) {
 			$out['headline'] = 'Este dominio ya está registrado';
@@ -183,8 +260,8 @@ class Digitalisimo_Hosting_Whois {
 			$out['headline'] = 'Este dominio no está registrado';
 			$out['message'] = 'Parece que lo puedes registrar. Algunos nombres están reservados o tienen un precio especial, así que se confirma al momento de registrarlo.';
 		} elseif ( 'unsupported' === $rec['status'] ) {
-			$out['headline'] = 'La extensión ' . $tld . ' no tiene consulta pública';
-			$out['message'] = 'Su registro no ofrece estos datos a otros sitios, o la extensión no existe. No sabemos si el dominio está registrado.';
+			$out['headline'] = 'Todavía no podemos consultar la extensión ' . $tld;
+			$out['message'] = 'Revisa que esté bien escrita. No sabemos si el dominio está registrado.';
 			$out['registry_url'] = Digitalisimo_Hosting_Whois_Lookup::registry_url( ltrim( $tld, '.' ) );
 		} else {
 			$out['headline'] = 'No pudimos consultar este dominio';
@@ -216,14 +293,18 @@ class Digitalisimo_Hosting_Whois {
 		} ) );
 	}
 
-	/** register (esa extensión se vende), others (otras extensiones) y transfer (el producto de transferencia). */
+	/**
+	 * register (esa extensión se vende), others (otras extensiones) y transfer (el producto de transferencia). El producto
+	 * para todas («*») vale sólo en las que se venden: son las que el carrito acepta transferir.
+	 */
 	private static function offers( $ext, $registered ) {
 		$sold = self::sellable(); $out = array();
-		if ( ! $registered && in_array( $ext, $sold, true ) ) return array( 'register' => true );
+		$ours = in_array( $ext, $sold, true ) && ! preg_match( self::INSTITUTIONAL, $ext );
+		if ( ! $registered && $ours ) return array( 'register' => true );
 		if ( $sold ) $out['others'] = true;
-		if ( ! $registered || ! function_exists( 'wc_get_product' ) ) return $out;
+		if ( ! $registered || ! function_exists( 'wc_get_product' ) || preg_match( self::INSTITUTIONAL, $ext ) ) return $out;
 		$all = Digitalisimo_Hosting_Products::transfers();
-		$id = (int) ( $all[ $ext ] ?? $all['*'] ?? 0 );
+		$id = (int) ( $all[ $ext ] ?? ( $ours ? $all['*'] ?? 0 : 0 ) );
 		$price = $id ? Digitalisimo_Hosting_Finder::prices( $id ) : null;
 		$url = $price ? (string) get_permalink( $id ) : '';
 		if ( '' !== $url ) $out['transfer'] = array( 'url' => esc_url_raw( $url ), 'price_text' => $price['price_text'] );
@@ -236,12 +317,19 @@ class Digitalisimo_Hosting_Whois {
 		register_rest_route( 'digitalisimo-hosting/v1', '/whois', array( 'methods' => 'POST', 'callback' => array( __CLASS__, 'rest' ), 'permission_callback' => array( __CLASS__, 'permission' ), 'args' => array( 'q' => array( 'required' => true, 'type' => 'string' ) ) ) );
 	}
 
+	/**
+	 * La ficha que lleva la página: prueba que se cargó hace menos de un día. No es un nonce de WordPress porque ese depende
+	 * del usuario, y a quien tiene la sesión iniciada la REST lo recibe sin usuario: su nonce nunca valdría. La consulta es
+	 * pública y no cambia nada, así que no hace falta atarla a nadie.
+	 */
+	public static function token( $ago = 0 ) { return substr( hash_hmac( 'sha256', self::NONCE . '|' . ( (int) wp_nonce_tick() - $ago ), wp_salt( 'nonce' ) ), 0, 32 ); }
+
 	private static function nonce_ok( $request ) {
-		$nonce = $request->get_param( 'nonce' );
-		return is_string( $nonce ) && '' !== $nonce && (bool) wp_verify_nonce( $nonce, self::NONCE );
+		$t = $request->get_param( 'nonce' );
+		return is_string( $t ) && ( hash_equals( self::token(), $t ) || hash_equals( self::token( 1 ), $t ) );
 	}
 
-	/** Como el buscador: el nonce o, en una página en caché con el nonce vencido, la cabecera propia desde este sitio. */
+	/** La ficha o, en una página en caché con la ficha vencida, la cabecera propia desde este sitio. */
 	public static function permission( $request ) {
 		if ( self::nonce_ok( $request ) ) return true;
 		if ( '1' === (string) $request->get_header( self::HEADER ) && Digitalisimo_Hosting_Finder::same_origin( (string) $request->get_header( 'origin' ) ) ) return true;
@@ -252,8 +340,6 @@ class Digitalisimo_Hosting_Whois {
 		if ( ! self::on() ) return new WP_Error( 'digitalisimo_whois_off', 'La consulta de dominios no está disponible.', array( 'status' => 503 ) );
 		$q = $request->get_param( 'q' );
 		if ( ! is_string( $q ) ) return new WP_Error( 'digitalisimo_whois_invalid', 'Escribe el dominio que quieres consultar.', array( 'status' => 400 ) );
-		if ( ! Digitalisimo_Hosting::rate_limit( 'whois', (int) apply_filters( 'digitalisimo_hosting_whois_rate', self::RATE ) ) ) return new WP_Error( 'digitalisimo_whois_rate', 'Hiciste muchas consultas seguidas. Espera un minuto e intenta de nuevo.', array( 'status' => 429 ) );
-		if ( ! Digitalisimo_Hosting::rate_limit( 'whois-hour', (int) apply_filters( 'digitalisimo_hosting_whois_rate_hour', self::RATE_HOUR ), HOUR_IN_SECONDS ) ) return new WP_Error( 'digitalisimo_whois_rate', 'Hiciste muchas consultas en la última hora. Intenta de nuevo más tarde.', array( 'status' => 429 ) );
 		$r = self::search( $q, self::nonce_ok( $request ) );
 		return is_wp_error( $r ) ? $r : rest_ensure_response( $r );
 	}
@@ -287,7 +373,7 @@ class Digitalisimo_Hosting_Whois {
 	 */
 	public static function footer() {
 		if ( ! function_exists( 'wp_script_is' ) || ! wp_script_is( self::HANDLE, 'enqueued' ) ) return;
-		wp_add_inline_script( self::HANDLE, 'window.digitalisimoWhois=' . wp_json_encode( array( 'endpoint' => rest_url( 'digitalisimo-hosting/v1/whois' ), 'nonce' => wp_create_nonce( self::NONCE ) ) ) . ';', 'before' );
+		wp_add_inline_script( self::HANDLE, 'window.digitalisimoWhois=' . wp_json_encode( array( 'endpoint' => rest_url( 'digitalisimo-hosting/v1/whois' ), 'nonce' => self::token() ) ) . ';', 'before' );
 		if ( ! wp_style_is( self::HANDLE, 'enqueued' ) ) wp_enqueue_style( self::HANDLE );
 		if ( ! self::sellable() ) return;
 		Digitalisimo_Hosting_Finder::enqueue();

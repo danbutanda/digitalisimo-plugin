@@ -2,8 +2,8 @@
  * Consulta WHOIS de DIGITALÍSIMO Hosting (Digitalisimo_Hosting_Whois).
  * - POST a digitalisimo-hosting/v1/whois con el dominio; el resultado se pinta en la misma página. Si se lanza otra
  *   consulta antes de que termine, la vieja se descarta. ?dominio=ejemplo.com hace la consulta al cargar.
- * - Tres respuestas distintas: registrado o sin registrar, «no pudimos consultar» (con «Intentar de nuevo») y «la
- *   extensión no tiene consulta pública». Sin una respuesta del servidor nunca se dice que está libre.
+ * - Tres respuestas distintas: registrado o sin registrar, «no pudimos consultar» (con «Intentar de nuevo») y
+ *   «todavía no podemos consultar esa extensión». Sin una respuesta del servidor nunca se dice que está libre.
  * - Registrar u otras extensiones: abre ahí mismo el buscador de dominios (el <template> que deja el servidor si hay algo
  *   que vender) con el nombre puesto. Transferir: enlace al producto de transferencia.
  * - Todo lo que viene del visitante o de un registro se pinta con textContent (nunca como HTML).
@@ -27,6 +27,9 @@
     if (acc) root.style.setProperty('--dhw-on-accent', ratio(acc, hex('#111111')) >= ratio(acc, hex('#ffffff')) ? '#111111' : '#ffffff');
     const bg = bgOf(root);
     const light = lum(bg) > 0.18;
+    // El color de texto del sitio se respeta; sólo si no llega a 4.5:1 (el gris de fábrica del kit da 4.29) se oscurece.
+    const own = rgb(getComputedStyle(root).color);
+    if (own && ratio(own, bg) < 4.5) root.style.setProperty('--dhw-text', best(bg, light ? ['#595959', '#404040'] : ['#d9d9d9']));
     root.style.setProperty('--dhw-muted', best(bg, light ? ['#595959', '#404040'] : ['#b3b3b3', '#d9d9d9']));
     root.style.setProperty('--dhw-ok', best(bg, light ? ['#1a7f37', '#0f5a26'] : ['#4ade80', '#86efac']));
     root.style.setProperty('--dhw-warn', best(bg, light ? ['#9a5b00', '#6b3f00'] : ['#fbbf24', '#fde68a']));
@@ -63,12 +66,17 @@
     if (input) input.focus({ preventScroll: true });
   }
 
+  let cards = 0;
   function render(root, d) {
     const out = root.querySelector('.digitalisimo-whois__results');
     out.textContent = '';
     const card = el('section', 'card');
     card.classList.add(`is-${KNOWN.includes(d.status) ? d.status : 'error'}`);
-    card.appendChild(el('h3', 'domain', d.display || d.domain));
+    const title = el('h3', 'domain', d.display || d.domain);
+    title.id = `dhw-domain-${++cards}`;
+    card.setAttribute('aria-labelledby', title.id);
+    card.tabIndex = -1; // para llevarle el foco; no agrega una parada al Tab
+    card.appendChild(title);
     if (d.display && d.display !== d.domain) card.appendChild(el('p', 'ascii', d.domain));
     card.appendChild(el('p', 'headline', d.headline));
     if (d.message) card.appendChild(el('p', 'message', d.message));
@@ -95,7 +103,7 @@
 
     const o = d.offers || {};
     const actions = el('div', 'actions');
-    if (d.retry) actions.appendChild(button('Intentar de nuevo', 'action', () => lookup(root, d.domain)));
+    if (d.retry) actions.appendChild(button('Intentar de nuevo', 'action', () => lookup(root, d.domain, true)));
     if (o.register) actions.appendChild(button('Registrar este dominio', 'action', () => openFinder(out, d.domain)));
     const transfer = o.transfer ? web(o.transfer.url) : '';
     if (transfer) {
@@ -117,14 +125,19 @@
     }
     if (d.status === 'registered') card.appendChild(el('p', 'privacy', 'Por privacidad no mostramos los datos del titular.'));
     out.appendChild(card);
+    return card;
   }
 
   // ── Consulta ────────────────────────────────────────────────────────────────────────────────────────────────
-  async function lookup(root, q) {
+  /** byHand: la pidió el visitante (no ?dominio= al cargar): el foco pasa al resultado, o al cuadro si no lo hay. */
+  async function lookup(root, q, byHand) {
     const status = root.querySelector('.digitalisimo-whois__status');
     const out = root.querySelector('.digitalisimo-whois__results');
     const submit = root.querySelector('.digitalisimo-whois__submit');
     const value = String(q || '').trim();
+    const input = root.querySelector('.digitalisimo-whois__input');
+    const typed = input.value;
+    const go = (target) => { if (byHand && input.value === typed) target.focus(); }; // a quien siguió escribiendo no se le quita
     if (!value) { status.classList.remove('is-spoken'); status.textContent = 'Escribe el dominio completo, por ejemplo ejemplo.com.'; return; }
     status.classList.remove('is-spoken');
     const seq = (root._seq = (root._seq || 0) + 1);
@@ -135,13 +148,14 @@
       const r = await fetch(c.endpoint || '/wp-json/digitalisimo-hosting/v1/whois', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Digitalisimo-Whois': '1' }, body: JSON.stringify({ q: value, nonce: c.nonce || '' }) });
       const d = await r.json().catch(() => null);
       if (seq !== root._seq) return;
-      if (!r.ok || !d || !d.status) { out.textContent = ''; status.textContent = (d && typeof d.message === 'string' && d.message) || 'No pudimos consultar en este momento. Intenta de nuevo.'; return; }
-      render(root, d);
+      if (!r.ok || !d || !d.status) { out.textContent = ''; status.textContent = (d && typeof d.message === 'string' && d.message) || 'No pudimos consultar en este momento. Intenta de nuevo.'; go(input); return; }
+      const card = render(root, d);
       // El resultado ya lo dice en grande: el aviso queda sólo para el lector de pantalla.
       status.classList.add('is-spoken');
       status.textContent = `${d.display || d.domain}: ${d.headline}.`;
+      go(card);
     } catch (e) {
-      if (seq === root._seq) { out.textContent = ''; status.textContent = 'No pudimos consultar en este momento. Revisa tu conexión e intenta de nuevo.'; }
+      if (seq === root._seq) { out.textContent = ''; status.textContent = 'No pudimos consultar en este momento. Revisa tu conexión e intenta de nuevo.'; go(input); }
     } finally {
       if (seq === root._seq) { out.setAttribute('aria-busy', 'false'); if (submit) submit.disabled = false; }
     }
@@ -153,7 +167,7 @@
     if (!root || !form.classList.contains('digitalisimo-whois__form')) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    lookup(root, form.querySelector('input[name="dominio"]').value);
+    lookup(root, form.querySelector('input[name="dominio"]').value, true);
   }, true);
 
   const init = () => {

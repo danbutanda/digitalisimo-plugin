@@ -218,12 +218,36 @@ class Digitalisimo_Hosting {
 		return $target;
 	}
 
-	/** Contador efímero por visitante; no se guarda la IP ni se escribe en logs. */
-	public static function rate_limit( $scope, $limit = 20, $ttl = MINUTE_IN_SECONDS ) {
-		$ip = (string) ( $_SERVER['REMOTE_ADDR'] ?? '' );
-		// IPv6: una conexión recibe un /64 entero; se cuenta por /64 para que cambiar de dirección no reinicie el tope.
+	/**
+	 * La dirección con la que se cuentan los límites de los formularios públicos: la de la conexión. Detrás de un proxy o de
+	 * un CDN (Cloudflare, un balanceador) esa dirección es la del proxy y todos los visitantes comparten un límite. Las
+	 * cabeceras como X-Forwarded-For las puede escribir cualquiera, así que no se leen solas: lo correcto es que el servidor
+	 * web ponga la dirección real (mod_remoteip, real_ip de nginx) y, si no se puede, este filtro, comprobando SIEMPRE antes
+	 * que la conexión viene del proxy propio:
+	 *
+	 *     add_filter( 'digitalisimo_hosting_visitor_ip', function ( $ip ) {
+	 *         $proxies = array( '203.0.113.10' ); // sólo los tuyos
+	 *         return in_array( $ip, $proxies, true ) && isset( $_SERVER['HTTP_X_REAL_IP'] ) ? $_SERVER['HTTP_X_REAL_IP'] : $ip;
+	 *     } );
+	 *
+	 * Lo que no sea una IP se ignora. Una IPv4 escrita como IPv6 (::ffff:a.b.c.d) cuenta como IPv4.
+	 */
+	public static function visitor_ip() {
+		$remote = (string) ( $_SERVER['REMOTE_ADDR'] ?? '' );
+		$ip = apply_filters( 'digitalisimo_hosting_visitor_ip', $remote );
+		$ip = is_string( $ip ) && false !== filter_var( $ip, FILTER_VALIDATE_IP ) ? $ip : $remote;
+		return preg_match( '/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i', $ip, $m ) ? $m[1] : $ip;
+	}
+
+	/**
+	 * Contador efímero por visitante; no se guarda la IP ni se escribe en logs. $bits: en IPv6, el tamaño de la red que se
+	 * cuenta junta (una conexión recibe un /64 entero, y un cliente puede tener un /56 o un /48).
+	 */
+	public static function rate_limit( $scope, $limit = 20, $ttl = MINUTE_IN_SECONDS, $bits = 64 ) {
+		$ip = self::visitor_ip();
+		// IPv6: se cuenta por red para que cambiar de dirección no reinicie el tope.
 		$bin = false !== strpos( $ip, ':' ) && function_exists( 'inet_pton' ) ? @inet_pton( $ip ) : false; // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
-		if ( is_string( $bin ) && 16 === strlen( $bin ) ) $ip = bin2hex( substr( $bin, 0, 8 ) ) . '::/64';
+		if ( is_string( $bin ) && 16 === strlen( $bin ) ) $ip = bin2hex( substr( $bin, 0, intdiv( (int) $bits, 8 ) ) ) . '::/' . (int) $bits;
 		$key = 'digitalisimo_hosting_rate_' . md5( wp_salt( 'nonce' ) . '|' . sanitize_key( $scope ) . '|' . $ip );
 		// Con la cuenta de la red, el límite es de toda la red (una cuenta, un tope), no de cada sitio.
 		$shared = self::inherits();

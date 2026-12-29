@@ -11,11 +11,16 @@
 //   W8  extensión sin consulta pública frente a directorio que no cargó; W9 directorio: caché, vieja y entradas malas;
 //   W10 a quién se consulta: sólo https a servidores permitidos, sin redirecciones a otros ni a redes internas;
 //   W11 límites, pausa de un registro caído y caché sin el nombre consultado; W12 permiso; W13 ofertas reales;
-//   W14 marcado, shortcode, elemento atómico y noindex;  W15 lectura del puerto 43 (lenta y gigante).
+//   W14 marcado, shortcode, elemento atómico y noindex;  W15 lectura del puerto 43 (lenta y gigante);
+//   W16 la revisión del 2026-12-29: .com y .net con respaldo por el puerto 43, 404 dudosos, cupo por registro y por red
+//       IPv6, visitantes tras un proxy, transferencias imposibles, sufijos de país, sesión iniciada y estados contradictorios.
+// El corte de TLS de Verisign (error 56 de cURL) se prueba con cURL real en tests/hosting-whois-curl.php.
 // Uso: php tests/hosting-whois.php
 require __DIR__ . '/fixtures/hosting-wp.php';
 $GLOBALS['real_transients'] = 1; $GLOBALS['transients'] = array();
 function wp_verify_nonce( $n, $a ) { return 'n:' . $a === $n ? 1 : false; }
+function wp_nonce_tick( $a = -1 ) { return (int) ( $GLOBALS['tick'] ?? 100 ); }
+function get_temp_dir() { return rtrim( sys_get_temp_dir(), '/' ) . '/'; }
 function home_url( $p = '' ) { return 'https://tienda.test' . $p; }
 function rest_url( $p = '' ) { return 'https://tienda.test/wp-json/' . $p; }
 function get_permalink( $id ) { return 'https://tienda.test/?product=' . (int) $id; }
@@ -224,12 +229,12 @@ fresh(); $GLOBALS['net'][ IANA ] = $ok; status( 'ejemplo.com' ); check( get_site
 // ── W10. A quién se consulta ──────────────────────────────────────────────────────────────────────────────────
 foreach ( array( 'http://rdap.verisign.com/com/v1/domain/salta.com', 'https://169.254.169.254/latest/meta-data/', 'https://malo.test/domain/salta.com', 'https://rdap.verisign.com:8443/x', '//malo.test/x', 'file:///etc/passwd', 'https://rdap.verisign.com@malo.test/', '' ) as $to ) {
 	fresh(); rdap( 'salta.com', answer( 302, '', '', array( 'location' => $to ) ) );
-	check( 'error' === status( 'salta.com' ) && array( 'https://rdap.verisign.com/com/v1/domain/salta.com' ) === $GLOBALS['asked'], 'W10 no se sigue la redirección a «' . $to . '» · ' . json_encode( $GLOBALS['asked'] ) );
+	check( 'error' === status( 'salta.com' ) && array( 'https://rdap.verisign.com/com/v1/domain/salta.com' ) === array_values( preg_grep( '#^(whois|dns)://#', $GLOBALS['asked'], PREG_GREP_INVERT ) ), 'W10 no se sigue la redirección a «' . $to . '» · ' . json_encode( $GLOBALS['asked'] ) );
 }
 fresh(); rdap( 'salta.com', answer( 301, '', '', array( 'location' => 'https://rdap.centralnic.com/lat/domain/salta.com' ) ) ); $GLOBALS['net']['https://rdap.centralnic.com/lat/domain/salta.com'] = answer( 200, str_replace( 'EJEMPLO.COM', 'SALTA.COM', sample( 'rdap-com.json' ) ) );
 check( 'registered' === status( 'salta.com' ), 'W10 sí se sigue a otro servidor del directorio, por https' );
 fresh(); rdap( 'salta.com', answer( 302, '', '', array( 'location' => 'https://rdap.verisign.com/com/v1/domain/salta.com' ) ) );
-check( 'error' === status( 'salta.com' ) && count( $GLOBALS['asked'] ) <= 4, 'W10 un círculo de redirecciones se corta' );
+check( 'error' === status( 'salta.com' ) && count( preg_grep( '#^https#', $GLOBALS['asked'] ) ) <= 4, 'W10 un círculo de redirecciones se corta' );
 foreach ( array( '10.0.0.5', '127.0.0.1', '192.168.1.1', '169.254.169.254', '100.64.0.1', '172.16.0.1', '0.0.0.0', '224.0.0.1' ) as $ip ) {
 	fresh(); $GLOBALS['ips'] = array( 'rdap.privada.test' => array( '93.184.216.34', $ip ) );
 	check( 'error' === status( 'x.privada' ) && array( 'dns://x.privada' ) === $GLOBALS['asked'], "W10 un servidor que resuelve a $ip no se consulta" );
@@ -240,17 +245,11 @@ check( 'registered' === status( 'nuevo.io' ) && 'available' === status( 'libre2.
 
 // ── W11. Límites, pausa y caché ───────────────────────────────────────────────────────────────────────────────
 $_SERVER['REMOTE_ADDR'] = '198.51.100.7'; fresh();
-$req = function ( $q, $nonce = true, $h = array() ) { return new Digi_Test_Request( array( 'q' => $q ) + ( $nonce ? array( 'nonce' => 'n:' . Digitalisimo_Hosting_Whois::NONCE ) : array() ), $h ); };
-$codes = array(); for ( $i = 0; $i <= $W::RATE; $i++ ) { $x = $W::rest( $req( 'ejemplo.com' ) ); $codes[] = is_wp_error( $x ) ? $x->code : 'ok'; }
-check( $W::RATE === count( array_keys( $codes, 'ok', true ) ) && 'digitalisimo_whois_rate' === end( $codes ), 'W11 ' . $W::RATE . ' consultas por minuto y visitante; la siguiente espera' );
+$req = function ( $q, $nonce = true, $h = array() ) { return new Digi_Test_Request( array( 'q' => $q ) + ( $nonce ? array( 'nonce' => Digitalisimo_Hosting_Whois::token() ) : array() ), $h ); };
+for ( $i = 0; $i < 3; $i++ ) $W::rest( $req( 'ejemplo.com' ) );
 check( 1 === count( preg_grep( '#domain/ejemplo\.com#', $GLOBALS['asked'] ) ), 'W11 el mismo dominio se consulta una vez y sale de la caché' );
-fresh(); add_filter( 'digitalisimo_hosting_whois_global', $cap = function () { return array( 'minute' => 4, 'hour' => 100 ); } );
-$busy = 0; for ( $i = 0; $i < 6; $i++ ) { rdap( "libre$i.com", answer( 404, '' ) ); $x = $W::search( "libre$i.com", false ); if ( is_wp_error( $x ) && 'digitalisimo_whois_busy' === $x->code ) $busy++; }
-check( 4 === $busy, 'W11 sin nonce sólo se usa la mitad del cupo del sitio' );
-check( 'available' === $W::search( 'libre4.com', true )['status'], 'W11 con nonce queda la otra mitad' );
-drop_filter( 'digitalisimo_hosting_whois_global', $cap );
 fresh(); $GLOBALS['net'] = array( IANA => $ok ); for ( $i = 0; $i < 6; $i++ ) status( "caido$i.com" );
-check( 3 === count( preg_grep( '#^https:.*caido#', $GLOBALS['asked'] ) ), 'W11 tras tres fallos seguidos un registro descansa un minuto (nadie espera de más)' );
+check( 3 === count( preg_grep( '#^https:.*caido#', $GLOBALS['asked'] ) ) && 3 === count( preg_grep( '#^whois:.*caido#', $GLOBALS['asked'] ) ), 'W11 tras tres fallos seguidos un registro descansa un minuto (nadie espera de más)' );
 $GLOBALS['now_offset'] = 61; rdap( 'caido9.com', answer( 404, '' ) ); check( 'available' === status( 'caido9.com' ), 'W11 después se vuelve a intentar' ); unset( $GLOBALS['now_offset'] );
 fresh(); rdap( 'ejemplo.com', answer( 200, sample( 'rdap-com.json' ) ) ); rdap( 'libre.com', answer( 404, '' ) ); $GLOBALS['w43'] = array( 'negocio.com.mx' => sample( 'whois-com-mx.txt' ) ); status( 'ejemplo.com' ); status( 'libre.com' ); status( 'negocio.com.mx' );
 $stored = json_encode( array( $GLOBALS['transients'], array_diff_key( $GLOBALS['options'], array( $L::DIRECTORY => 1 ) ) ) );
@@ -264,7 +263,7 @@ check( 'registered' === status( 'ejemplo.mx' ), 'W11 un fallo no se guarda: el r
 $h = array( 'x-digitalisimo-whois' => '1', 'origin' => 'https://tienda.test' );
 check( true === $W::permission( $req( 'x' ) ) && true === $W::permission( $req( 'x', false, $h ) ), 'W12 nonce, o la cabecera propia desde el mismo sitio (página en caché)' );
 check( is_wp_error( $W::permission( $req( 'x', false ) ) ) && is_wp_error( $W::permission( $req( 'x', false, array( 'origin' => 'https://otro.test' ) + $h ) ) ), 'W12 desde otro sitio o sin nada, no' );
-$_SERVER['REMOTE_ADDR'] = '198.51.100.8'; check( is_wp_error( $W::rest( new Digi_Test_Request( array( 'q' => array( 'x' ), 'nonce' => 'n:' . $W::NONCE ) ) ) ), 'W12 algo que no es texto se rechaza' );
+$_SERVER['REMOTE_ADDR'] = '198.51.100.8'; check( is_wp_error( $W::rest( new Digi_Test_Request( array( 'q' => array( 'x' ), 'nonce' => $W::token() ) ) ) ), 'W12 algo que no es texto se rechaza' );
 update_option( 'digitalisimo_hosting_options', array( 'enabled' => 0 ) );
 check( is_wp_error( $W::rest( $req( 'ejemplo.com' ) ) ) && '' === $W::shortcode(), 'W12 con Hosting apagado no hay consulta ni cuadro' );
 delete_option( 'digitalisimo_hosting_options' );
@@ -307,6 +306,110 @@ if ( is_dir( $core . '/vendor_prefixed/twig/twig/twig/src' ) ) {
 	$norm = function ( $h ) { $h = preg_replace( '/dhw-[a-z0-9]+/', 'ID', $h ); $h = preg_replace( '/<div class="[^"]*digitalisimo-whois"[^>]*>/', '<div ROOT>', $h ); $h = preg_replace( '/(<label[^>]*>)[^<]*/', '$1', $h ); return preg_replace( '/\s*\n\s*/', '', trim( $h ) ); };
 	check( $norm( $tw ) === $norm( $W::html() ), "W14 el elemento atómico y el shortcode pintan el mismo marcado\n" . $norm( $tw ) . "\n" . $norm( $W::html() ) );
 } else echo "AVISO: sin el Twig del núcleo, se salta el render de la plantilla atómica.\n";
+
+// ── W16. La revisión del 2026-12-29 ───────────────────────────────────────────────────────────────────────────
+// 1. Un .com o .net que Verisign no contesta bien por RDAP se pregunta por su puerto 43.
+$cut = new WP_Error( 'http_request_failed', 'cURL error 56: OpenSSL SSL_read: unexpected eof while reading, errno 0' );
+fresh(); $GLOBALS['ns'] = array(); $GLOBALS['net'] = array( IANA => $ok ); $GLOBALS['w43'] = array( 'domain ejemplo.com' => sample( 'whois-com.txt' ) );
+foreach ( array( 'libre-a.com', 'libre-b.com', 'libre-c.com', 'libre-d.com' ) as $d ) { rdap( $d, $cut ); $GLOBALS['w43'][ 'domain ' . $d ] = str_replace( 'LIBRE.COM', strtoupper( $d ), sample( 'whois-com-404.txt' ) ); check( 'available' === status( $d ), "W16.1 $d libre aunque el RDAP se corte" ); }
+$r = ask( 'ejemplo.com' );
+check( 'registered' === $r['status'] && ! $r['partial'] && 'Registrador Ejemplo, Inc.' === $r['registrar'] && '29 de julio de 1996' === $r['created']['text'] && '19 de octubre de 2027' === $r['expires']['text'] && '14 de diciembre de 2026' === $r['updated']['text'] && array( 'a.dns-ejemplo.net', 'ns1.ejemplo.com' ) === $r['nameservers'] && 'on' === $r['dnssec']['state'] && 3 === count( $r['states'] ), 'W16.1 y uno registrado sale completo por el puerto 43 · ' . json_encode( $r, JSON_UNESCAPED_UNICODE ) );
+no_owner( $r, 'W16.1 .com por el puerto 43' );
+foreach ( array( 'vacía' => '', 'límite' => 'Query rate limit exceeded', 'de otro dominio' => sample( 'whois-com-404.txt' ), 'sin red' => array( 'error' => 'network' ) ) as $what => $body ) { fresh(); $GLOBALS['w43'] = array( 'domain duda.com' => $body ); check( 'error' === status( 'duda.com' ), "W16.1 respaldo con respuesta $what: «no pudimos consultar»" ); }
+
+// 2. Un 404 que no es la respuesta del registro sobre ese dominio nunca es «libre».
+$html = array(
+	'vacío sin tipo' => answer( 404, '', '' ), 'vacío text/plain' => answer( 404, '', 'text/plain' ), 'JSON genérico de un equilibrador' => answer( 404, '{"errorCode":404,"title":"No route"}', 'application/json' ),
+	'JSON genérico con tipo RDAP' => answer( 404, '{"errorCode":404,"title":"No route"}' ), 'conformidad que no es una lista' => answer( 404, '{"rdapConformance":"x","errorCode":404}' ), 'RDAP con otro código' => answer( 404, '{"rdapConformance":["rdap_level_0"],"errorCode":429}' ), 'conformidad en JSON sin tipo RDAP' => answer( 404, sample( 'rdap-404.json' ), 'application/json' ),
+);
+$GLOBALS['w43'] = array();
+foreach ( $html as $what => $a ) { fresh(); rdap( 'dudoso.lat', $a ); check( 'error' === status( 'dudoso.lat' ), "W16.2 404 $what: no se da por libre" ); }
+foreach ( array( '/mantenimiento', 'https://rdap.registro.br/mantenimiento', 'https://rdap.centralnic.com/lat/domain/otro.lat', 'https://rdap.centralnic.com/lat/nameserver/salto.lat', 'https://rdap.centralnic.com/lat/xdomain/salto.lat' ) as $to ) {
+	fresh(); rdap( 'salto.lat', answer( 302, '', '', array( 'location' => $to ) ) ); $GLOBALS['net'][ '/' === $to[0] ? 'https://rdap.centralnic.com' . $to : $to ] = answer( 404, '' );
+	check( 'error' === status( 'salto.lat' ) && 1 === count( preg_grep( '#^https://rdap#', $GLOBALS['asked'] ) ), "W16.2 una redirección a $to no se sigue ni da «libre»" );
+}
+// Los dos registros comprobados que no cumplen la norma: contestan con el nombre del dominio.
+fresh(); $d = get_site_option( $L::DIRECTORY ); $d['map']['uk'] = 'https://rdap.nominet.uk/uk/'; $d['map']['shop'] = 'https://rdap.gmoregistry.net/rdap/'; update_site_option( $L::DIRECTORY, $d );
+$GLOBALS['net']['https://rdap.nominet.uk/uk/domain/libre.co.uk'] = answer( 404, '{"errorCode":404,"title":"Domain libre.co.uk not found"}', 'application/json;charset=utf-8' );
+$GLOBALS['net']['https://rdap.nominet.uk/uk/domain/otro.co.uk'] = answer( 404, '{"errorCode":404,"title":"No route"}', 'application/json;charset=utf-8' );
+$GLOBALS['net']['https://rdap.gmoregistry.net/rdap/domain/libre.shop'] = answer( 404, '{"errorCode":404,"title":"Error in processing request","description":["libre.shop not found"]}' );
+check( 'available' === status( 'libre.co.uk' ) && 'available' === status( 'libre.shop' ) && 'error' === status( 'otro.co.uk' ), 'W16.2 .uk y .shop: libre sólo si nombran el dominio' );
+
+// 3. Nadie apaga la consulta para los demás: cupo por minuto y por registro, y las redes IPv6 cuentan juntas.
+$many = function ( $n, $ip, $tld = 'com', $from = 0 ) use ( $W, $req ) { $ok = 0; for ( $i = $from; $i < $from + $n; $i++ ) { $_SERVER['REMOTE_ADDR'] = is_callable( $ip ) ? $ip( $i ) : $ip; if ( 'com' === $tld ) rdap( "m$i.com", answer( 404, '' ) ); $GLOBALS['w43'][ "m$i.$tld" ] = sample( 'whois-mx-404.txt' ); $x = $W::rest( $req( "m$i.$tld" ) ); if ( ! is_wp_error( $x ) ) $ok++; else $GLOBALS['last_error'] = $x; } return $ok; };
+fresh(); $n = $many( 200, '198.51.100.50' );
+check( $n < 60 && $n >= 10, "W16.3 una sola dirección no pasa de la mitad del cupo del registro · $n" );
+check( 1 === $many( 1, '203.0.113.99', 'com', 900 ), 'W16.3 y otro visitante sigue consultando .com en ese mismo minuto' );
+fresh(); $n = $many( 300, function ( $i ) { return '198.51.100.' . ( 1 + $i % 30 ); } );
+check( $n <= $W::REGISTRY_RATE, "W16.3 el registro nunca recibe más de su cupo por minuto · $n" );
+check( false !== strpos( $GLOBALS['last_error']->message, '.com' ) && false !== strpos( $GLOBALS['last_error']->message, 'un minuto' ), 'W16.3 el aviso dice qué extensión y que es un minuto · ' . $GLOBALS['last_error']->message );
+check( 1 === $many( 1, '203.0.113.99', 'mx', 900 ), 'W16.3 con .com ocupado, .mx se sigue consultando' );
+$GLOBALS['now_offset'] = 61; check( 1 === $many( 1, '203.0.113.99', 'com', 901 ), 'W16.3 y .com vuelve al minuto, no a la hora' ); unset( $GLOBALS['now_offset'] );
+fresh(); $n = $many( 200, function ( $i ) { return sprintf( '2001:db8:0:%x::1', $i % 256 ); } );
+check( $n <= $W::REGISTRY_RATE / 2 && 1 === $many( 1, '203.0.113.99', 'com', 900 ), "W16.3 256 redes de un mismo /56 no pasan de la mitad · $n" );
+fresh(); $n = $many( 200, function ( $i ) { return sprintf( '2001:db8:0:%x00::1', $i % 200 ); } );
+check( $n <= 40 && 1 === $many( 1, '203.0.113.99', 'com', 900 ), "W16.3 200 redes /56 de un mismo /48 tampoco dejan a otro sin consulta · $n" );
+fresh(); $GLOBALS['w43'] = array(); $x = 0; for ( $i = 0; $i < 60; $i++ ) { rdap( "s$i.com", answer( 404, '' ) ); if ( ! is_wp_error( $W::search( "s$i.com", false ) ) ) $x++; }
+check( $x === (int) ( $W::REGISTRY_RATE / 2 ), "W16.3 sin la ficha de la página sólo se usa la mitad del cupo · $x" );
+
+// 4. Visitantes que llegan con la misma dirección (un proxy sin configurar).
+fresh(); $_SERVER['REMOTE_ADDR'] = '10.0.0.1'; $n = 0; rdap( 'libre.com', answer( 404, '' ) ); for ( $i = 0; $i < 40; $i++ ) if ( ! is_wp_error( $W::rest( $req( 'libre.com' ) ) ) ) $n++;
+check( 40 === $n, "W16.4 lo que sale de la caché no gasta cupo · $n de 40" );
+fresh(); $n = $many( 25, '10.0.0.1' ); check( 25 === $n, "W16.4 25 consultas distintas en un minuto tras el mismo proxy se atienden · $n" );
+$_SERVER['REMOTE_ADDR'] = '10.0.0.1'; $_SERVER['HTTP_X_FORWARDED_FOR'] = '203.0.113.8'; check( '10.0.0.1' === Digitalisimo_Hosting::visitor_ip(), 'W16.4 una cabecera que puede escribir el visitante no cambia con quién se cuenta' );
+add_filter( 'digitalisimo_hosting_visitor_ip', $f = function ( $ip ) { return '10.0.0.1' === $ip ? $_SERVER['HTTP_X_FORWARDED_FOR'] : $ip; } );
+check( '203.0.113.8' === Digitalisimo_Hosting::visitor_ip(), 'W16.4 el sitio puede decir la dirección real con el filtro' );
+$_SERVER['HTTP_X_FORWARDED_FOR'] = 'no-es-una-ip'; check( '10.0.0.1' === Digitalisimo_Hosting::visitor_ip(), 'W16.4 y si el filtro da algo que no es una IP, vale la de la conexión' );
+drop_filter( 'digitalisimo_hosting_visitor_ip', $f ); unset( $_SERVER['HTTP_X_FORWARDED_FOR'] );
+$_SERVER['REMOTE_ADDR'] = '::ffff:198.51.100.9'; check( '198.51.100.9' === Digitalisimo_Hosting::visitor_ip(), 'W16.4 una IPv4 escrita como IPv6 cuenta por su IPv4, no junto con todas las demás' );
+$_SERVER['REMOTE_ADDR'] = '198.51.100.8';
+
+// 5. Transferir sólo lo que se atiende. El producto 50 («*») sigue de W13; el sitio vende .com y .mx.
+fresh(); $GLOBALS['w43'] = array( 'ejemplo.cl' => sample( 'whois-cl.txt' ), 'ejemplo.com.ve' => sample( 'whois-ve.txt' ), 'ejemplo.mx' => sample( 'whois-mx.txt' ) );
+foreach ( array( 'gob.mx', 'edu.mx' ) as $e ) $GLOBALS['w43'][ 'salud.' . $e ] = str_replace( 'ejemplo.mx', 'salud.' . $e, sample( 'whois-mx.txt' ) );
+foreach ( array( 'ejemplo.cl', 'ejemplo.com.ve', 'salud.gob.mx', 'salud.edu.mx' ) as $d ) { $r = ask( $d ); check( 'registered' === $r['status'] && empty( $r['offers']['transfer'] ), "W16.5 no se ofrece transferir $d" ); }
+check( ! empty( ask( 'ejemplo.mx' )['offers']['transfer'] ), 'W16.5 una extensión que sí se vende se puede transferir' );
+digi_product( 51, 'Transferencia .gob.mx', 250 ); digi_domain( 51, '.gob.mx', 'transfer' ); Digitalisimo_Hosting_Products::flush(); fresh();
+check( empty( ask( 'salud.gob.mx' )['offers']['transfer'] ), 'W16.5 .gob.mx nunca, ni con un producto propio' );
+
+// 6. Consultas al mismo tiempo.
+fresh(); $slot = new ReflectionMethod( $W, 'slot' ); if ( PHP_VERSION_ID < 80100 ) $slot->setAccessible( true );
+$held = array(); for ( $i = 0; $i < $W::SLOTS; $i++ ) $held[] = $slot->invoke( null );
+if ( false === $slot->invoke( null ) ) {
+	rdap( 'ocupado.com', answer( 404, '' ) ); $x = $W::search( 'ocupado.com' );
+	check( is_wp_error( $x ) && 'digitalisimo_whois_busy' === $x->code && false !== strpos( $x->message, 'segundos' ) && ! preg_grep( '#ocupado#', $GLOBALS['asked'] ), 'W16.6 con ' . $W::SLOTS . ' consultas en curso, la siguiente dice «ocupado» y no sale a la red' );
+	fclose( array_pop( $held ) ); check( 'available' === status( 'ocupado.com' ), 'W16.6 al terminar una, se atiende' );
+	foreach ( $held as $h ) fclose( $h );
+	$held = array( $slot->invoke( null ), $slot->invoke( null ) ); fresh(); rdap( 'normal.com', answer( 404, '' ) ); rdap( 'insistente.com', answer( 404, '' ) );
+	$x = $W::search( 'insistente.com', false );
+	check( is_wp_error( $x ) && 'digitalisimo_whois_busy' === $x->code && 'available' === status( 'normal.com' ), 'W16.6 quien insiste (o no trae ficha) sólo ocupa la mitad de los lugares' );
+	for ( $i = 0; $i < 6; $i++ ) { rdap( "seguida$i.com", answer( 404, '' ) ); check( 'available' === status( "seguida$i.com" ), 'W16.6 cada consulta suelta su lugar' ); }
+} else echo "AVISO: este PHP no bloquea archivos dentro del mismo proceso, se salta el tope de consultas simultáneas.\n";
+foreach ( $held as $h ) if ( is_resource( $h ) ) fclose( $h );
+check( $W::SLOTS >= 3 && $W::SLOTS <= 4, 'W16.6 tope de 3 o 4 a la vez' );
+
+// 7 y 8. Lo que no está comprobado no se promete.
+fresh(); foreach ( array( 'ejemplo.co', 'ejemplo.us', 'ejemplo.uy', 'ejemplo.com.uy' ) as $d ) {
+	$r = ask( $d ); $e = strrchr( $d, '.' );
+	check( 'unsupported' === $r['status'] && "Todavía no podemos consultar la extensión $e" === $r['headline'] && ! preg_match( '/no tiene consulta|no existe/', $r['message'] ) && ! preg_grep( '#ejemplo#', $GLOBALS['asked'] ), "W16.8 $d: «{$r['headline']}»" );
+}
+
+// 9. Sufijos de país.
+foreach ( array( 'sunat.gob.pe', 'ejemplo.com.tr', 'ejemplo.net.do', 'ejemplo.org.do', 'ejemplo.co.cr', 'ejemplo.com.pr', 'ejemplo.gub.uy', 'ejemplo.gob.cl' ) as $d ) { $p = $W::parse( $d ); check( $d === $p['domain'], "W16.9 $d es un dominio · {$p['error']}" ); }
+foreach ( array( 'gob.pe', 'com.tr', 'org.do', 'co.cr', 'tienda.ejemplo.gob.pe', 'tienda.ejemplo.com' ) as $d ) check( '' !== $W::parse( $d )['error'], "W16.9 $d no es un dominio registrable" );
+check( 'com.de' === $W::parse( 'com.de' )['domain'] && 'co.it' === $W::parse( 'co.it' )['domain'], 'W16.9 com.de y co.it son dominios normales: esos países no usan ese nivel' );
+
+// 12. Con la sesión iniciada la ficha de la página vale igual (no depende del usuario) y vence sola.
+$GLOBALS['user_id'] = 7; $t = $W::token(); $GLOBALS['user_id'] = 0; check( true === $W::permission( new Digi_Test_Request( array( 'q' => 'x', 'nonce' => $t ) ) ), 'W16.12 la ficha que recibió alguien con sesión vale en la petición, que llega sin usuario' );
+$GLOBALS['tick'] = 101; check( true === $W::permission( new Digi_Test_Request( array( 'q' => 'x', 'nonce' => $t ) ) ), 'W16.12 vale también el medio día siguiente' );
+$GLOBALS['tick'] = 102; check( is_wp_error( $W::permission( new Digi_Test_Request( array( 'q' => 'x', 'nonce' => $t ) ) ) ), 'W16.12 y después vence' ); unset( $GLOBALS['tick'], $GLOBALS['user_id'] );
+
+// 14. Estados que se contradicen.
+$with = function ( array $status, $ns = true ) { fresh(); $j = json_decode( sample( 'rdap-com.json' ), true ); $j['status'] = $status; if ( ! $ns ) unset( $j['nameservers'] ); rdap( 'ejemplo.com', answer( 200, json_encode( $j ) ) ); return array_column( ask( 'ejemplo.com' )['states'], 'title' ); };
+check( array( 'Protegido contra transferencias' ) === $with( array( 'active', 'client transfer prohibited' ) ), 'W16.14 «Activo, sin bloqueos» no sale junto a un candado' );
+check( array( 'Suspendido' ) === $with( array( 'ok', 'client hold' ) ) && array( 'Activo' ) === $with( array( 'active' ) ), 'W16.14 ni junto a «Suspendido»; solo, sí' );
+check( array( 'Vencido, en rescate' ) === $with( array( 'pending delete', 'redemption period' ) ) && array( 'Por liberarse' ) === $with( array( 'pending delete' ) ), 'W16.14 en rescate todavía no está «Por liberarse»' );
+check( array( 'Sin servidores DNS' ) !== $with( array( 'inactive' ) ) && array( 'Sin servidores DNS' ) === $with( array( 'inactive' ), false ), 'W16.14 «Sin servidores DNS» no sale si el registro los lista' );
 
 // ── W15. La lectura del puerto 43 ─────────────────────────────────────────────────────────────────────────────
 $big = fopen( 'php://temp', 'r+' ); fwrite( $big, str_repeat( 'a', $L::MAX_WHOIS + 10 ) ); rewind( $big );
