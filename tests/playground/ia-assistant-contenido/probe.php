@@ -84,7 +84,7 @@ $nos = (int) ( $r['post_id'] ?? 0 );
 $p   = get_post( $nos );
 k_check( $ok( $r ) && $p && 'draft' === $p->post_status && 'page' === $p->post_type && $doc === $p->post_content && 'Quiénes somos.' === $p->post_excerpt, 'E: crear una página la deja en borrador con su contenido exacto: ' . k_json( $r ) );
 $r = k_run( $E, array( 'action' => 'undo', 'change_id' => $r['change_id'] ?? '' ) );
-k_check( $ok( $r ) && null === get_post( $nos ), 'E: deshacer lo creado lo borra: ' . k_json( $r ) );
+k_check( $ok( $r ) && 'trash' === get_post_status( $nos ), 'E: deshacer lo creado lo manda a la papelera: ' . k_json( $r ) );
 $r   = k_run( $E, array( 'action' => 'create', 'post_type' => 'page', 'set' => array( 'title' => 'Nosotros', 'content' => $doc ) ) );
 $nos = (int) ( $r['post_id'] ?? 0 );
 wp_update_post( array( 'ID' => $nos, 'post_status' => 'publish' ) );
@@ -120,7 +120,7 @@ $dup = (int) ( $r['post_id'] ?? 0 );
 $d   = get_post( $dup );
 k_check( $ok( $r ) && $d && $dup !== $nos && 'draft' === $d->post_status && $doc === $d->post_content && 'azul' === get_post_meta( $dup, 'color_de_fondo', true ) && false !== strpos( $d->post_title, 'Nosotros' ), 'E: duplicar deja una copia en borrador con su contenido y sus campos: ' . k_json( array( $r, $d ? $d->post_title : null ) ) );
 $r = k_run( $E, array( 'action' => 'undo' ) );
-k_check( $ok( $r ) && null === get_post( $dup ), 'E: deshacer la copia la borra: ' . k_json( $r ) );
+k_check( $ok( $r ) && 'trash' === get_post_status( $dup ), 'E: deshacer la copia la manda a la papelera: ' . k_json( $r ) );
 // Campos personalizados.
 $r = k_run( $E, array( 'action' => 'get', 'post_id' => $nos, 'include' => array( 'fields' ) ) );
 k_check( is_array( $r ) && array( array( 'campo' => 'color_de_fondo', 'valor' => 'azul' ) ) === ( $r['campos'] ?? null ) && false === strpos( k_json( $r ), '_edit_lock' ), 'E: get enseña los campos personalizados y no los internos: ' . k_json( $r['campos'] ?? $r ) );
@@ -465,3 +465,37 @@ k_check( $ok( $u ) && 'Sara Luz' === $c->comment_author && '2026-03-05 10:30:00'
 wp_set_comment_status( $c2, 'spam' );
 $r = k_run( $K, array( 'action' => 'empty', 'status' => 'spam' ) );
 k_check( $ok( $r ) && null === get_comment( $c2 ), 'K: vaciar el spam (en dos pasos): ' . k_json( $r ) );
+
+/* ================= 8. Otro proceso cambia lo mismo entre la tarjeta y el «Sí» ================= */
+// Se escribe directo en la base, sin tocar lo que esta petición ya tiene leído: como si lo hiciera otra petición. Al
+// confirmar, con el candado puesto, la herramienta lo vuelve a leer y se niega.
+global $wpdb;
+$sealed = function ( $name, array $in ) {
+	$card = apply_filters( 'digitalisimo_ai_assistant_card', null, $name, $in );
+	$card = is_array( $card ) ? $card : ( 'digitalisimo-ia/post-terms' === $name ? Digitalisimo_AI_Post_Terms::card( $in ) : array() );
+	return $in + (array) ( $card['server_input'] ?? array() );
+};
+$menu = wp_create_nav_menu( 'Menú del sello' );
+$link = wp_update_nav_menu_item( $menu, 0, array( 'menu-item-title' => 'Mapa', 'menu-item-url' => 'https://ejemplo.test/mapa', 'menu-item-type' => 'custom', 'menu-item-status' => 'publish' ) );
+$cat  = wp_insert_term( 'Avisos del sello', 'category' )['term_id'];
+$cases = array(
+	'widgets'     => array( $W, array( 'action' => 'move', 'widget' => 'Lo último', 'area' => 'inactivos' ), function () use ( $wpdb ) {
+		$all              = get_option( 'sidebars_widgets' );
+		$all['lateral'][] = 'search-77';
+		$wpdb->update( $wpdb->options, array( 'option_value' => serialize( $all ) ), array( 'option_name' => 'sidebars_widgets' ) );
+	} ),
+	'menús'       => array( 'digitalisimo-ia/menus', array( 'action' => 'rename', 'menu' => 'Menú del sello', 'item' => 'Mapa', 'name' => 'Cómo llegar' ), function () use ( $wpdb, $link ) {
+		$wpdb->update( $wpdb->posts, array( 'post_excerpt' => 'Lo que alguien puso' ), array( 'ID' => $link ) );
+	} ),
+	'categorías'  => array( $TT, array( 'action' => 'edit_term', 'taxonomy' => 'categoría', 'term_id' => $cat, 'new_name' => 'Otro nombre' ), function () use ( $wpdb, $cat ) {
+		$wpdb->update( $wpdb->term_taxonomy, array( 'description' => 'Lo que alguien puso' ), array( 'term_id' => $cat ) );
+	} ),
+);
+foreach ( $cases as $what => $case ) {
+	$in = $sealed( $case[0], $case[1] );
+	$case[2]();
+	$r = wp_get_ability( $case[0] )->execute( $in );
+	k_check( isset( $in['seal'] ) && $no( $r, 'algo de lo que decía la tarjeta cambió' ), 'S: ' . $what . ': si otro proceso lo cambió, no se escribe: ' . k_json( array( isset( $in['seal'] ), $r ) ) );
+	$r = wp_get_ability( $case[0] )->execute( $sealed( $case[0], $case[1] ) );
+	k_check( $ok( $r ), 'S: ' . $what . ': con la tarjeta de nuevo, sí: ' . k_json( $r ) );
+}

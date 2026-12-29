@@ -423,6 +423,12 @@ final class Digitalisimo_AI_Widgets extends Digitalisimo_AI_Sealed_Tool {
 			if ( ! $set ) {
 				return self::error( 'missing_settings', 'Falta qué cambiar: en settings, las claves que cambian (' . implode( ', ', self::valid_keys( $widget, $base, $old ) ) . ').' );
 			}
+			foreach ( array_keys( $set ) as $key ) {
+				$was = $old[ $key ] ?? null;
+				if ( is_array( $was ) ? Digitalisimo_AI_Content_Secrets::holds( $was ) : Digitalisimo_AI_Content_Secrets::MASK === Digitalisimo_AI_Content_Secrets::filter( $was, (string) $key ) ) {
+					return self::error( 'secret_setting', 'El ajuste «' . self::clip( (string) $key ) . '» guarda hoy una clave: si lo cambio desde aquí se perdería. Se cambia en Apariencia, Widgets.' );
+				}
+			}
 			$full = array_merge( $old, $set );
 			$new  = self::updated( $widget, $base, $full, $old, array_keys( $set ) );
 			if ( is_wp_error( $new ) ) {

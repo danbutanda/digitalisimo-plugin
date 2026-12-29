@@ -412,6 +412,8 @@ foreach ( array( 'claveapi' => 'otra', 'servicio' => array( 'token' => 'otra' ),
 	$r = $W::plan( array( 'action' => 'edit', 'widget' => 'Boletín', 'settings' => array( $k => $v ) ) );
 	check( is_wp_error( $r ) && 'digitalisimo_ia_widgets_secret_setting' === $r->get_error_code(), 'W16: una clave en «' . $k . '» no se cambia desde aquí: ' . $msg( $r ) );
 }
+$r = $W::plan( array( 'action' => 'edit', 'widget' => 'Boletín', 'settings' => array( 'servicio' => array( 'nombre' => 'Otro' ) ) ) );
+check( is_wp_error( $r ) && 'digitalisimo_ia_widgets_secret_setting' === $r->get_error_code(), 'W16: un ajuste que hoy lleva una clave adentro no se pisa: ' . $msg( $r ) );
 $r = $W::plan( array( 'action' => 'edit', 'widget' => 'Aviso', 'settings' => array( 'text' => '<p>Hola [clave oculta]</p>' ) ) );
 check( is_wp_error( $r ) && 'digitalisimo_ia_widgets_masked' === $r->get_error_code(), 'W16: no se guarda un texto con la clave tapada: ' . $msg( $r ) );
 $c = apply_filters( 'digitalisimo_ai_assistant_card', null, $W::NAME, array( 'action' => 'remove', 'widget' => 'Aviso' ) );
