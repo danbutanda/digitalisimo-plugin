@@ -510,7 +510,7 @@ final class Digitalisimo_AI_Content_Edit extends Digitalisimo_AI_Content_Tool {
 
 	/** ¿Se puede tocar ese campo por aquí? '' o el porqué. `$cap`: edit_post_meta, add_post_meta o delete_post_meta. */
 	private static function field_block( $post, $key, $cap = 'edit_post_meta' ) {
-		if ( Digitalisimo_AI_Content_Secrets::name( $key ) ) {
+		if ( Digitalisimo_AI_Content_Secrets::sure( $key ) ) {
 			return 'El campo «' . self::clip( $key, 60 ) . '» guarda una clave o un dato secreto: no lo leo ni lo cambio desde aquí.';
 		}
 		// Un campo interno sólo se toca si quien lo registró dijo quién puede (como en el editor); si no, nadie, tampoco
@@ -537,7 +537,7 @@ final class Digitalisimo_AI_Content_Edit extends Digitalisimo_AI_Content_Tool {
 				continue;
 			}
 			$values = self::field_values( (int) $post->ID, $key );
-			if ( array_filter( $values, array( 'Digitalisimo_AI_Content_Secrets', 'holds' ) ) ) {
+			if ( Digitalisimo_AI_Content_Secrets::holds( $values, $key ) ) {
 				++$hidden; // Un valor con forma de clave no sale, se llame como se llame el campo.
 				continue;
 			}
@@ -569,7 +569,7 @@ final class Digitalisimo_AI_Content_Edit extends Digitalisimo_AI_Content_Tool {
 		if ( '' !== $why ) {
 			return self::error( 'field_blocked', $why . ' No cambié nada.', 403 );
 		}
-		if ( array_filter( $have, array( 'Digitalisimo_AI_Content_Secrets', 'holds' ) ) || ( ! $delete && ( Digitalisimo_AI_Content_Secrets::holds( $input['value'] ?? null ) || Digitalisimo_AI_Content_Secrets::masked( $input['value'] ?? null ) ) ) ) {
+		if ( Digitalisimo_AI_Content_Secrets::holds( $have, $key ) || ( ! $delete && ( Digitalisimo_AI_Content_Secrets::holds( $input['value'] ?? null, $key ) || Digitalisimo_AI_Content_Secrets::masked( $input['value'] ?? null ) ) ) ) {
 			return self::error( 'field_blocked', 'El campo «' . self::clip( $key, 60 ) . '» guarda o guardaría algo con forma de clave: las claves no se leen ni se escriben desde aquí. No cambié nada.', 403 );
 		}
 		$plan = array( 'action' => $action, 'post' => $post, 'key' => $key, 'have' => $have );

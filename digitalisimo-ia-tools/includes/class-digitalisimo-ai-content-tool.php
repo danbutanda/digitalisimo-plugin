@@ -276,9 +276,9 @@ abstract class Digitalisimo_AI_Content_Tool extends Digitalisimo_AI_Sealed_Tool 
 	protected static function with_parts( array $card, $old, $new, $tail = '' ) {
 		$card['text'] .= Digitalisimo_AI_Content_Parts::words( (string) $old, (string) $new ) . $tail;
 		if ( Digitalisimo_AI_Content_Parts::code( (string) $old, (string) $new ) ) {
-			$card['text']     .= ' Ese código se ejecutará en el equipo de quien vea esa parte de tu sitio: acéptalo sólo si sabes de dónde viene.';
+			$card['text']     .= self::NEW_CODE;
 			$card['ack']       = true;
-			$card['ack_label'] = 'Sí, quiero poner este código en mi sitio.';
+			$card['ack_label'] = self::CODE_LABEL;
 		}
 		return $card;
 	}

@@ -7,8 +7,10 @@ defined( 'ABSPATH' ) || exit;
  * antes y el después de cada clase por separado y nombra lo que se quita y lo que se agrega, también dentro de grupos:
  * sin esto, cambiar una palabra podía llevarse el mapa y el formulario sin decirlo.
  *
- * code(): lo que se ejecutaría en el navegador de quien visita (scripts, `on…=`, `javascript:`). Agregarlo pide casilla
- * en el chat y, por el MCP, el segundo paso.
+ * code(): lo que se ejecutaría en el navegador de quien visita (scripts, `on…=`, `javascript:`) o se lo llevaría a otro
+ * lado (`meta refresh`, `base`). Agregarlo pide casilla en el chat y, por el MCP, el segundo paso. Las etiquetas se leen
+ * una por una y como las lee el navegador (scan()), no con expresiones sueltas: un `>` dentro de un atributo, un
+ * comentario mal cerrado o un segundo `on…=` escondían el código.
  */
 final class Digitalisimo_AI_Content_Parts {
 	const SHOWN = 6;
@@ -32,7 +34,7 @@ final class Digitalisimo_AI_Content_Parts {
 	 */
 	public static function of( $html ) {
 		$html = (string) $html;
-		$deep = '';
+		$deep = array();
 		$out  = array_fill_keys( array_keys( self::KINDS ), array() );
 		$add  = function ( $kind, $key, $name ) use ( &$out ) {
 			$key                  = md5( (string) $key );
@@ -44,7 +46,12 @@ final class Digitalisimo_AI_Content_Parts {
 				// Algunos bloques guardan su HTML en sus datos: el código que lleve ahí también corre.
 				$data = json_decode( trim( $one[2] ?? '' ), true );
 				if ( is_array( $data ) ) {
-					array_walk_recursive( $data, function ( $v ) use ( &$deep ) { $deep .= is_string( $v ) && false !== strpos( $v, '<' ) ? ' ' . $v : ''; } );
+					array_walk_recursive( $data, function ( $v ) use ( &$deep ) { if ( is_string( $v ) && false !== strpos( $v, '<' ) ) { $deep[] = $v; } } );
+					// El fondo de un grupo: WordPress lo pinta desde estos datos, no está en el HTML.
+					$back = $data['style']['background']['backgroundImage']['url'] ?? '';
+					if ( is_string( $back ) && '' !== $back ) {
+						$add( 'image', 'fondo|' . $back, 'de fondo «' . self::clip( self::file( $back ) ) . '»' );
+					}
 				}
 				$name  = 0 === strpos( $one[1], 'core/' ) ? substr( $one[1], 5 ) : $one[1];
 				$attrs = trim( $one[2] ?? '' );
@@ -56,27 +63,40 @@ final class Digitalisimo_AI_Content_Parts {
 				}
 			}
 		}
-		$html = (string) preg_replace( '/<!--.*?-->/s', '', $html );
-		$code = $html . $deep;
-		foreach ( self::tags( $code, 'script' ) as $tag ) {
-			$src = self::attr( $tag[0], 'src' );
-			$add( 'script', $tag[0] . $tag[1], '' !== $src ? 'que trae de ' . self::host( $src ) : 'escrito ahí («' . self::clip( trim( $tag[1] ), 60 ) . '»)' );
+		$html = self::scan( $html, $tags );
+		foreach ( $deep as $inside ) {
+			self::scan( $inside, $more );
+			// De lo que va en los datos de un bloque sólo cuenta el código: lo demás ya lo nombra su bloque.
+			$tags = array_merge( $tags, array_map( function ( $tag ) { return array( 'style' === $tag[0] ? 'div' : $tag[0], array_filter( $tag[1], function ( $one ) { return 'style' !== $one[0]; } ), $tag[2] ); }, $more ) );
 		}
-		foreach ( self::tags( $html, 'style' ) as $tag ) {
-			$add( 'style', $tag[1], 'escritos ahí' );
-		}
-		$html = (string) preg_replace( '#<(script|style)\b.*?</\1\s*>#is', '', $html );
-		$code = (string) preg_replace( '#<(script|style)\b.*?</\1\s*>#is', '', $code );
-		if ( preg_match_all( '#<[a-z][^>]*?[\s/"\'](on[a-z]{3,})\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)#i', $code, $m, PREG_SET_ORDER ) ) {
-			foreach ( $m as $one ) {
-				$add( 'script', strtolower( $one[1] ) . $one[2], 'que corre solo al ver o tocar algo' );
+		foreach ( $tags as $tag ) {
+			list( $name, $attrs, $inner ) = $tag;
+			$get = function ( $want ) use ( $attrs ) { foreach ( $attrs as $one ) { if ( $want === $one[0] ) { return trim( $one[1] ); } } return ''; };
+			if ( 'script' === $name ) {
+				$src = '' !== $get( 'src' ) ? $get( 'src' ) : ( '' !== $get( 'href' ) ? $get( 'href' ) : $get( 'xlink:href' ) );
+				$add( 'script', wp_json_encode( $attrs ) . $inner, '' !== $src ? 'que trae de ' . self::host( $src ) : 'escrito ahí («' . self::clip( trim( $inner ), 60 ) . '»)' );
+			} elseif ( 'style' === $name ) {
+				$add( 'style', $inner, 'escritos ahí' );
+			} elseif ( 'link' === $name && '' !== $get( 'href' ) ) {
+				$code = preg_match( '/import|script/i', $get( 'rel' ) . $get( 'as' ) );
+				$add( $code ? 'script' : 'style', $get( 'rel' ) . $get( 'href' ), ( $code ? 'que trae de ' : 'que vienen de ' ) . self::host( $get( 'href' ) ) );
+			} elseif ( 'meta' === $name && preg_match( '/refresh/i', $get( 'http-equiv' ) ) ) {
+				$add( 'script', $get( 'content' ), 'que manda a otra página a quien entra' );
+			} elseif ( 'base' === $name ) {
+				$add( 'script', $get( 'href' ), 'que cambia a dónde llevan los enlaces' );
 			}
-		}
-		if ( preg_match_all( '#\s(?:href|src|action|formaction|data|xlink:href)\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)#i', $code, $m ) ) {
-			foreach ( $m[1] as $url ) {
-				$url = (string) preg_replace( '/[\x00-\x20]+/', '', html_entity_decode( trim( $url, '"\'' ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
-				if ( preg_match( '#^(javascript|vbscript|data:text/html)#i', $url ) ) {
-					$add( 'script', $url, 'dentro de un enlace' );
+			foreach ( $attrs as $one ) {
+				list( $attr, $value ) = $one;
+				if ( preg_match( '/^on[a-z]{3,}/', $attr ) ) {
+					$add( 'script', $attr . $value, 'que corre solo al ver o tocar algo' );
+				} elseif ( 'srcdoc' === $attr && '' !== trim( $value ) ) {
+					$add( 'script', $value, 'dentro de un recuadro' );
+				} elseif ( 'style' === $attr && preg_match_all( '/url\(\s*["\']?([^"\')]+)/i', $value, $m ) ) {
+					foreach ( $m[1] as $back ) {
+						$add( 'image', 'fondo|' . $back, 'de fondo «' . self::clip( self::file( trim( $back ) ) ) . '»' );
+					}
+				} elseif ( ! in_array( $attr, array( 'alt', 'title', 'placeholder', 'content' ), true ) && preg_match( '#^(javascript|vbscript|data:(text/html|image/svg|application/x))#i', (string) preg_replace( '/[\x00-\x20]+/', '', $value ) ) && ! ( 'img' === $name && 'src' === $attr ) ) {
+					$add( 'script', $value, 'dentro de un enlace' );
 				}
 			}
 		}
@@ -95,9 +115,6 @@ final class Digitalisimo_AI_Content_Parts {
 		foreach ( self::tags( $html, 'iframe' ) as $tag ) {
 			$src = self::attr( $tag[0], 'src' );
 			$add( 'frame', $src . self::attr( $tag[0], 'srcdoc' ), '' !== $src ? self::host( $src ) : 'este sitio' );
-			if ( '' !== self::attr( $tag[0], 'srcdoc' ) ) {
-				$add( 'script', self::attr( $tag[0], 'srcdoc' ), 'dentro de un recuadro' );
-			}
 		}
 		foreach ( self::tags( $html, 'form' ) as $tag ) {
 			$to = self::attr( $tag[0], 'action' );
@@ -173,6 +190,80 @@ final class Digitalisimo_AI_Content_Parts {
 		$shown = array_slice( $names, 0, self::SHOWN );
 		$rest  = count( $names ) - count( $shown );
 		return count( $names ) . ' ' . $many . ' (' . self::join( $rest ? array_merge( $shown, array( $rest . ' más' ) ) : $shown ) . ')';
+	}
+
+	/** Lo que el navegador lee como texto y no como etiquetas, hasta su cierre. */
+	const RAW = array( 'script', 'style', 'textarea', 'title', 'xmp', 'iframe', 'noembed', 'noframes', 'noscript', 'plaintext' );
+
+	/**
+	 * Lee el HTML como el navegador: devuelve el mismo sin comentarios, scripts ni estilos, y deja en `$tags` cada
+	 * etiqueta que abre: [nombre, [[atributo, valor]…] (todos, también los repetidos), lo de adentro si es de RAW].
+	 */
+	private static function scan( $html, &$tags, $depth = 0 ) {
+		$tags = array();
+		$html = (string) $html;
+		$out  = '';
+		$at   = 0;
+		$end  = strlen( $html );
+		while ( $at < $end ) {
+			$open = strpos( $html, '<', $at );
+			if ( false === $open ) {
+				break;
+			}
+			$out .= substr( $html, $at, $open - $at );
+			$next = $html[ $open + 1 ] ?? '';
+			if ( 0 === substr_compare( $html, '<!--', $open, 4 ) ) {
+				// Un comentario también se cierra con «<!-->», «<!--->» y «--!>»; sin cerrar, llega hasta el final.
+				if ( preg_match( '/\G<!---?>/', $html, $m, 0, $open ) ) {
+					$at = $open + strlen( $m[0] );
+				} else {
+					$one = strpos( $html, '-->', $open + 4 );
+					$two = strpos( $html, '--!>', $open + 4 );
+					$at  = min( false === $one ? $end : $one + 3, false === $two ? $end : $two + 4 );
+				}
+				continue;
+			}
+			if ( '!' === $next || '?' === $next || ( '/' === $next && ! preg_match( '/\G<\/[a-z]/i', $html, $m, 0, $open ) ) ) {
+				$close = strpos( $html, '>', $open );
+				$at    = false === $close ? $end : $close + 1;
+				continue;
+			}
+			if ( ! preg_match( '/\G<(\/?)([a-z][^\s\/>]*)/i', $html, $m, 0, $open ) ) {
+				$out .= '<';
+				$at   = $open + 1;
+				continue;
+			}
+			$name  = strtolower( $m[2] );
+			$pos   = $open + strlen( $m[0] );
+			$attrs = array();
+			// Un atributo termina en espacio, «/», «=» o «>»; su valor, en su comilla o, sin ella, en un espacio o «>».
+			while ( preg_match( '/\G[\s\/]*+([^\s\/>][^\s\/>=]*+)(?:\s*+=\s*+(?:"([^"]*+)(?:"|\z)|\'([^\']*+)(?:\'|\z)|([^\s>"\'][^\s>]*+)|(?=>)))?+/', $html, $a, PREG_UNMATCHED_AS_NULL, $pos ) ) {
+				$attrs[] = array( strtolower( $a[1] ), html_entity_decode( (string) ( $a[2] ?? $a[3] ?? $a[4] ?? '' ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+				$pos    += strlen( $a[0] );
+			}
+			$close = strpos( $html, '>', min( $pos, $end ) );
+			$at    = false === $close ? $end : $close + 1;
+			if ( '/' === $m[1] ) {
+				$out .= 'script' === $name || 'style' === $name ? '' : substr( $html, $open, $at - $open );
+				continue;
+			}
+			$inner = '';
+			$kept  = substr( $html, $open, $at - $open );
+			if ( in_array( $name, self::RAW, true ) ) {
+				$stop  = preg_match( '/<\/' . $name . '(?=[\s\/>])/i', $html, $c, PREG_OFFSET_CAPTURE, $at ) ? $c[0][1] : $end;
+				$inner = substr( $html, $at, $stop - $at );
+				$at    = $stop;
+				$kept .= in_array( $name, array( 'script', 'style' ), true ) ? '' : $inner;
+			}
+			$tags[] = array( $name, $attrs, $inner );
+			$out   .= in_array( $name, array( 'script', 'style' ), true ) ? '' : $kept;
+			if ( '' !== $inner && 'script' !== $name && $depth < 5 && false !== strpos( $inner, '<' ) ) {
+				// Dentro de un dibujo (svg) o sin scripts, el navegador sí lee esto como etiquetas.
+				self::scan( $inner, $inside, $depth + 1 );
+				$tags = array_merge( $tags, $inside );
+			}
+		}
+		return $out . ( $at < $end ? substr( $html, $at ) : '' );
 	}
 
 	/** Cada etiqueta: [la que abre, lo de adentro]. */

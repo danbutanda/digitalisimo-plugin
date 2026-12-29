@@ -95,4 +95,53 @@ foreach ( array( '<script>a()</script>', '<img src=x onerror=a()>', '<a href=" j
 }
 check( array() === $X::code( '', '<p class="on" data-on="1">on = 1</p><a href="https://ejemplo.test/javascript:x">x</a>' ), 'C5: esto no es código' );
 
+/* ---------------- C6: la segunda revisión (2026-12-29) ---------------- */
+foreach ( array(
+	'tras un comentario vacío'         => '<!--><script>a()</script> -->',
+	'tras otro comentario vacío'       => '<!---><script>a()</script> -->',
+	'tras un comentario mal cerrado'   => '<!-- a --!><script>a()</script><!-- b -->',
+	'con un > en otro atributo'        => '<img src="x" alt="a>b" onerror="a()">',
+	'pegado a otro atributo'           => '<img src="x"onerror="a()">',
+	'que manda a otra página'          => '<meta http-equiv="refresh" content="0;url=https://otro.test">',
+	'que cambia los enlaces'           => '<base href="https://otro.test/">',
+	'dentro de un dibujo'              => '<svg><style><img src=x onerror=a()></style></svg>',
+	'escondido en un título'           => '<title><!--</title><script>a()</script>-->',
+	'en un enlace de dibujo'           => '<svg><a xlink:href="java&#9;script:a()"><text>x</text></a></svg>',
+	'sin cerrar la etiqueta'           => '<img src=x onerror=a() ',
+) as $que => $malo ) {
+	check( array() !== $X::code( '<p>x</p>', '<p>x</p>' . $malo ), 'C6: se ve el código ' . $que . ': ' . $malo );
+}
+check( array() !== $X::code( '<a href="#" onclick="abrir()">Ver</a>', '<a href="#" onclick="abrir()" onmouseover="otro()">Ver</a>' ), 'C6: un segundo «on…=» en la misma etiqueta es código nuevo' );
+check( array() === $X::code( '', '<!-- <script>a()</script> --><p title="a > b" data-x="on">1 < 2 y <b>3</b></p><img src="data:image/svg+xml;base64,xx" alt="javascript: guía">' ), 'C6: un comentario de verdad y un texto con signos no son código: ' . t_json( $X::code( '', '<!-- <script>a()</script> --><p title="a > b" data-x="on">1 < 2 y <b>3</b></p><img src="data:image/svg+xml;base64,xx" alt="javascript: guía">' ) ) );
+check( ' Se quita: la imagen de fondo «fondo.jpg».' === $X::words( '<div style="background-image:url(https://ejemplo.test/fondo.jpg)"><p>Hola</p></div>', '<div><p>Hola</p></div>' ), 'C6: quitar el fondo se dice: ' . $X::words( '<div style="background-image:url(https://ejemplo.test/fondo.jpg)"><p>Hola</p></div>', '<div><p>Hola</p></div>' ) );
+check( ' Se quita: la imagen de fondo «f.jpg».' === $X::words( '<!-- wp:group {"style":{"background":{"backgroundImage":{"url":"https://ejemplo.test/f.jpg","id":3}}}} --><div></div><!-- /wp:group -->', '<!-- wp:group --><div></div><!-- /wp:group -->' ), 'C6: también el fondo que va en los datos del bloque' );
+foreach ( array( str_repeat( '<!-- a ', 20000 ), str_repeat( '<p a="', 20000 ), str_repeat( '<p ', 50000 ), '<' . str_repeat( 'a=b ', 60000 ) ) as $n => $raro ) {
+	$t0 = microtime( true );
+	$X::code( '', $raro );
+	check( microtime( true ) - $t0 < 6, 'C6: un HTML roto y largo no lo atora (' . $n . '): ' . round( microtime( true ) - $t0, 1 ) );
+}
+foreach ( array(
+	'un JSON'                  => array( '{"api_key":"abc123def","password":"casa2020","zoom":4}', '{"api_key":"[clave oculta]","password":"[clave oculta]","zoom":4}' ),
+	'un JSON escapado'         => array( '{\\"api_key\\":\\"abc123def\\"}', '{\\"api_key\\":\\"[clave oculta]\\"}' ),
+	'un código corto'          => array( '[mapa api_key="abc123def" lugar="Centro"]', '[mapa api_key="[clave oculta]" lugar="Centro"]' ),
+	'los datos de un bloque'   => array( '<!-- wp:otro/mapa {"apiKey":"abc123def","zoom":4} /-->', '<!-- wp:otro/mapa {"apiKey":"[clave oculta]","zoom":4} /-->' ),
+	'una nota'                 => array( 'La contraseña del wifi es casa2020', 'La contraseña del wifi es [clave oculta]' ),
+	'usuario y clave'          => array( "usuario: ana\nclave: perro99", "usuario: ana\nclave: [clave oculta]" ),
+	'el pin de la alarma'      => array( 'Pin de la alarma: 4821', 'Pin de la alarma: [clave oculta]' ),
+	'la clave del wifi'        => array( 'Clave del wifi: 12345678', 'Clave del wifi: [clave oculta]' ),
+) as $que => $caso ) {
+	check( $caso[1] === $S::text( $caso[0] ), 'C6: se tapa la clave en ' . $que . ': ' . $S::text( $caso[0] ) );
+}
+foreach ( array( 'Clave: TX-200', 'Clave del producto: 4500', 'La contraseña debe tener 8 caracteres', 'La clave es la constancia', '<a class="pin-2024" data-key="item-1" href="#">x</a>', '{"clave":"color","valor":"rojo"}', '{"key":"talla","value":"M"}', '[tabla key="precios" pin="1"]', 'Pin metálico: $1200', 'La clave para vender más: Instagram2026' ) as $normal ) {
+	check( $normal === $S::text( $normal ), 'C6: esto no se tapa: ' . $S::text( $normal ) );
+}
+$ficha = array( 'key_features' => 'Alberca, jardín y roof garden', 'licencia_construccion' => 'LC-2026-114', 'pin_color' => '#cc0000', 'map_pin' => 'verde', 'en_contra' => 'Está lejos del centro', 'salt' => '1 cucharadita', 'ruta' => 'antena-hf-para-radioaficionado-local', 'opciones' => array( array( 'key' => 'color', 'value' => 'rojo' ), array( 'key' => 'talla', 'value' => 'M' ) ) );
+check( array( $ficha, 0 ) === $S::strip( $ficha ) && $ficha === $S::filter( $ficha ) && ! $S::holds( $ficha ), 'C6: datos normales con esos nombres se copian y se leen: ' . t_json( array( $S::strip( $ficha ), $S::filter( $ficha ) ) ) );
+foreach ( array( 'pin' => '4821', 'clave_wifi' => 'perrito', 'license_key' => 'ABCD', 'llave' => 'x7Kp2mQ9', 'google_key' => 'corta', 'nip' => '1234', 'clave' => 'perro99', 'contra' => 'casa2020' ) as $nombre => $valor ) {
+	check( array( null, 1 ) === $S::strip( $valor, $nombre ) && $S::MASK === $S::filter( $valor, $nombre ), 'C6: «' . $nombre . '» sí se quita y se tapa: ' . t_json( $S::strip( $valor, $nombre ) ) );
+}
+check( $S::MASK === $S::filter( 'perrito', 'clave' ), 'C6: ante la duda, se tapa al enseñarlo' );
+check( $S::masked( 'Clave: ******' ) && ! $S::masked( 'Fin ****** fin' ) && ! $S::masked( 'Clave: ******', false ), 'C6: reconoce una clave tapada con asteriscos dentro de un texto' );
+check( $S::whole( '{"api_key":"abc123def"}', 'json' ) && ! $S::whole( 'Horario. Clave: casa2020', 'text' ), 'C6: un JSON con una clave cuenta como clave; un texto que la menciona, no' );
+
 echo "OK ia-assistant-contenido-claves: {$GLOBALS['checks']} comprobaciones\n";

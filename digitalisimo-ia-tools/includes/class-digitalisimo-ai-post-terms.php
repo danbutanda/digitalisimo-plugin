@@ -729,6 +729,9 @@ final class Digitalisimo_AI_Post_Terms {
 		if ( is_array( $plan ) && ! isset( $plan['nothing'] ) ) {
 			$card['server_input'] = array( 'seal' => self::seal( $plan ) );
 		}
+		if ( ! isset( $plan['nothing'] ) ) {
+			$card = Digitalisimo_AI_Sealed_Tool::code_card( $card, $input, self::NAME );
+		}
 		$card['text'] = Digitalisimo_AI_Content_Secrets::text( $card['text'] ?? '' );
 		return $card;
 	}

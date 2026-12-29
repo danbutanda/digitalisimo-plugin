@@ -19,7 +19,7 @@ require_once __DIR__ . '/class-digitalisimo-ai-content-parts.php';
  */
 abstract class Digitalisimo_AI_Sealed_Tool extends Digitalisimo_AI_Change_Tool {
 	const CHANGED = 'Desde que te mostré este cambio, algo de lo que decía la tarjeta cambió en tu sitio. No hice nada: pídelo otra vez para ver la tarjeta de nuevo.';
-	const BUSY    = 'En este momento se está haciendo otro cambio en eso mismo. No hice nada: inténtalo otra vez en un minuto.';
+	const BUSY    = 'En este momento se está haciendo otro cambio en eso mismo. No hice nada: inténtalo otra vez en un momento. Si se quedó a medias, se libera solo en unos cinco minutos.';
 	/** Lo más que dura un cambio con su candado, en segundos. */
 	const HOLD = 300;
 
@@ -136,10 +136,31 @@ abstract class Digitalisimo_AI_Sealed_Tool extends Digitalisimo_AI_Change_Tool {
 		if ( is_array( $plan ) ) {
 			$mine['server_input'] = array_merge( isset( $mine['server_input'] ) && is_array( $mine['server_input'] ) ? $mine['server_input'] : array(), array( 'seal' => self::print_of( $plan ) ) );
 		}
+		$mine = self::code_card( $mine, $input, $name );
 		if ( isset( $mine['text'] ) ) {
 			$mine['text'] = Digitalisimo_AI_Content_Secrets::text( $mine['text'] );
 		}
 		return $mine;
+	}
+
+	const NEW_CODE   = ' Ese código se ejecutará en el equipo de quien vea esa parte de tu sitio: acéptalo sólo si sabes de dónde viene.';
+	const CODE_TEXT  = ' Lleva código que se ejecutará en el equipo de quien vea esa parte de tu sitio: acéptalo sólo si sabes de dónde viene.';
+	const CODE_LABEL = 'Sí, quiero poner este código en mi sitio.';
+
+	/**
+	 * Si lo que se va a guardar lleva algo que la tarjeta avisa como código (el mismo detector,
+	 * Digitalisimo_AI_Assistant_Tools::card_stats()), pide la casilla: el aviso solo no detiene a nadie, y por el MCP sin
+	 * casilla no hay segundo paso.
+	 */
+	public static function code_card( array $card, array $input, $name ) {
+		unset( $input['action'], $input['seal'] );
+		if ( ! empty( $card['ack'] ) || empty( Digitalisimo_AI_Assistant_Tools::card_stats( $input, (string) $name )['code'] ) ) {
+			return $card;
+		}
+		$card['text']      = (string) ( $card['text'] ?? '' ) . self::CODE_TEXT;
+		$card['ack']       = true;
+		$card['ack_label'] = self::CODE_LABEL;
+		return $card;
 	}
 
 	/** «Ya está así» corre como lectura: ni tarjeta ni cambio. */

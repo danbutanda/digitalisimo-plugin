@@ -425,7 +425,7 @@ final class Digitalisimo_AI_Widgets extends Digitalisimo_AI_Sealed_Tool {
 			}
 			foreach ( array_keys( $set ) as $key ) {
 				$was = $old[ $key ] ?? null;
-				if ( is_array( $was ) ? Digitalisimo_AI_Content_Secrets::holds( $was ) : Digitalisimo_AI_Content_Secrets::MASK === Digitalisimo_AI_Content_Secrets::filter( $was, (string) $key ) ) {
+				if ( is_array( $was ) ? Digitalisimo_AI_Content_Secrets::holds( $was, (string) $key ) : Digitalisimo_AI_Content_Secrets::whole( $was, (string) $key ) ) {
 					return self::error( 'secret_setting', 'El ajuste «' . self::clip( (string) $key ) . '» guarda hoy una clave: si lo cambio desde aquí se perdería. Se cambia en Apariencia, Widgets.' );
 				}
 			}
@@ -696,7 +696,7 @@ final class Digitalisimo_AI_Widgets extends Digitalisimo_AI_Sealed_Tool {
 			if ( ! is_string( $key ) || ! preg_match( '/^[A-Za-z0-9_\-]{1,60}$/', $key ) ) {
 				return self::error( 'settings', 'settings va como un objeto de clave y valor; «' . self::clip( (string) $key ) . '» no es una clave.' );
 			}
-			if ( Digitalisimo_AI_Content_Secrets::name( $key ) || Digitalisimo_AI_Content_Secrets::holds( $value, $key ) ) {
+			if ( Digitalisimo_AI_Content_Secrets::sure( $key ) || Digitalisimo_AI_Content_Secrets::holds( $value, $key ) ) {
 				return self::error( 'secret_setting', 'El ajuste «' . self::clip( $key ) . '» guarda una clave: no lo cambio desde aquí. Se pone en Apariencia, Widgets.' );
 			}
 			if ( null !== $value && ! is_scalar( $value ) && ! is_array( $value ) ) {
@@ -746,7 +746,7 @@ final class Digitalisimo_AI_Widgets extends Digitalisimo_AI_Sealed_Tool {
 		$keys = array_filter(
 			array_map( 'strval', $keys ),
 			function ( $key ) {
-				return '' !== $key && ! Digitalisimo_AI_Content_Secrets::name( $key );
+				return '' !== $key && ! Digitalisimo_AI_Content_Secrets::sure( $key );
 			}
 		);
 		return array_values( array_unique( $keys ) );
@@ -1141,9 +1141,9 @@ final class Digitalisimo_AI_Widgets extends Digitalisimo_AI_Sealed_Tool {
 		$new  = self::html_of( $new );
 		$card = array( 'text' => $text . Digitalisimo_AI_Content_Parts::words( $old, $new ) . $tail, 'undo' => true );
 		if ( Digitalisimo_AI_Content_Parts::code( $old, $new ) ) {
-			$card['text']     .= ' Ese código se ejecutará en el equipo de quien vea esa parte de tu sitio: acéptalo sólo si sabes de dónde viene.';
+			$card['text']     .= self::NEW_CODE;
 			$card['ack']       = true;
-			$card['ack_label'] = 'Sí, quiero poner este código en mi sitio.';
+			$card['ack_label'] = self::CODE_LABEL;
 		}
 		return $card;
 	}

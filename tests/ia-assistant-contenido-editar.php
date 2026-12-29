@@ -402,7 +402,7 @@ foreach ( array(
 }
 $GLOBALS['posts'][ $parte ]->post_content = $html . '<script>uno()</script>';
 $card = t_card( t_ask( $NAME, array( 'action' => 'update', 'post_id' => $parte, 'set' => array( 'content' => str_replace( 'barrio', 'confianza', $html ) . '<script>uno()</script>' ) ) ) );
-check( $card && empty( $card['ack'] ), 'E14: el código que ya estaba no pide casilla: ' . t_json( $card ?: $said() ) );
+check( $card && ! empty( $card['ack'] ) && false === strpos( $card['text'], 'Se agrega' ), 'E14: si lo que se guarda lleva código, aunque ya estuviera, la tarjeta lo avisa y pide casilla (el mismo detector): ' . t_json( $card ?: $said() ) );
 
 // Las claves no salen: ni en el contenido ni en los campos; y lo tapado no se guarda encima.
 $GLOBALS['posts'][ $parte ]->post_content = '<p>Usa la clave sk-ant-abcdefghijklmnopqrstuv para entrar.</p>';
