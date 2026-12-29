@@ -114,7 +114,7 @@ function wp_update_nav_menu_item( $menu, $id, $a ) {
 	if ( ! empty( $GLOBALS['mangle_classes'] ) ) $a['menu-item-classes'] = 'otra-cosa'; // Otro plugin que cambia lo que se guarda.
 	$GLOBALS['item_writes'][] = array( $id, $a );
 	$id = $id ? $id : $GLOBALS['next_id']++;
-	$GLOBALS['posts'][ $id ] = new WP_Post( array( 'ID' => $id, 'post_type' => 'nav_menu_item', 'post_status' => $a['menu-item-status'] ?? '', 'menu_id' => (int) $menu, 'menu_item_parent' => (string) ( $a['menu-item-parent-id'] ?? 0 ), 'menu_order' => (int) ( $a['menu-item-position'] ?? 0 ), 'type' => $a['menu-item-type'] ?? 'custom', 'object' => $a['menu-item-object'] ?? '', 'object_id' => (int) ( $a['menu-item-object-id'] ?? 0 ), 'post_title' => $a['menu-item-title'] ?? '', 'url' => $a['menu-item-url'] ?? '', 'description' => $a['menu-item-description'] ?? '', 'attr_title' => $a['menu-item-attr-title'] ?? '', 'target' => $a['menu-item-target'] ?? '', 'classes' => array_filter( explode( ' ', (string) ( $a['menu-item-classes'] ?? '' ) ) ), 'xfn' => $a['menu-item-xfn'] ?? '', 'post_modified_gmt' => current_time( 'mysql', true ) ) );
+	$GLOBALS['posts'][ $id ] = new WP_Post( array( 'ID' => $id, 'post_type' => 'nav_menu_item', 'post_status' => $a['menu-item-status'] ?? '', 'menu_id' => (int) $menu, 'menu_item_parent' => (string) ( $a['menu-item-parent-id'] ?? 0 ), 'menu_order' => (int) ( $a['menu-item-position'] ?? 0 ), 'type' => $a['menu-item-type'] ?? 'custom', 'object' => $a['menu-item-object'] ?? '', 'object_id' => 'custom' === ( $a['menu-item-type'] ?? 'custom' ) ? $id : (int) ( $a['menu-item-object-id'] ?? 0 ) /* Como WordPress: un enlace suelto se apunta a sí mismo. */, 'post_title' => $a['menu-item-title'] ?? '', 'url' => $a['menu-item-url'] ?? '', 'description' => $a['menu-item-description'] ?? '', 'attr_title' => $a['menu-item-attr-title'] ?? '', 'target' => $a['menu-item-target'] ?? '', 'classes' => array_filter( explode( ' ', (string) ( $a['menu-item-classes'] ?? '' ) ) ), 'xfn' => $a['menu-item-xfn'] ?? '', 'post_modified_gmt' => current_time( 'mysql', true ) ) );
 	return $id;
 }
 function get_terms( $args = array() ) { return array_values( array_filter( $GLOBALS['terms'], function ( $t ) use ( $args ) { return $t->taxonomy === ( $args['taxonomy'] ?? $t->taxonomy ) && ( ! isset( $args['search'] ) || false !== mb_stripos( $t->name, $args['search'] ) ); } ) ); }
@@ -579,5 +579,23 @@ $did = $M::execute( array( 'action' => 'create', 'name' => 'Nuevo' ) );
 $GLOBALS['options']['nav_menu_options'] = array( 'auto_add' => array( (int) end( $GLOBALS['menus_nav'] )->term_id ) );
 $r = $M::execute( array( 'action' => 'undo', 'change_id' => $did['change_id'] ?? '' ) );
 check( is_wp_error( $r ) && 'Nuevo' === end( $GLOBALS['menus_nav'] )->name, 'M24: un menú creado que alguien ya usó no se borra al deshacer: ' . $msg( $r ) );
+
+/* ---------------- M25: un enlace suelto vuelto a crear tiene otro número (revisión del 2026-12-29) ---------------- */
+$suelto = wp_create_nav_menu( 'Con WhatsApp' );
+wp_update_nav_menu_item( $suelto, 0, array( 'menu-item-type' => 'post_type', 'menu-item-object' => 'page', 'menu-item-object-id' => $contacto, 'menu-item-position' => 1, 'menu-item-status' => 'publish' ) );
+wp_update_nav_menu_item( $suelto, 0, array( 'menu-item-type' => 'custom', 'menu-item-title' => 'WhatsApp', 'menu-item-url' => 'https://wa.me/5210000000', 'menu-item-position' => 2, 'menu-item-status' => 'publish' ) );
+$did = $M::execute( array( 'action' => 'remove', 'menu' => 'Con WhatsApp', 'item' => 'WhatsApp' ) );
+$r   = $M::execute( array( 'action' => 'undo', 'change_id' => $did['change_id'] ?? '' ) );
+check( is_array( $r ) && ! empty( $r['ok'] ) && 'https://wa.me/5210000000' === ( menu_item( menu_named( 'Con WhatsApp' ), 'WhatsApp' )->url ?? '' ), 'M25: quitar un enlace suelto se deshace: ' . $msg( $r ) );
+$did = $M::execute( array( 'action' => 'delete', 'menu' => 'Con WhatsApp' ) );
+check( null === menu_named( 'Con WhatsApp' ), 'M25: el menú se borra' );
+$r = $M::execute( array( 'action' => 'undo', 'change_id' => $did['change_id'] ?? '' ) );
+$m = menu_named( 'Con WhatsApp' );
+check( is_array( $r ) && ! empty( $r['ok'] ) && $m && array( 'Contacto', 'WhatsApp' ) === menu_shape( $m ) && ! empty( $M::get( $did['change_id'] ?? '' )['undone'] ), 'M25: recuperar un menú con un enlace suelto lo deja como estaba: ' . $msg( $r ) );
+
+/* ---------------- M26: lo que se ve tapado no se guarda (punto común de las herramientas que cambian algo) ---------------- */
+$was = $look();
+$ev  = t_ask( $NAME, array( 'action' => 'edit', 'menu' => 'Con WhatsApp', 'item' => 'WhatsApp', 'settings' => array( 'description' => 'Entrada. password: [clave oculta]' ) ), 'cámbialo' );
+check( ! t_card( $ev ) && $was === $look() && false !== strpos( t_json( t_sent() ), 'la clave de verdad se pierde' ), 'M26: no hay ni tarjeta: ' . t_json( t_sent() ) );
 
 echo "OK ia-assistant-menus: {$checks} comprobaciones\n";

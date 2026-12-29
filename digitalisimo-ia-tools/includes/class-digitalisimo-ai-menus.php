@@ -843,7 +843,12 @@ final class Digitalisimo_AI_Menus extends Digitalisimo_AI_Sealed_Tool {
 				return false;
 			}
 		}
-		return (int) $a['object_id'] === (int) $b['object_id'];
+		return self::points_to( $a ) === self::points_to( $b );
+	}
+
+	/** A qué apunta un elemento. Uno de enlace suelto no apunta a nada: ahí WordPress guarda el número del propio elemento, que al volver a crearlo es otro. */
+	private static function points_to( array $row ) {
+		return 'custom' === (string) $row['type'] ? 0 : (int) $row['object_id'];
 	}
 
 	/** Todos los datos del elemento (los que no se mandan, WordPress los deja en blanco). */
@@ -928,7 +933,7 @@ final class Digitalisimo_AI_Menus extends Digitalisimo_AI_Sealed_Tool {
 			$rows = array();
 			foreach ( $state['items'] as $i => $row ) {
 				$at[ (int) $row['id'] ] = $i + 1;
-				$rows[]                 = array( $at[ (int) $row['parent'] ] ?? 0, $row['type'], $row['object'], (int) $row['object_id'], $row['title'], 'custom' === $row['type'] ? $row['url'] : '', $row['target'], $row['classes'], $row['description'], $row['attr_title'], $row['xfn'] );
+				$rows[]                 = array( $at[ (int) $row['parent'] ] ?? 0, $row['type'], $row['object'], self::points_to( $row ), $row['title'], 'custom' === $row['type'] ? $row['url'] : '', $row['target'], $row['classes'], $row['description'], $row['attr_title'], $row['xfn'] );
 			}
 			return wp_json_encode( array( (string) $state['name'], $rows ) );
 		};
