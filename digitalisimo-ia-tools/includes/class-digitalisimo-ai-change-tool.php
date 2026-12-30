@@ -274,6 +274,24 @@ abstract class Digitalisimo_AI_Change_Tool {
 		self::free_lock( $key );
 	}
 
+	/** Quita del registro lo vencido, con su candado y releyéndolo. @return int Los cambios que quedan. */
+	public static function prune() {
+		$key = self::take_lock( 'reg_' . substr( md5( static::CHANGES ), 0, 12 ), 10 );
+		if ( false === $key ) {
+			return count( self::entries() ); // Otro proceso lo está escribiendo: la siguiente limpieza lo atiende.
+		}
+		self::reread( static::CHANGES );
+		$had  = get_option( static::CHANGES, null );
+		$rows = self::entries();
+		if ( null !== $had && ! $rows ) {
+			delete_option( static::CHANGES );
+		} elseif ( null !== $had && count( $rows ) !== ( is_array( $had ) ? count( $had ) : -1 ) ) {
+			update_option( static::CHANGES, $rows, false );
+		}
+		self::free_lock( $key );
+		return count( $rows );
+	}
+
 	/** Toma un candado (Digitalisimo_AI_Assistant_Guard), esperando hasta `$wait` segundos. Su clave, o false. */
 	public static function take_lock( $name, $ttl, $wait = 0 ) {
 		if ( ! class_exists( 'Digitalisimo_AI_Assistant_Guard' ) ) {

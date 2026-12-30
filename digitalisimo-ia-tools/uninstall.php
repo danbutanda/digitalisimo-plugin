@@ -3,8 +3,9 @@
  * Al desinstalar DIGITALÍSIMO IA Tools (docs/IA_USAGE.md): se quitan siempre las tareas programadas del registro de
  * uso de IA; las tablas, los ajustes y los precios del registro sólo se borran en los sitios cuyo ajuste «Borrar el
  * registro de uso al desinstalar» está marcado (propio o heredado de la red). Desmarcado (de fábrica), el historial se
- * conserva: borrar y volver a instalar el plugin no pierde lo gastado. Las copias de archivos e imágenes que el Asistente
- * guarda para deshacer (30 días) se borran con sus registros: sin el plugin nadie las usaría ni las limpiaría. El resto de las opciones de IA Tools no se tocan.
+ * conserva: borrar y volver a instalar el plugin no pierde lo gastado. Se borran siempre la conexión al saldo de IA, los
+ * registros de cambios de la administración y las copias de archivos e imágenes que el Asistente guarda para deshacer (30
+ * días) con sus registros: sin el plugin nadie las usaría ni las limpiaría. El resto de las opciones de IA Tools no se toca.
  */
 defined( 'WP_UNINSTALL_PLUGIN' ) || exit;
 
@@ -37,6 +38,17 @@ function digitalisimo_ai_credits_uninstall_site() {
 		delete_option( $option );
 	}
 	delete_transient( 'digitalisimo_ai_credits_balance' );
+}
+
+/**
+ * Los registros de cambios de las herramientas de administración del Asistente (Digitalisimo_AI_Admin_Tool) guardan el
+ * valor de antes de cada cambio, a veces el correo de una persona: sin el plugin ya no sirven para deshacer nada.
+ */
+function digitalisimo_ai_admin_uninstall_site() {
+	wp_clear_scheduled_hook( 'digitalisimo_ai_admin_purge' );
+	foreach ( array( 'settings', 'profile', 'system', 'site_tools', 'theme', 'network' ) as $tool ) {
+		delete_option( 'digitalisimo_ai_admin_' . $tool . '_changes' );
+	}
 }
 
 /** Una carpeta propia con todo lo suyo. Un enlace a otra carpeta se quita, pero no se entra en él. */
@@ -74,6 +86,7 @@ if ( is_multisite() ) {
 		switch_to_blog( (int) $digitalisimo_ai_usage_blog );
 		digitalisimo_ai_usage_uninstall_site( $digitalisimo_ai_usage_network );
 		digitalisimo_ai_credits_uninstall_site();
+		digitalisimo_ai_admin_uninstall_site();
 		digitalisimo_ai_undo_uninstall_site();
 		restore_current_blog();
 	}
@@ -85,5 +98,6 @@ if ( is_multisite() ) {
 } else {
 	digitalisimo_ai_usage_uninstall_site( array() );
 	digitalisimo_ai_credits_uninstall_site();
+	digitalisimo_ai_admin_uninstall_site();
 	digitalisimo_ai_undo_uninstall_site();
 }

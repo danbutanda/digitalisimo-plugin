@@ -1,0 +1,97 @@
+{
+ "objectClassName": "domain",
+ "ldhName": "xn--piata-pta.com",
+ "unicodeName": "piñata.com",
+ "status": [
+  "active"
+ ],
+ "entities": [
+  {
+   "objectClassName": "entity",
+   "handle": "299",
+   "roles": [
+    "registrar"
+   ],
+   "publicIds": [
+    {
+     "type": "IANA Registrar ID",
+     "identifier": "299"
+    }
+   ],
+   "vcardArray": [
+    "vcard",
+    [
+     [
+      "version",
+      {},
+      "text",
+      "4.0"
+     ],
+     [
+      "fn",
+      {},
+      "text",
+      "Registrador Ejemplo, Inc."
+     ]
+    ]
+   ],
+   "entities": [
+    {
+     "objectClassName": "entity",
+     "roles": [
+      "abuse"
+     ],
+     "vcardArray": [
+      "vcard",
+      [
+       [
+        "version",
+        {},
+        "text",
+        "4.0"
+       ],
+       [
+        "fn",
+        {},
+        "text",
+        ""
+       ],
+       [
+        "tel",
+        {
+         "type": "voice"
+        },
+        "uri",
+        "tel:+15550001111"
+       ],
+       [
+        "email",
+        {},
+        "text",
+        "abuse@registrador.test"
+       ]
+      ]
+     ]
+    }
+   ]
+  }
+ ],
+ "events": [
+  {
+   "eventAction": "registration",
+   "eventDate": "2015-01-02T00:00:00Z"
+  },
+  {
+   "eventAction": "expiration",
+   "eventDate": "2027-01-02T00:00:00Z"
+  },
+  {
+   "eventAction": "last update of RDAP database",
+   "eventDate": "2026-12-29T20:52:19Z"
+  }
+ ],
+ "nameservers": [],
+ "rdapConformance": [
+  "rdap_level_0"
+ ]
+}

@@ -219,7 +219,7 @@ final class Digitalisimo_AI_Site_Reader {
 		}
 		if ( $user ) {
 			$list = class_exists( 'Digitalisimo_AI_Post_Terms' ) ? Digitalisimo_AI_Post_Terms::list_posts( array( 'author' => (int) $user->ID, 'post_type' => 'post' ), $page, 10, array( 'publish' ) ) : array();
-			return array( 'archivo' => 'autor', 'nombre' => (string) $user->display_name, 'url' => $url ) + $list + array( 'nota' => self::ARCHIVE_NOTE );
+			return array( 'archivo' => 'autor', 'nombre' => class_exists( 'Digitalisimo_AI_Users' ) ? Digitalisimo_AI_Users::hide_emails( $user->display_name, $user ) : (string) $user->display_name, 'url' => $url ) + $list + array( 'nota' => self::ARCHIVE_NOTE );
 		}
 		// Categoría, etiqueta u otra clasificación pública: por su base (/category/…, /tag/… o la que tenga) o su ?var=.
 		$taxes = function_exists( 'get_taxonomies' ) ? (array) get_taxonomies( array( 'public' => true ), 'objects' ) : array();

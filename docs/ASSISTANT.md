@@ -1638,6 +1638,97 @@ Pruebas: `tests/ia-assistant-widgets-pagina.php` (W1–W20, con un constructor s
 `tests/ia-assistant-agent/elementor-widgets.php`; el nombre `ia-assistant-widgets.php` ya era de las barras laterales
 del tema) y, con WordPress, el constructor y WooCommerce de verdad, `tests/playground/ia-page-widgets.sh`.
 
+## Administración de WordPress (2026-12-27)
+
+Mandato del dueño y D-0072 del cerebro: el Asistente hace todo lo que su usuario puede hacer en el escritorio, y lo que
+borra para siempre, da o quita permisos o cambia cómo encuentran el sitio se confirma antes en español llano. Estas seis
+herramientas cubren ajustes, usuarios, complementos y temas, herramientas, apariencia y la red. Van en cuatro grupos a
+pedido (`ajustes`, `sistema`, `apariencia` y `red`; ver «Contexto»), así que el texto fijo de cada petición no crece.
+
+**Base común** (`Digitalisimo_AI_Admin_Tool`, hija de `Digitalisimo_AI_Change_Tool`). Las claves y los valores
+desconocidos se rechazan en el código diciendo los válidos; un valor igual al de hoy no cambia nada; la tarjeta sale del
+plan (la diferencia real) y lleva su huella: al confirmar se vuelve a planear y, si algo de lo que decía cambió, no se
+escribe. Una tarjeta con casilla cuyo cambio ya no la pediría tampoco pasa (`Digitalisimo_AI_Confirm::gate()`). La copia
+para deshacer se guarda antes de escribir; lo que falla después de empezar es siempre 500 y dice qué quedó; deshacer deja
+todo idéntico o se niega, y pasa por el mismo plan que el cambio directo, con sus mismos «no». Por el MCP externo va en
+dos pasos todo lo que es «cambio importante» (`second_step()`), lleve o no casilla en el chat, y también los cambios de
+correo con los que se recupera una cuenta; al deshacer se decide por lo que haría de verdad.
+
+**Correos de personas.** Hay dos lectores y cada uno recibe lo suyo. La persona, en su tarjeta, ve nombre, usuario y
+correo completos: el nombre visible lo pone cada quien y puede repetirse o ser un correo, así que sin eso confirmaría a
+ciegas. Al modelo todo le llega tapado (`j***@dominio.com`): lo que lee, los resultados, los errores y la frase de la
+tarjeta que queda en la conversación.
+
+- `Digitalisimo_AI_Assistant_Card::build()` arma la tarjeta dentro de `Digitalisimo_AI_Users::for_person()`, que sólo
+  se abre en una petición del Asistente. Si ahí se nombró a alguien, la vuelve a armar tapada y la guarda en `say`; lo que
+  vuelve al modelo sale de `Digitalisimo_AI_Assistant_Card::said()`, nunca de `text`.
+- Una herramienta nombra a alguien con `Digitalisimo_AI_Users::person()` y dice un correo o un texto guardado con
+  `shown_email()` o `shown_text()`. Un plan no lleva frases con esos datos: su huella se compara al ejecutar.
+- Por el MCP externo la primera respuesta la lee otro modelo: va tapada, también en los detalles (`for_model()`).
+- Quien tiene un correo por usuario se nombra ante el modelo como «cuenta 12», y así se le encuentra. Si el usuario o el
+  nombre ya dicen lo que va antes de la arroba, también se tapa el dominio (`j***@***`).
+- Un correo tapado no es un correo, aunque `is_email()` lo acepte: `Digitalisimo_AI_Confirm::wrap()`, por donde pasan
+  todas las herramientas de escritura de IA Tools, rechaza el dato que sea una dirección tapada o una lista con alguna;
+  en el chat, `precheck()` hace lo mismo con las de otros plugins. Un
+  texto o un CSS que sólo la menciona pasa; pero un texto que se leyó tapado no se guarda así encima del de verdad.
+- El correo que se pidió en esa misma llamada va entero, porque ya venía del modelo. Buscar por el correo completo sigue
+  sirviendo. Los textos largos de la red (correos de bienvenida, primera entrada) se leen como están.
+- **Excepción a propósito:** `contact-forms` entrega completo el correo de destino de un formulario. Es un dato de
+  contacto del negocio, no de una persona que visita el sitio, y es justo lo que se pregunta («¿a dónde me llegan los
+  mensajes?»).
+
+**Registros de cambios.** Guardan sólo lo que hace falta para deshacer; nunca el código de un correo pendiente ni una
+contraseña. Una tarea diaria (`digitalisimo_ai_admin_purge`) quita lo vencido aunque nadie use la herramienta, y al
+desinstalar IA Tools se borran todos.
+
+- **Más ajustes** (`digitalisimo-ia/admin-settings`): las claves cerradas de Generales, Escritura, Lectura, Comentarios,
+  Medios, Enlaces permanentes y Privacidad que `site-settings` no cubre (`options` las lista con sus valores). El correo
+  de administración queda pendiente del mensaje de WordPress. La dirección del sitio y la de WordPress sólo cambian si la
+  nueva contesta como este mismo sitio: se pregunta después del «Sí» y antes de escribir, nunca a direcciones internas; si
+  no contesta o está fijada en `wp-config.php`, se dice. La respuesta va atada al dominio, a cuál de las dos direcciones
+  es y a la carpeta del archivo que corrió: la de WordPress sólo la contesta su propio `wp-login.php`, y además tiene que
+  dar un archivo de `wp-includes` idéntico al de aquí. Vale que el servidor mande la raíz del dominio a la carpeta de
+  WordPress; no vale una carpeta que no existe. Si algo falla, el error dice qué comprobación fue y qué revisar. Cambiar el servidor o el usuario del buzón para publicar por correo
+  borra su contraseña guardada, con aviso y casilla. Cancelar un correo pendiente no revive el pedido que había antes. Administrador y editor no se ofrecen como rol de las cuentas
+  nuevas, igual que en la pantalla. De las listas de moderación y bloqueo no salen correos ni direcciones IP.
+- **Perfil y contraseñas de aplicación** (`digitalisimo-ia/admin-profile`): nombre, apellido, alias, nombre a mostrar,
+  correo (el propio, con la confirmación de WordPress; el de otra persona, con casilla), web, biografía, idioma y opciones
+  personales. Las contraseñas de aplicación se listan, se crean y se revocan con casilla. El valor de una nueva nunca pasa
+  por el chat, el modelo ni la bitácora: la respuesta da un enlace del escritorio donde quien la pidió la ve una sola vez,
+  con su sesión y un botón, durante quince minutos. Revocar no se deshace.
+- **Mantenimiento** (`digitalisimo-ia/admin-system`): `updates` resume lo pendiente; `delete` borra un complemento
+  apagado o un tema sin uso (nombra todo lo que hay en su carpeta y dice si también se van sus datos); `auto_update`;
+  `update_core`, `update_translations` y `update_all`. Nunca borra IA Tools ni Elements, lo activo, el tema en uso ni su
+  tema base, ni un complemento que otro necesita. Respeta `DISALLOW_FILE_MODS` y las constantes de actualización.
+- **Herramientas** (`digitalisimo-ia/admin-site-tools`): `export` da el enlace de descarga de WordPress sin guardar
+  archivos en el servidor; `import` dice qué importador falta y cómo instalarlo; `site_health` va sin claves, rutas ni
+  correos y sin salir a la red; las solicitudes de datos personales se crean, se completan (sólo las que la persona ya
+  confirmó) y se quitan. El correo va tapado para el modelo; quien confirma lo ve completo en «Ver detalles».
+- **Opciones del tema** (`digitalisimo-ia/admin-theme`): lo que el tema activo registra en el Personalizador, el CSS
+  adicional y, en temas de bloques, estilos globales, plantillas y partes. Lo que se guarda se enseña entero en la tarjeta
+  (hasta 60 000 caracteres) y se relee: si el sitio lo altera al guardar, se regresa. **Reparto**: lo del constructor
+  (colores y tipografías globales, estilo del sitio, cabecera, pie y CSS del diseño) va con sus herramientas; nombre,
+  portada, logo, menús y widgets, con las suyas. El tema de DIGITALÍSIMO es clásico y no registra opciones propias: ahí
+  queda el CSS adicional.
+- **Red de sitios** (`digitalisimo-ia/admin-network`; sólo existe en una red y sólo para quien la administra): sitios
+  (lista, crear, archivar, desactivar, spam, borrar), cuentas de la red (administración de la red, spam, borrar pasando o
+  no su contenido), complementos y temas de la red, y sus ajustes. Los sitios archivados, desactivados o spam cuentan
+  igual al borrar una cuenta. La dirección completa de un sitio y el usuario de una persona mandan; si lo pedido coincide
+  exactamente con más de uno, se pregunta (un número es el de un sitio, nunca el de una persona). Lo que WordPress no
+  borraría se dice antes. Nunca borra ni esconde el sitio principal ni el sitio
+  desde el que se chatea, ni le quita la administración a quien chatea o al último.
+
+**Lo que no hace**: subir un `.zip` (por el chat no viaja el archivo y un paquete sin origen comprobable no se instala a
+ciegas; se da el enlace de la pantalla), correr una importación (pide subir el archivo en el navegador), escribir la
+contraseña de una cuenta o del buzón para publicar por correo, crear plantillas nuevas en temas de bloques, el esquema de
+colores y el avatar del perfil, cambiar la dirección de un sitio ya creado de una red y «Actualizar la red».
+
+**Pruebas**: `tests/ia-admin-ajustes.php`, `-perfil`, `-sistema`, `-herramientas`, `-tema` y `-red` (WordPress simulado;
+cada acción irreversible con su caso de que sin confirmar no pasa nada) y `tests/playground/ia-admin-wp.sh` (WordPress
+real y sin red; con `RED=1`, una red de sitios real): cada cambio con su deshacer, y una editora, una autora y una
+suscriptora que no pueden nada de esto ni llamando directo. Una actualización que termina bien (núcleo, complementos,
+temas y traducciones) sólo está probada simulada; en el WordPress real se probó que, si la descarga falla, nada cambia.
+
 ## El contenido del sitio (2026-12-27)
 
 Mandato del dueño (2026-12-27, D-0072): el Asistente debe poder hacer todo lo que su usuario hace en el escritorio de

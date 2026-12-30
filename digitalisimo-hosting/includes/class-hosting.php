@@ -37,6 +37,8 @@ class Digitalisimo_Hosting {
 		if ( class_exists( 'Digitalisimo_Hosting_Product_Editor' ) && is_admin() ) Digitalisimo_Hosting_Product_Editor::init();
 		// Buscador de dominios estilo registrador: shortcode, elemento atómico, carrito vacío y su ruta pública.
 		if ( class_exists( 'Digitalisimo_Hosting_Finder' ) ) Digitalisimo_Hosting_Finder::init();
+		// Consulta WHOIS: shortcode, elemento atómico y su ruta pública.
+		if ( class_exists( 'Digitalisimo_Hosting_Whois' ) ) Digitalisimo_Hosting_Whois::init();
 	}
 
 	private static function defaults() {
@@ -216,12 +218,36 @@ class Digitalisimo_Hosting {
 		return $target;
 	}
 
-	/** Contador efímero por visitante; no se guarda la IP ni se escribe en logs. */
-	public static function rate_limit( $scope, $limit = 20, $ttl = MINUTE_IN_SECONDS ) {
-		$ip = (string) ( $_SERVER['REMOTE_ADDR'] ?? '' );
-		// IPv6: una conexión recibe un /64 entero; se cuenta por /64 para que cambiar de dirección no reinicie el tope.
+	/**
+	 * La dirección con la que se cuentan los límites de los formularios públicos: la de la conexión. Detrás de un proxy o de
+	 * un CDN (Cloudflare, un balanceador) esa dirección es la del proxy y todos los visitantes comparten un límite. Las
+	 * cabeceras como X-Forwarded-For las puede escribir cualquiera, así que no se leen solas: lo correcto es que el servidor
+	 * web ponga la dirección real (mod_remoteip, real_ip de nginx) y, si no se puede, este filtro, comprobando SIEMPRE antes
+	 * que la conexión viene del proxy propio:
+	 *
+	 *     add_filter( 'digitalisimo_hosting_visitor_ip', function ( $ip ) {
+	 *         $proxies = array( '203.0.113.10' ); // sólo los tuyos
+	 *         return in_array( $ip, $proxies, true ) && isset( $_SERVER['HTTP_X_REAL_IP'] ) ? $_SERVER['HTTP_X_REAL_IP'] : $ip;
+	 *     } );
+	 *
+	 * Lo que no sea una IP se ignora. Una IPv4 escrita como IPv6 (::ffff:a.b.c.d) cuenta como IPv4.
+	 */
+	public static function visitor_ip() {
+		$remote = (string) ( $_SERVER['REMOTE_ADDR'] ?? '' );
+		$ip = apply_filters( 'digitalisimo_hosting_visitor_ip', $remote );
+		$ip = is_string( $ip ) && false !== filter_var( $ip, FILTER_VALIDATE_IP ) ? $ip : $remote;
+		return preg_match( '/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i', $ip, $m ) ? $m[1] : $ip;
+	}
+
+	/**
+	 * Contador efímero por visitante; no se guarda la IP ni se escribe en logs. $bits: en IPv6, el tamaño de la red que se
+	 * cuenta junta (una conexión recibe un /64 entero, y un cliente puede tener un /56 o un /48).
+	 */
+	public static function rate_limit( $scope, $limit = 20, $ttl = MINUTE_IN_SECONDS, $bits = 64 ) {
+		$ip = self::visitor_ip();
+		// IPv6: se cuenta por red para que cambiar de dirección no reinicie el tope.
 		$bin = false !== strpos( $ip, ':' ) && function_exists( 'inet_pton' ) ? @inet_pton( $ip ) : false; // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
-		if ( is_string( $bin ) && 16 === strlen( $bin ) ) $ip = bin2hex( substr( $bin, 0, 8 ) ) . '::/64';
+		if ( is_string( $bin ) && 16 === strlen( $bin ) ) $ip = bin2hex( substr( $bin, 0, intdiv( (int) $bits, 8 ) ) ) . '::/' . (int) $bits;
 		$key = 'digitalisimo_hosting_rate_' . md5( wp_salt( 'nonce' ) . '|' . sanitize_key( $scope ) . '|' . $ip );
 		// Con la cuenta de la red, el límite es de toda la red (una cuenta, un tope), no de cada sitio.
 		$shared = self::inherits();
@@ -324,6 +350,8 @@ class Digitalisimo_Hosting {
 			echo '<h2>Buscador de dominios</h2>';
 			echo '<p class="description">Ponlo con el shortcode <code>[digitalisimo_buscador_dominios]</code> o con el elemento «Buscador de dominios» del editor. Busca a la vez todas las extensiones con producto y agrega al carrito sin salir de la página. El carrito vacío también lo muestra.</p>';
 			self::finder_fields( $o );
+			echo '<h2>Consulta WHOIS</h2>';
+			echo '<p class="description">Ponla con el shortcode <code>[digitalisimo_whois]</code> o con el elemento «Consulta WHOIS» del editor: dice si un dominio está registrado, con qué registrador, cuándo vence y sus DNS, sin mostrar datos del titular. Usa fuentes gratuitas de los registros, no tu cuenta del registrador. Los dominios .mx se consultan por el puerto 43: si tu servidor bloquea esa salida, la consulta lo dice y sólo puede confirmar los que tienen DNS activo; pide a tu hosting abrir la salida TCP al puerto 43 de whois.mx. Los botones para registrar o transferir salen solos de tus productos marcados como «Dominio».</p>';
 			echo '<h2>Formulario de DIGITALÍSIMO Elements</h2>';
 			self::field( 'form_selector', 'Selector CSS del formulario', $o ); self::field( 'domain_field', 'Campo dominio', $o ); self::field( 'extension_field', 'Campo extensión', $o );
 			echo '<p>Usa <code>[resultado_dominio]</code> en el widget Formulario de DIGITALÍSIMO Elements. El shortcode anterior <code>[digitalisimo_domain_search]</code> se conserva para páginas existentes.</p>';

@@ -358,9 +358,16 @@ final class Digitalisimo_AI_Assistant_Card {
 		$own   = false;
 		try {
 			// Una herramienta que sabe decir en llano lo que hará (p. ej. publicar «Crear mi sitio»); si no, la plantilla.
-			$card = apply_filters( 'digitalisimo_ai_assistant_card', null, $name, $input );
-			$own  = is_array( $card );
-			$card = $own ? $card : self::template( $name, $input, is_array( $simulation ) ? $simulation : null );
+			// Va a la pantalla de la persona: a quien nombre, completo (Digitalisimo_AI_Users::for_person()). La frase que
+			// además queda escrita en la conversación, y vuelve al modelo, se arma aparte con los correos tapados (`say`).
+			$make = function () use ( $name, $input, $simulation ) {
+				$card = apply_filters( 'digitalisimo_ai_assistant_card', null, $name, $input );
+				return is_array( $card ) ? array( $card, true ) : array( self::template( $name, $input, is_array( $simulation ) ? $simulation : null ), false );
+			};
+			list( list( $card, $own ), $named ) = class_exists( 'Digitalisimo_AI_Users' ) ? Digitalisimo_AI_Users::for_person( $make ) : array( $make(), false );
+			if ( is_array( $card ) && $named ) {
+				$card['say'] = (string) ( $make()[0]['text'] ?? '' );
+			}
 		} catch ( \Throwable $e ) {
 			$card = null;
 		}
@@ -395,7 +402,15 @@ final class Digitalisimo_AI_Assistant_Card {
 		}
 		$card['details'] = $details;
 		$card['text']    = self::sentence( self::honest( (string) $card['text'], $details ) );
+		if ( isset( $card['say'] ) ) {
+			$card['say'] = '' !== trim( $card['say'] ) ? self::sentence( self::honest( $card['say'], $details ) ) : 'Voy a hacer un cambio en tu sitio.';
+		}
 		return $card;
+	}
+
+	/** La frase de una tarjeta guardada para lo que vuelve al modelo: sin los correos completos que sólo ve la persona. */
+	public static function said( array $card ) {
+		return trim( (string) ( $card['say'] ?? $card['text'] ?? '' ) );
 	}
 
 	/** Sólo pares sencillos (nombre en minúsculas, valor booleano, número o texto corto). */
@@ -831,7 +846,7 @@ final class Digitalisimo_AI_Assistant_Card {
 
 	private static function customers( $action, array $input ) {
 		$data = is_array( $input['data'] ?? null ) ? $input['data'] : array();
-		$who  = isset( $input['customer_id'] ) ? self::user( $input['customer_id'] ) : '';
+		$who  = isset( $input['customer_id'] ) ? self::whom( $input['customer_id'] ) : '';
 		switch ( $action ) {
 			case 'create':
 				return array(
@@ -839,9 +854,9 @@ final class Digitalisimo_AI_Assistant_Card {
 					'final' => 'Al cliente le llega un correo de bienvenida: eso no se puede deshacer.',
 				);
 			case 'update':
-				return array( 'text' => 'Voy a cambiar en la cuenta de ' . ( '' !== $who ? '«' . $who . '»' : 'ese cliente' ) . ' ' . self::changes( $data, array() ) );
+				return array( 'text' => 'Voy a cambiar en la cuenta de ' . ( '' !== $who ? $who : 'ese cliente' ) . ' ' . self::changes( $data, array() ) );
 			case 'delete':
-				return self::deletion( 'la cuenta de ' . ( '' !== $who ? '«' . $who . '»' : 'ese cliente' ), true );
+				return self::deletion( 'la cuenta de ' . ( '' !== $who ? $who : 'ese cliente' ), true );
 		}
 		return null;
 	}
@@ -2888,6 +2903,15 @@ final class Digitalisimo_AI_Assistant_Card {
 		}
 		$user = get_userdata( $id );
 		return $user && isset( $user->display_name ) ? self::clip( (string) $user->display_name, 60 ) : '';
+	}
+
+	/** Alguien, para la frase: con su usuario y su correo, porque el nombre puede repetirse (Digitalisimo_AI_Users::person()). */
+	private static function whom( $id ) {
+		$name = self::user( $id );
+		if ( '' === $name || ! class_exists( 'Digitalisimo_AI_Users' ) ) {
+			return '' !== $name ? '«' . $name . '»' : '';
+		}
+		return Digitalisimo_AI_Users::person( get_userdata( (int) $id ), '«', '»' );
 	}
 
 	private static function gateway( $id ) {

@@ -110,6 +110,10 @@ final class Digitalisimo_AI_Confirm {
 		if ( class_exists( 'Digitalisimo_AI_Content_Secrets' ) && Digitalisimo_AI_Content_Secrets::masked( $input, false ) ) {
 			return new WP_Error( self::ERR . 'masked', Digitalisimo_AI_Content_Secrets::MASKED, array( 'status' => 400 ) );
 		}
+		// Un correo tapado, aunque is_email() lo acepte. Sólo un dato que es una dirección: un texto que la menciona, no.
+		if ( is_array( $input ) && class_exists( 'Digitalisimo_AI_Users' ) && Digitalisimo_AI_Users::has_masked( $input ) ) {
+			return self::error( 'masked_email', Digitalisimo_AI_Users::MASKED_NOTE );
+		}
 		return null;
 	}
 
@@ -190,7 +194,7 @@ final class Digitalisimo_AI_Confirm {
 		);
 		$input = self::strip( $input );
 		$kind  = Digitalisimo_AI_Assistant_Tools::kind( $entry, $input );
-		return 'read' === $kind ? $card : Digitalisimo_AI_Assistant_Card::build( $entry, $input, $kind );
+		return 'read' === $kind ? $card : self::build( $entry, $input, $kind );
 	}
 
 	/**
@@ -208,7 +212,7 @@ final class Digitalisimo_AI_Confirm {
 		} catch ( \Throwable $e ) {
 			return self::error( 'unknown', 'No pude comprobar si este cambio pide confirmación, así que no lo hice. No se hizo nada.' );
 		}
-		if ( null === $card ) {
+		if ( null === $card && ( null === $code || '' === $code ) ) {
 			return null;
 		}
 		if ( null === $code || '' === $code ) {
@@ -221,6 +225,16 @@ final class Digitalisimo_AI_Confirm {
 		$why = self::take( $code, self::bind( $name, $input ) );
 		if ( '' === $why ) {
 			return null;
+		}
+		if ( null === $card ) {
+			// Lo que se haría AHORA no pide casilla. Un código de más (inventado, vencido, ya usado o ajeno) no estorba,
+			// como siempre; pero un código VIVO de esta persona que era para otra cosa es el de una tarjeta con casilla
+			// cuyo cambio ya no es el que se mostró (el sitio cambió entretanto): seguir de largo podía pisar lo que hizo
+			// otra persona. Entonces no se hace. En el chat el código lo puso este servidor al confirmar una tarjeta con
+			// casilla: si no vale, por lo que sea, esa tarjeta ya no es la de este cambio.
+			if ( 'changed' !== $why && ! self::in_chat( $name ) ) {
+				return null;
+			}
 		}
 		if ( self::in_chat( $name ) ) {
 			return self::error( 'changed', 'Desde que te mostré este cambio, algo de lo que decía la tarjeta cambió en tu sitio. No se hizo nada: pídelo otra vez para ver la tarjeta de nuevo.' );
@@ -311,8 +325,16 @@ final class Digitalisimo_AI_Confirm {
 		if ( 'read' === $kind ) {
 			return null;
 		}
-		$card = Digitalisimo_AI_Assistant_Card::build( $entry, $input, $kind );
+		$card = self::build( $entry, $input, $kind );
 		return ! empty( $card['ack'] ) ? $card : null;
+	}
+
+	/** Esa tarjeta se le contesta a un modelo: los correos, siempre tapados (Digitalisimo_AI_Users::for_model()). */
+	private static function build( array $entry, $input, $kind ) {
+		$make = function () use ( $entry, $input, $kind ) {
+			return Digitalisimo_AI_Assistant_Card::build( $entry, $input, $kind );
+		};
+		return class_exists( 'Digitalisimo_AI_Users' ) ? Digitalisimo_AI_Users::for_model( $make ) : $make();
 	}
 
 	/** La primera respuesta: nada hecho, lo que dice la tarjeta y el código para la segunda llamada. */

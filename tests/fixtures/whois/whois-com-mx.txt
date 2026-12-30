@@ -1,0 +1,46 @@
+
+Domain Name:       negocio.com.mx
+
+Created On:        1999-09-21
+Expiration Date:   2027-01-20
+Last Updated On:   2026-09-30
+Registrar:         REGISTRADOR EN LINEA, S.A. DE C.V.
+URL:               http://www.registrador.test
+Whois TCP URI:     whois.registrador.test
+Whois Web URL:     http://www.registrador.test/whois
+
+Registrant:
+   Name:           Persona Titular Ejemplo
+   City:           Ciudad Titular
+   State:          Estado Titular
+   Country:        Mexico
+
+Administrative Contact:
+   Name:           Persona Titular Ejemplo
+   City:           Ciudad Titular
+   State:          Estado Titular
+   Country:        Mexico
+
+Technical Contact:
+   Name:           Persona Titular Ejemplo
+   City:           Ciudad Titular
+   State:          Estado Titular
+   Country:        Mexico
+
+Billing Contact:
+   Name:           Persona Titular Ejemplo
+   City:           Ciudad Titular
+   State:          Estado Titular
+   Country:        Mexico
+
+Name Servers:
+   DNS:            ns1.dns-ejemplo.net       192.0.2.15, 2001:db8:0:0:0:0:0:15
+   DNS:            ns2.negocio.com.mx       192.0.2.16
+   DNS:            ns5.dns-ejemplo.net       
+
+DNSSEC DS Records:
+   DS Record:      26579, 13 - ECDSE Curve P-256 with SHA-256, 2 - SHA-256, 90DE0C9CC43B42C857B6A356932CD0FEB8996BA747B5C804DCCF42AFB6706BC2
+
+% NOTICE: The expiration date displayed in this record is the date the
+% registrar's sponsorship of the domain name registration in the registry is
+% currently set to expire.

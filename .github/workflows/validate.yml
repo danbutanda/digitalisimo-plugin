@@ -327,6 +327,12 @@ jobs:
           php tests/ia-assistant-contenido.php
           php tests/ia-assistant-usuarios.php
           php tests/ia-assistant-plugins.php
+          php tests/ia-admin-ajustes.php
+          php tests/ia-admin-perfil.php
+          php tests/ia-admin-sistema.php
+          php tests/ia-admin-herramientas.php
+          php tests/ia-admin-tema.php
+          php tests/ia-admin-red.php
           php tests/ia-assistant-menus.php
           php tests/ia-assistant-contenido-editar.php
           php tests/ia-assistant-contenido-bloques.php
@@ -397,6 +403,8 @@ jobs:
           php tests/hosting-mcp-settings.php
           php tests/hosting-domain-checkout.php
           php tests/hosting-domain-finder.php
+          php tests/hosting-whois.php
+          php tests/hosting-whois-curl.php
           php tests/hosting-dynadot.php
           php tests/hosting-namecheap-getinfo.php
           php tests/hosting-periods.php
@@ -794,6 +802,7 @@ jobs:
           node tests/elements-badge-chrome.mjs
           node tests/hosting-domain-search-chrome.mjs
           node tests/hosting-domain-finder-chrome.mjs
+          node tests/hosting-whois-chrome.mjs
           php tests/elements-shortcode-guard.php
           php tests/elements-text-relief.php
           node tests/elements-text-relief-chrome.mjs

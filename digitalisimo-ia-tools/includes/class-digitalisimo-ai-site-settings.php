@@ -273,7 +273,7 @@ final class Digitalisimo_AI_Site_Settings {
 	public static function plan( array $input ) {
 		foreach ( array_keys( $input ) as $key ) {
 			if ( ! in_array( (string) $key, self::INPUT, true ) ) {
-				return self::error( 'unknown_setting', 'Con esta herramienta no puedo cambiar «' . self::clip( (string) $key ) . '»: sólo la página principal, la página de las entradas, cuántas entradas por página, el nombre y la descripción corta del sitio, la zona horaria, el formato de fecha y de hora, el primer día de la semana, si los buscadores ven el sitio y la forma de las direcciones.' );
+				return self::error( 'unknown_setting', 'Con esta herramienta no puedo cambiar «' . self::clip( (string) $key ) . '»: sólo la página principal, la página de las entradas, cuántas entradas por página, el nombre y la descripción corta del sitio, la zona horaria, el formato de fecha y de hora, el primer día de la semana, si los buscadores ven el sitio y la forma de las direcciones. Los demás ajustes de WordPress van con admin-settings (grupo ajustes).' );
 			}
 		}
 		$from    = self::current();

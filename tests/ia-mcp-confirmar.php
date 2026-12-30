@@ -218,7 +218,7 @@ $in = array( 'action' => 'set_role', 'user' => 'Sus Suscrita', 'role' => 'admini
 $r1 = mcp( 'users', $in );
 check( array( 'subscriber' ) === role_of( 3 ), 'N2: la primera llamada no cambia el rol' );
 check( asks( $r1 ), 'N2: devuelve que falta confirmar, con un código: ' . tj( $r1 ) );
-check( 0 === strpos( (string) ( $r1['text'] ?? '' ), 'Voy a cambiar el rol de Sus Suscrita: ahora es suscriptor y pasará a ser administrador.' ) && false !== strpos( (string) ( $r1['final'] ?? '' ), 'puede hacer TODO' ), 'N2: con el mismo texto y aviso de la tarjeta: ' . tj( $r1 ) );
+check( 0 === strpos( (string) ( $r1['text'] ?? '' ), 'Voy a cambiar el rol de Sus Suscrita (su usuario es sus y su correo, s***@***): ahora es suscriptor y pasará a ser administrador.' ) && false !== strpos( (string) ( $r1['final'] ?? '' ), 'puede hacer TODO' ), 'N2: con el mismo texto y aviso de la tarjeta: ' . tj( $r1 ) );
 check( true === ( $r1['can_undo'] ?? null ) && 15 === ( $r1['expires_in_minutes'] ?? 0 ) && false !== strpos( (string) ( $r1['notice'] ?? '' ), 'No hice nada' ) && false !== strpos( (string) ( $r1['notice'] ?? '' ), 'confirm_code' ), 'N2: dice si se puede deshacer, cuánto dura el código y cómo seguir: ' . tj( $r1 ) );
 check( false === strpos( stored(), code_of( $r1 ) ), 'N2: el código no queda guardado en claro en ningún lado' );
 $r2 = mcp( 'users', $in + array( 'confirm_code' => code_of( $r1 ) ) );
@@ -231,7 +231,7 @@ check( rejected( $r3 ) && array( 'subscriber' ) === role_of( 3 ), 'N2: el mismo 
 $in = array( 'action' => 'remove', 'user' => 'Rosa Redacción', 'reassign_to' => 'Ana Admin' );
 $r1 = mcp( 'users', $in );
 check( isset( $GLOBALS['users'][6] ) && empty( $GLOBALS['deleted_users'] ), 'N3: la primera llamada no quita a nadie' );
-check( asks( $r1 ) && 'Voy a quitar a Rosa Redacción de tu sitio. Sus 3 publicaciones pasan a Ana Admin.' === ( $r1['text'] ?? '' ) && false !== strpos( (string) ( $r1['final'] ?? '' ), 'no se puede deshacer' ) && false === ( $r1['can_undo'] ?? null ), 'N3: dice a quién, a quién pasa su contenido y que no se deshace: ' . tj( $r1 ) );
+check( asks( $r1 ) && 'Voy a quitar a Rosa Redacción (su usuario es rosa y su correo, r***@***) de tu sitio. Sus 3 publicaciones pasan a Ana Admin (su usuario es ana y su correo, a***@***).' === ( $r1['text'] ?? '' ) && false !== strpos( (string) ( $r1['final'] ?? '' ), 'no se puede deshacer' ) && false === ( $r1['can_undo'] ?? null ), 'N3: dice a quién, a quién pasa su contenido y que no se deshace: ' . tj( $r1 ) );
 // Otros datos: el contenido pasaría a otra persona.
 $bad = mcp( 'users', array( 'reassign_to' => 'Beto Socio', 'confirm_code' => code_of( $r1 ) ) + $in );
 check( rejected( $bad ) && isset( $GLOBALS['users'][6] ), 'N3: un código pedido para otros datos (otro destino del contenido) no sirve: ' . tj( $bad ) );
@@ -356,13 +356,28 @@ check( array( 'subscriber' ) === role_of( 8 ) && ( $card ? true === $card['ack']
 $GLOBALS['users'][9] = array( 'name' => 'Nora Notas', 'login' => 'nora', 'email' => 'nora@sitio.test', 'caps' => array( 'read', 'edit_posts' ), 'roles' => array( 1 => array( 'author' ) ) );
 wp_insert_post( array( 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'Nota de Nora', 'post_author' => 9 ) );
 list( $cid, $card ) = $propose( array( 'action' => 'remove', 'user' => 'Nora Notas', 'reassign_to' => 'Ana Admin' ), 'quita a Nora' );
-check( $card && true === $card['ack'] && false !== strpos( (string) $card['text'], 'Voy a quitar a Nora Notas de tu sitio.' ) && false !== strpos( (string) $card['text'], 'Ana Admin' ), 'N6: la tarjeta de quitar a Nora: ' . tj( $card ) );
+check( $card && true === $card['ack'] && false !== strpos( (string) $card['text'], 'Voy a quitar a Nora Notas (su usuario es nora y su correo, nora@sitio.test) de tu sitio.' ) && false !== strpos( (string) $card['text'], 'Ana Admin' ), 'N6: la tarjeta de quitar a Nora: ' . tj( $card ) );
 wp_insert_post( array( 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Otra de Nora', 'post_author' => 9 ) );
 $res = $approve( $cid, $card, true );
 check( isset( $GLOBALS['users'][9] ) && is_array( $res ) && 'ok' !== ( $res['status'] ?? '' ), 'N6: si cambió lo que decía la tarjeta, al confirmar no se hace: ' . tj( $res ) );
 list( $cid, $card ) = $propose( array( 'action' => 'remove', 'user' => 'Nora Notas', 'reassign_to' => 'Ana Admin' ), 'quita a Nora' );
 $res = $approve( $cid, $card, true );
 check( ! isset( $GLOBALS['users'][9] ) && 'ok' === ( $res['status'] ?? '' ), 'N6: con la tarjeta nueva, sí: ' . tj( $res ) );
+
+// Un código que en el chat no vale por CUALQUIER motivo (vencido, gastado, perdido): la tarjeta llevaba casilla y lo de
+// ahora ya no la pide, así que no es lo que la persona aceptó. Por el MCP, el mismo código de más no estorba (N5).
+$desk = new ReflectionProperty( 'Digitalisimo_AI_Assistant_Context', 'desk' );
+if ( PHP_VERSION_ID < 80100 ) $desk->setAccessible( true );
+$was  = $desk->getValue();
+$in   = array( 'action' => 'set_role', 'user' => 'Tere Temporal', 'role' => 'editor' );
+$gate = function ( $code ) use ( $in ) { return Digitalisimo_AI_Assistant_Context::with( 'digitalisimo-ia/users', 'write', function () use ( $in, $code ) { return Digitalisimo_AI_Confirm::gate( 'digitalisimo-ia/users', $in, $code ); } ); };
+$desk->setValue( null, (int) $GLOBALS['user'] );
+$bad = array( $gate( '0123456789abcdef' ), $gate( 'nada' ) );
+$ok  = $gate( null );
+$desk->setValue( null, 0 );
+$out = Digitalisimo_AI_Confirm::gate( 'digitalisimo-ia/users', $in, '0123456789abcdef' );
+$desk->setValue( null, $was );
+check( is_wp_error( $bad[0] ) && is_wp_error( $bad[1] ) && null === $ok && null === $out, 'N6: en el chat, un código que no vale por cualquier motivo detiene el cambio: ' . tj( array( is_wp_error( $bad[0] ), is_wp_error( $bad[1] ), $ok, $out ) ) );
 
 /* ---------------- N7: la bitácora del MCP ---------------- */
 function add_option( $k, $v, $d = '', $autoload = null ) { if ( array_key_exists( $k, $GLOBALS['options'] ) ) return false; $GLOBALS['options'][ $k ] = $v; return true; }
@@ -429,6 +444,23 @@ check( false === strpos( json_encode( $GLOBALS['wpdb']->rows ), code_of( $r1 ) )
 $GLOBALS['users'][10] = array( 'name' => 'Uli Única', 'login' => 'uli', 'email' => 'uli@sitio.test', 'caps' => array( 'read', 'edit_posts' ), 'roles' => array( 1 => array( 'author' ) ) );
 wp_insert_post( array( 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'La única de Uli', 'post_author' => 10 ) );
 $r1 = mcp( 'users', array( 'action' => 'remove', 'user' => 'Uli Única', 'reassign_to' => 'Ana Admin' ) );
-check( asks( $r1 ) && 'Voy a quitar a Uli Única de tu sitio. Su 1 publicación pasa a Ana Admin.' === ( $r1['text'] ?? '' ), 'N11: con una sola publicación, en singular: ' . tj( $r1 ) );
+check( asks( $r1 ) && 'Voy a quitar a Uli Única (su usuario es uli y su correo, u***@***) de tu sitio. Su 1 publicación pasa a Ana Admin (su usuario es ana y su correo, a***@***).' === ( $r1['text'] ?? '' ), 'N11: con una sola publicación, en singular: ' . tj( $r1 ) );
+
+/* ---------------- N12: un correo tapado no entra por ninguna herramienta que escribe ---------------- */
+foreach ( array(
+	'contact-forms' => array( 'action' => 'update', 'form' => 'Contacto', 'set' => array( 'email_to' => 'j***@correo.example' ) ),
+	'site-settings' => array( 'action' => 'update', 'settings' => array( 'algo' => array( 'x', 'j***@niño.example' ) ) ),
+	'post-manage'   => array( 'action' => 'trash', 'post' => 'Ana <j***@correo.example>' ),
+	'menus'         => array( 'action' => 'add', 'items' => array( array( 'url' => 'mailto:j***@localhost' ) ) ),
+	'comments'      => array( 'action' => 'reply', 'text' => 'j***@correo.example' ),
+	'users'         => array( 'action' => 'create', 'name' => 'X', 'email' => '***@correo.example', 'role' => 'editor' ),
+) as $tool => $input ) {
+	$was = stored();
+	$ok  = wp_get_ability( 'digitalisimo-ia/' . $tool )->check_permissions( $input );
+	$r   = mcp( $tool, $input );
+	check( is_wp_error( $ok ) && 'digitalisimo_ia_confirm_masked_email' === $ok->get_error_code() && is_wp_error( $r ) && $was === stored(), 'N12: ' . $tool . ' rechaza un correo tapado y no escribe nada: ' . tj( $ok ) . ' ' . tj( $r ) );
+}
+$ok = wp_get_ability( 'digitalisimo-ia/comments' )->check_permissions( array( 'action' => 'reply', 'text' => 'Le escribimos a a***@b.com, ¿es el suyo?' ) );
+check( ! is_wp_error( $ok ) || 'digitalisimo_ia_confirm_masked_email' !== $ok->get_error_code(), 'N12: un texto que sólo lo menciona no se rechaza por eso: ' . tj( $ok ) );
 
 echo 'IA Tools, segundo paso por el MCP: ' . $GLOBALS['checks'] . " comprobaciones correctas.\n";

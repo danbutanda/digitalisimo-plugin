@@ -1,0 +1,20 @@
+{#- Consulta WHOIS atómica (class-atomic-whois.php): el mismo marcado que Digitalisimo_Hosting_Whois::html(). -#}
+{% import 'elementor/macros' as m %}
+{%- set fid = 'dhw-' ~ id -%}
+{%- set title = settings.title | default('') | trim -%}
+{%- set placeholder = settings.placeholder | default('') | trim -%}
+{%- set button = settings.button | default('') | trim -%}
+{%- set classes = settings.classes | default([]) | merge(['digitalisimo-whois']) -%}
+<div class="{{ classes | join(' ') | e }}" data-digitalisimo-whois data-interaction-id="{{ interaction_id }}"
+	{{- m.render_custom_attributes(settings) }}>
+<form class="digitalisimo-whois__form" role="search" method="get" action="">
+<label class="digitalisimo-whois__label" for="{{ fid | e }}">{{ (title is not empty ? title : '¿Qué dominio quieres consultar?') | e }}</label>
+<div class="digitalisimo-whois__bar">
+<input id="{{ fid | e }}" class="digitalisimo-whois__input" type="search" name="dominio" value="" placeholder="{{ (placeholder is not empty ? placeholder : 'ejemplo.com') | e }}" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="253" required aria-describedby="{{ fid | e }}-hint">
+<button class="digitalisimo-whois__submit" type="submit">{{ (button is not empty ? button : 'Consultar') | e }}</button>
+</div>
+<p class="digitalisimo-whois__hint" id="{{ fid | e }}-hint">Escríbelo completo, con su extensión: ejemplo.com o ejemplo.com.mx.</p>
+</form>
+<div class="digitalisimo-whois__status" role="status" aria-live="polite"></div>
+<div class="digitalisimo-whois__results" aria-busy="false"></div>
+</div>

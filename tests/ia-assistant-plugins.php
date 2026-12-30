@@ -3,7 +3,7 @@
  * IA Tools · el Asistente maneja complementos y temas (pedido del dueño del 2026-12-04: «el Asistente debe poder hacer
  * todo, preguntando antes en lenguaje claro, sobre todo en lo sensible»). Sin WordPress y con el modelo simulado:
  *   P1  se ofrece al modelo, se anota destructiva entera, el Asistente decide acción por acción (listar y buscar en el
- *       directorio sin tarjeta) y el servidor MCP del sitio la ofrece; la descripción dice que no desinstala;
+ *       directorio sin tarjeta) y el servidor MCP del sitio la ofrece; la descripción apunta a la de sistema para borrar;
  *   P2  activar y desactivar: tarjeta en llano, nada antes de «Sí», se deshacen; no deshace si alguien lo cambió;
  *   P3  IA Tools y Elements (por su archivo real o por su nombre en otra carpeta) nunca se desactivan desde aquí;
  *   P4  actualizar con la API del núcleo (bulk_upgrade sin pantalla): la tarjeta avisa del respaldo y que no se deshace;
@@ -155,7 +155,7 @@ check( true === ( $meta['annotations']['destructive'] ?? null ), 'P1: anotada co
 $entry = $catalog['digitalisimo-ia/plugins'] ?? array( 'name' => '', 'annotations' => array(), 'schema' => array() );
 check( 'read' === Digitalisimo_AI_Assistant_Tools::kind( $entry, array( 'action' => 'list' ) ) && 'read' === Digitalisimo_AI_Assistant_Tools::kind( $entry, array( 'action' => 'search_directory' ) ) && 'destructive' === Digitalisimo_AI_Assistant_Tools::kind( $entry, array( 'action' => 'activate' ) ), 'P1: listar y buscar son lecturas; lo demás pasa por la tarjeta' );
 check( in_array( 'digitalisimo-ia/plugins', Digitalisimo_AI_Assistant_Ability::server_tools( array() ), true ), 'P1: el servidor MCP del sitio la ofrece' );
-check( false !== strpos( (string) $ability()->get_description(), 'No desinstala ni borra' ), 'P1: la descripción dice que no desinstala ni borra (y dónde se hace)' );
+check( false === strpos( (string) $ability()->get_description(), 'No desinstala ni borra' ) && false !== strpos( (string) $ability()->get_description(), 'Borrarlos, actualizar WordPress o todo junto: admin-system (grupo sistema).' ), 'P1: la descripción ya no dice que no borra: apunta a la herramienta de sistema, que sí' );
 list( , $card ) = $propose( array( 'action' => 'list' ), '¿qué tengo instalado?' );
 $data = $sent()['datos'] ?? array();
 $rows = array_column( $data['complementos'] ?? array(), null, 'nombre' );

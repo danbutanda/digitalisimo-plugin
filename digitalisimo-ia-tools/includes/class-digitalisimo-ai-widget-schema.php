@@ -352,7 +352,7 @@ final class Digitalisimo_AI_Widget_Schema {
 		}
 		if ( is_array( $values ) ) {
 			if ( array_key_exists( $key, $values ) ) {
-				$out['value'] = self::is_secret( $key ) && '' !== $values[ $key ] ? Digitalisimo_AI_Assistant_Tools::MASK : self::brief( $values[ $key ], 'repeater' === $type ? 4000 : 600 );
+				$out['value'] = self::is_secret( $key ) && '' !== $values[ $key ] ? Digitalisimo_AI_Assistant_Tools::MASK : self::brief( self::without_people( $key, $values[ $key ] ), 'repeater' === $type ? 4000 : 600 );
 			}
 			foreach ( $devices as $device ) {
 				if ( array_key_exists( $key . '_' . $device, $values ) && ! self::is_secret( $key ) ) {
@@ -1058,6 +1058,11 @@ final class Digitalisimo_AI_Widget_Schema {
 
 	/** Los ajustes cuyo texto corre aunque no lleve etiquetas. */
 	const RUNS_BY_KEY = '/(custom_js|script|shortcode)/i';
+
+	/** A quién le llegan los datos de un formulario no se le dice completo al modelo (Digitalisimo_AI_Users::hide_emails()). */
+	private static function without_people( $key, $value ) {
+		return is_string( $value ) && preg_match( '/(^|_)(e?mails?|to|cc|bcc|recipients?)($|_)/i', (string) $key ) && class_exists( 'Digitalisimo_AI_Users' ) ? Digitalisimo_AI_Users::hide_emails( $value ) : $value;
+	}
 
 	public static function is_secret( $key ) {
 		return (bool) preg_match( '/(api_?key|secret|token|passw|(^|_)(key|sdk)($|_))/i', (string) $key );

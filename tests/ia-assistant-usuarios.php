@@ -168,7 +168,10 @@ check( null === $card && 'ok' === ( $sent()['estado'] ?? '' ) && 2 === count( $s
 
 /* ---------------- U2: correos sólo con list_users ---------------- */
 $found = $ability()->execute( array( 'action' => 'search', 'user' => 'juan@correo.test' ) );
-check( 'Juan Pérez' === ( $found['usuarios'][0]['nombre'] ?? '' ) && 'juan@correo.test' === ( $found['usuarios'][0]['correo'] ?? '' ), 'U2: quien tiene list_users encuentra por correo y lo ve: ' . json_encode( $found, JSON_UNESCAPED_UNICODE ) );
+check( 'Juan Pérez' === ( $found['usuarios'][0]['nombre'] ?? '' ) && 'j***@correo.test' === ( $found['usuarios'][0]['correo'] ?? '' ) && false === strpos( json_encode( $found ), 'juan@correo.test' ), 'U2: quien tiene list_users encuentra por correo y lo ve tapado: ' . json_encode( $found, JSON_UNESCAPED_UNICODE ) );
+$no = Digitalisimo_AI_Users::plan( array( 'action' => 'create', 'name' => 'Nueva', 'email' => 'j***@correo.test', 'role' => 'editor' ) );
+check( is_wp_error( $no ) && false !== strpos( $no->get_error_message(), 'está tapado' ), 'U2: con un correo tapado no se crea ninguna cuenta: ' . ( is_wp_error( $no ) ? $no->get_error_message() : json_encode( $no ) ) );
+check( 'j***@correo.test' === Digitalisimo_AI_Users::masked_email( 'juan@correo.test' ) && 'Soy j***@correo.test.' === Digitalisimo_AI_Users::hide_emails( 'Soy juan@correo.test.' ) && 'á***@correo.test' === Digitalisimo_AI_Users::masked_email( 'ángel@correo.test' ) && '' === Digitalisimo_AI_Users::masked_email( '' ), 'U2: cómo queda un correo tapado' );
 $GLOBALS['user'] = 2; // Eli: cambia roles, no lista usuarios.
 $found = $ability()->execute( array( 'action' => 'search', 'user' => 'Juan' ) );
 check( 2 === count( $found['usuarios'] ?? array() ) && false === strpos( json_encode( $found ), '@' ), 'U2: sin list_users encuentra por nombre pero no ve correos: ' . json_encode( $found, JSON_UNESCAPED_UNICODE ) );
@@ -238,7 +241,7 @@ $GLOBALS['user'] = 1;
 
 /* ---------------- U5: cambiar el rol y deshacerlo ---------------- */
 list( $cid, $card ) = $propose( array( 'action' => 'set_role', 'user' => 'jperez2', 'role' => 'colaborador' ), 'pon a jperez2 de colaborador' );
-check( $card && 'Voy a cambiar el rol de Juan Pérez: ahora es suscriptor y pasará a ser colaborador.' === $card['text'] && true === $card['undo'] && false === $card['ack'], 'U5: la tarjeta del cambio de rol: ' . json_encode( $card, JSON_UNESCAPED_UNICODE ) );
+check( $card && 'Voy a cambiar el rol de Juan Pérez (su usuario es jperez2 y su correo, juan2@correo.test): ahora es suscriptor y pasará a ser colaborador.' === $card['text'] && true === $card['undo'] && false === $card['ack'], 'U5: la tarjeta del cambio de rol: ' . json_encode( $card, JSON_UNESCAPED_UNICODE ) );
 $approve( $cid, $card );
 check( array( 'contributor' ) === $GLOBALS['users'][5]['roles'][1], 'U5: el rol cambió' );
 $change = (string) ( $sent()['datos']['change_id'] ?? '' );
@@ -276,7 +279,7 @@ list( , $card, $tool ) = $propose( array( 'action' => 'remove', 'user' => 'Rosa 
 check( null === $card && false !== strpos( (string) ( $tool['detail'] ?? '' ), 'a quién se lo paso' ), 'U7: con contenido, pide a quién pasa antes de la tarjeta: ' . json_encode( $tool, JSON_UNESCAPED_UNICODE ) );
 list( $cid, $card ) = $propose( array( 'action' => 'remove', 'user' => 'Rosa Redacción', 'reassign_to' => 'Ana Admin' ), 'pásaselas a Ana' );
 $text = (string) ( $card['text'] ?? '' );
-check( $card && 'Voy a quitar a Rosa Redacción de tu sitio. Sus 3 publicaciones pasan a Ana Admin.' === $text, 'U7: la tarjeta dice cuántas publicaciones pasan a quién: ' . $text );
+check( $card && 'Voy a quitar a Rosa Redacción (su usuario es rosa y su correo, rosa@sitio.test) de tu sitio. Sus 3 publicaciones pasan a Ana Admin (su usuario es ana y su correo, ana@sitio.test).' === $text, 'U7: la tarjeta dice cuántas publicaciones pasan a quién: ' . $text );
 check( true === $card['ack'] && false !== strpos( (string) $card['final'], 'no se puede deshacer' ) && false === $card['undo'], 'U7: dice que no se deshace y pide la casilla' );
 check( isset( $GLOBALS['users'][6] ), 'U7: antes de «Sí» sigue ahí' );
 $res = $approve( $cid, $card, true );
@@ -301,7 +304,7 @@ check( null === $card && username_exists( 'luis' ) && false !== strpos( (string)
 
 /* ---------------- U8: restablecer la contraseña ---------------- */
 list( $cid, $card ) = $propose( array( 'action' => 'reset_password', 'user' => 'Sus Suscrita' ), 'Sus olvidó su contraseña' );
-check( $card && 0 === strpos( (string) $card['text'], 'Voy a mandarle a Sus Suscrita un correo para que elija una contraseña nueva.' ) && false === $card['ack'] && false === $card['undo'], 'U8: la tarjeta en llano: ' . json_encode( $card, JSON_UNESCAPED_UNICODE ) );
+check( $card && 0 === strpos( (string) $card['text'], 'Voy a mandarle a Sus Suscrita (su usuario es sus y su correo, sus@sitio.test) un correo para que elija una contraseña nueva.' ) && false === $card['ack'] && false === $card['undo'], 'U8: la tarjeta en llano: ' . json_encode( $card, JSON_UNESCAPED_UNICODE ) );
 $approve( $cid, $card );
 check( array( 'reset', 'sus' ) === end( $GLOBALS['mails'] ), 'U8: sólo manda el correo de WordPress' );
 check( false === stripos( json_encode( $sent() ), 'pass' ), 'U8: no vuelve ninguna contraseña' );
@@ -315,7 +318,7 @@ $GLOBALS['options']['digitalisimo_ai_options']['inherit_network'] = 0; // Las cl
 // En una red, quien administra el sitio quita del sitio (remove_users), no borra de la red.
 $GLOBALS['users'][8] = array( 'name' => 'Beto Red', 'login' => 'beto', 'email' => 'beto@correo.test', 'caps' => array( 'read' ), 'roles' => array( 1 => array( 'author' ), 2 => array( 'author' ) ) );
 list( $cid, $card ) = $propose( array( 'action' => 'remove', 'user' => 'Beto Red' ), 'quita a Beto' );
-check( $card && 'Voy a quitar a Beto Red de tu sitio. No tiene entradas, páginas ni productos a su nombre.' === $card['text'], 'U9: en una red la tarjeta dice «de tu sitio»: ' . json_encode( $card, JSON_UNESCAPED_UNICODE ) );
+check( $card && 'Voy a quitar a Beto Red (su usuario es beto y su correo, beto@correo.test) de tu sitio. No tiene entradas, páginas ni productos a su nombre.' === $card['text'], 'U9: en una red la tarjeta dice «de tu sitio»: ' . json_encode( $card, JSON_UNESCAPED_UNICODE ) );
 $approve( $cid, $card, true );
 check( isset( $GLOBALS['users'][8]['roles'][2] ) && ! isset( $GLOBALS['users'][8]['roles'][1] ) && array( 8, 1, 'site' ) === end( $GLOBALS['deleted_users'] ), 'U9: sólo se quitó de este sitio (pasando a quien chatea lo que no se ve en el recuento); su cuenta y su otro sitio siguen' );
 list( , $card, $tool ) = $propose( array( 'action' => 'remove', 'user' => 'jperez', 'from_network' => true, 'reassign_to' => 'Ana Admin' ), 'bórralo de la red' );
@@ -349,5 +352,43 @@ $approve( $cid, $card );
 $eva = username_exists( 'eva' );
 check( $eva && array( 'author' ) === ( $GLOBALS['users'][ $eva ]['roles'][1] ?? null ) && 'Eva Nueva' === $GLOBALS['users'][ $eva ]['name'] && array( 'welcome', $eva, 'user' ) === end( $GLOBALS['mails'] ), 'U9: en la red se crea la cuenta, entra al sitio con su rol y le llega el correo' );
 $GLOBALS['multisite'] = false;
+
+/* ---------------- U10: dos personas cuyo nombre visible y usuario son su correo ---------------- */
+$GLOBALS['users'][1]['caps'] = array_values( array_unique( array_merge( $GLOBALS['users'][1]['caps'], array( 'list_users', 'promote_users', 'remove_users', 'delete_users' ) ) ) );
+$twins = array( 41 => 'jose.ruiz@correo.test', 42 => 'juana.perez@correo.test' );
+foreach ( $twins as $id => $mail ) $GLOBALS['users'][ $id ] = array( 'name' => $mail, 'login' => $mail, 'email' => $mail, 'caps' => array( 'read' ), 'roles' => array( 1 => array( 'subscriber' ) ) );
+foreach ( array( 'dar un rol' => array( 'action' => 'set_role', 'role' => 'editor' ), 'quitarla' => array( 'action' => 'remove' ), 'mandarle el correo de su contraseña' => array( 'action' => 'reset_password' ) ) as $what => $input ) {
+	$seen = array();
+	foreach ( $twins as $id => $mail ) {
+		$GLOBALS['model_calls'] = array();
+		list( $cid, $card ) = $propose( $input + array( 'user' => $mail ), 'hazlo con ' . $mail );
+		$seen[ $id ] = (string) ( $card['text'] ?? '' );
+		check( $card && 2 === substr_count( str_replace( 'su usuario es ' . $mail . ' y su correo, ' . $mail, 'X X', $seen[ $id ] ), 'X' ) && false === strpos( $seen[ $id ], '***' ), 'U10: al ' . $what . ', la tarjeta de la persona lleva nombre, usuario y correo completos: ' . $seen[ $id ] );
+		// Lo que vuelve al modelo de esa misma tarjeta: sin el correo, pero diciendo cuál de las dos es.
+		$conv = (string) json_encode( get_post_meta( $cid ) ?: ( $GLOBALS['meta'][ $cid ] ?? array() ), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
+		$say  = preg_match( '/"say":"([^"]+)"/', stripslashes( $conv ), $m ) ? $m[1] : '';
+		check( '' !== $say && false === strpos( $say, $mail ) && false !== strpos( $say, 'cuenta ' . $id ), 'U10: y la frase que vuelve al modelo, el número de cuenta y el correo tapado: ' . $say );
+	}
+	check( $seen[41] !== $seen[42], 'U10: ' . $what . ': dos personas distintas, dos tarjetas distintas' );
+}
+list( $cid, $card ) = $propose( array( 'action' => 'set_role', 'role' => 'editor', 'user' => 'cuenta 42' ), 'a la 42' );
+check( $card && false !== strpos( $card['text'], $twins[42] ), 'U10: «cuenta 42», como la nombra el modelo, encuentra a esa persona' );
+$approve( $cid, $card, ! empty( $card['ack'] ) );
+check( array( 'editor' ) === $GLOBALS['users'][42]['roles'][1] && array( 'subscriber' ) === $GLOBALS['users'][41]['roles'][1] && false === strpos( json_encode( $sent(), JSON_UNESCAPED_SLASHES ), $twins[42] ), 'U10: cambia sólo a ella y el resultado va sin su correo: ' . json_encode( $sent(), JSON_UNESCAPED_UNICODE ) );
+list( , $card ) = $propose( array( 'action' => 'undo', 'change_id' => (string) ( $sent()['datos']['change_id'] ?? '' ) ), 'regrésalo', $cid );
+check( $card && false !== strpos( $card['text'], $twins[42] ), 'U10: deshacer también dice de quién se trata: ' . ( $card['text'] ?? '' ) );
+$out = $ability()->execute( array( 'action' => 'search', 'user' => '' ) );
+check( is_array( $out ) && false === strpos( json_encode( $out, JSON_UNESCAPED_SLASHES ), 'juana.perez@' ) && false !== strpos( json_encode( $out ), '"cuenta 42"' ), 'U10: la lista no lleva el correo aunque sea su usuario' );
+unset( $GLOBALS['users'][41], $GLOBALS['users'][42] );
+// Con el usuario igual a lo que va antes de la arroba, el dominio completaría el correo.
+$who = (object) array( 'ID' => 7, 'user_login' => 'marta.gil', 'user_nicename' => 'marta-gil', 'display_name' => 'Marta', 'user_email' => 'marta.gil@correo.test' );
+check( 'm***@***' === Digitalisimo_AI_Users::masked_email( 'marta.gil@correo.test', $who ) && 'm***@correo.test' === Digitalisimo_AI_Users::masked_email( 'martita@correo.test', $who ), 'U10: el usuario que ya dice el correo tapa también el dominio' );
+foreach ( array( 'j***@correo.example', 'J***@Correo.Example', 'j***@xn--nio-8ma.example', 'j***@niño.example', 'j***@localhost', 'ana <j***@correo.example>', '***@correo.example', 'j***@***', 'bien@correo.example, j***@correo.example', 'mailto:j***@correo.example' ) as $v ) check( true === Digitalisimo_AI_Users::is_masked( $v ), 'U10: es un correo tapado: ' . $v );
+foreach ( array( 'juan@correo.example', 'juan@niño.example', '/* aviso: a***@b.com */ body{color:red}', 'a***@b.com{color:red}', 'Escríbenos a a***@b.com cuando quieras', '*', '@media print', '***', '', 'j**@correo.example', 'Clave*2026@mx', '*@empresa.com', '**@marca**', 'a[href*="@"]', 'ventas@*.example' ) as $v ) check( false === Digitalisimo_AI_Users::is_masked( $v ), 'U10: no es un correo tapado: ' . $v );
+// Y en el chat, tampoco por una herramienta de otro plugin (la tienda, el constructor).
+$stop = Digitalisimo_AI_Assistant_Tools::precheck( array( 'name' => 'digitalisimo-woo/customers' ), array( 'action' => 'update', 'customer_id' => 5, 'data' => array( 'email' => 'j***@correo.example' ) ) );
+check( is_array( $stop ) && true === ( $stop['not_applied'] ?? null ) && false !== strpos( $stop['error'], 'está tapado' ) && null === Digitalisimo_AI_Assistant_Tools::precheck( array( 'name' => 'digitalisimo-woo/customers' ), array( 'action' => 'update', 'data' => array( 'email' => 'juan@correo.example' ) ) ), 'U10: en el chat, una herramienta de otro plugin tampoco recibe un correo tapado: ' . json_encode( $stop, JSON_UNESCAPED_UNICODE ) );
+foreach ( array( array( 'password' => 'j***@casa' ), array( 'data' => array( 'email_restrictions' => array( '*@empresa.com' ) ) ), array( 'settings' => array( 'title' => '**@marca**' ) ), array( 'password' => 'Clave*2026@mx' ) ) as $v ) check( false === Digitalisimo_AI_Users::has_masked( $v ) && null === Digitalisimo_AI_Assistant_Tools::precheck( array( 'name' => 'digitalisimo-woo/coupons' ), $v ), 'U10: un dato legítimo con asteriscos pasa: ' . json_encode( $v, JSON_UNESCAPED_UNICODE ) );
+check( true === Digitalisimo_AI_Users::has_masked( array( 'a' => array( 'to' => 'x@y.test, j***@y.test' ) ) ), 'U10: y un correo tapado en una lista se sigue rechazando' );
 
 echo "OK ia-assistant-usuarios: {$checks} comprobaciones\n";

@@ -1,0 +1,46 @@
+
+Domain Name:       ejemplo.mx
+
+Created On:        1997-01-15
+Expiration Date:   2028-01-14
+Last Updated On:   2026-12-16
+Registrar:         Registry .MX
+URL:               http://www.registrador.test
+Whois TCP URI:     whois.registrador.test
+Whois Web URL:     http://www.registrador.test/whois
+
+Registrant:
+   Name:           Persona Titular Ejemplo
+   City:           Ciudad Titular
+   State:          Estado Titular
+   Country:        Mexico
+
+Administrative Contact:
+   Name:           Persona Titular Ejemplo
+   City:           Ciudad Titular
+   State:          Estado Titular
+   Country:        Mexico
+
+Technical Contact:
+   Name:           Persona Titular Ejemplo
+   City:           Ciudad Titular
+   State:          Estado Titular
+   Country:        Mexico
+
+Billing Contact:
+   Name:           Persona Titular Ejemplo
+   City:           Ciudad Titular
+   State:          Estado Titular
+   Country:        Mexico
+
+Name Servers:
+   DNS:            ns1.dns-ejemplo.net       192.0.2.15, 2001:db8:0:0:0:0:0:15
+   DNS:            ns2.ejemplo.mx       192.0.2.16
+   DNS:            ns5.dns-ejemplo.net       
+
+DNSSEC DS Records:
+
+
+% NOTICE: The expiration date displayed in this record is the date the
+% registrar's sponsorship of the domain name registration in the registry is
+% currently set to expire.

@@ -40,7 +40,7 @@ $tool = 'page-widgets';
 require __DIR__ . '/ia-assistant-agent/cambios.php';
 require __DIR__ . '/ia-assistant-agent/elementor-clasico.php';
 require __DIR__ . '/ia-assistant-agent/elementor-widgets.php';
-foreach ( array( 'classic-content', 'classic-style', 'confirm', 'content-secrets', 'content-parts' ) as $part ) {
+foreach ( array( 'classic-content', 'classic-style', 'users', 'confirm', 'content-secrets', 'content-parts' ) as $part ) {
 	$file = dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai-' . $part . '.php';
 	if ( file_exists( $file ) ) require_once $file;
 }
@@ -534,6 +534,9 @@ foreach ( array( '<p>Hola</p>' => false, '<style>.x{color:red}</style>' => false
 	$card = t_card( t_ask( $NAME, array( 'action' => 'add', 'post_id' => $u, 'widget_type' => 'html', 'settings' => array( 'html' => $code ) ), 'pon esto' ) );
 	check( $card && $ticks === ! empty( $card['ack'] ), 'W11: casilla de código ' . ( $ticks ? 'sí' : 'no' ) . ' con ' . $code . ': ' . t_json( $card ) );
 }
+$got = $raw( array( 'action' => 'get', 'post_id' => $form, 'element_id' => 'frm0001', 'control' => 'email_to' ) );
+$bad = $run( array( 'action' => 'configure', 'post_id' => $form, 'element_id' => 'frm0001', 'settings' => array( 'email_to' => 'o***@persona.test' ) ) );
+check( false === strpos( w_msg( $got ), 'otra@persona.test' ) && false !== strpos( w_msg( $got ), 'o***@persona.test' ) && is_wp_error( $bad ) && 'otra@persona.test' === w_find( w_tree( $form ), 'frm0001' )['settings']['email_to'], 'W11: a quién le llegan los datos se le da tapado al modelo, y tapado no se guarda: ' . w_msg( $got ) . ' ' . w_msg( $bad ) );
 // Por el MCP (sin chat): el segundo paso. La primera llamada no hace nada y devuelve un código; la segunda, con él, sí.
 $in    = array( 'action' => 'add', 'post_id' => $u, 'widget_type' => 'html', 'settings' => array( 'html' => '<script>x()</script>' ), 'place' => array( 'after' => 'ua00001' ) );
 $first = $run( $in );

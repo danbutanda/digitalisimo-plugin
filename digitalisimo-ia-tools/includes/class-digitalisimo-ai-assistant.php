@@ -606,7 +606,7 @@ final class Digitalisimo_AI_Assistant {
 		if ( is_array( $action['typed'] ?? null ) ) {
 			$conv['messages'][] = $action['typed']; // El «sí» escrito que la confirmó (rest_message()).
 		}
-		$what = trim( (string) ( $action['card']['text'] ?? '' ) );
+		$what = Digitalisimo_AI_Assistant_Card::said( (array) ( $action['card'] ?? array() ) );
 		if ( '' === $checked['verdict'] && '' !== $what ) {
 			$text .= ' Era para ' . lcfirst( (string) preg_replace( '/^Voy a /u', '', $what ) );
 		}
@@ -1906,7 +1906,7 @@ final class Digitalisimo_AI_Assistant {
 	public static function card_line( array $actions ) {
 		$texts = array();
 		foreach ( $actions as $action ) {
-			$text = is_array( $action ) ? trim( (string) ( $action['card']['text'] ?? '' ) ) : '';
+			$text = is_array( $action ) ? Digitalisimo_AI_Assistant_Card::said( (array) ( $action['card'] ?? array() ) ) : '';
 			if ( '' !== $text ) {
 				$texts[] = $text;
 			}
@@ -2524,7 +2524,7 @@ final class Digitalisimo_AI_Assistant {
 		);
 		$extra    = trim( (string) apply_filters( 'digitalisimo_ai_assistant_context', '' ) );
 		$learning = class_exists( 'Digitalisimo_AI_Assistant_Learning' ) ? Digitalisimo_AI_Assistant_Learning::prompt_block() : '';
-		$variable = array( 'Hablas con ' . wp_json_encode( (string) $user->display_name, $json ) . '.', self::date_line() );
+		$variable = array( 'Hablas con ' . wp_json_encode( class_exists( 'Digitalisimo_AI_Users' ) ? Digitalisimo_AI_Users::hide_emails( $user->display_name, $user ) : (string) $user->display_name, $json ) . '.', self::date_line() );
 		if ( '' !== $extra ) {
 			$variable[] = "Contexto del sitio:\n" . $extra;
 		}

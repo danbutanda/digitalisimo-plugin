@@ -475,7 +475,11 @@ foreach ( $scan_roots as $dir ) {
 				$switch[] = $where . ' (' . $call['function'] . ')';
 				check( ( 'digitalisimo-theme/inc/switch.php' === $path && 'digitalisimo_theme_revert' === $call['function'] ) || ( $migration && 'switch_theme_to' === $call['function'] ) || $assistant, "Sólo digitalisimo_theme_revert(), el Asistente y el cambio de tema de Migrar cambian de tema: {$where}." );
 			}
-			check( 'delete_theme' !== $call['name'] || ( $migration && 'cleanup_theme' === $call['function'] ), "Nadie borra temas (salvo Hello y sus hijos reemplazados, en la limpieza de Migrar): {$where}." );
+			// Excepción declarada (dueño, 2026-12-27: el Asistente debe usar «todas las opciones al 100%» de WordPress): borra el
+			// tema que la persona pide sólo en Digitalisimo_AI_Admin_System::apply_delete(), nunca el activo ni su padre, con
+			// casilla y segundo paso (tests/ia-admin-sistema.php).
+			$assistant = 'digitalisimo-ia-tools/includes/class-digitalisimo-ai-admin-system.php' === $path && 'apply_delete' === $call['function'];
+			check( 'delete_theme' !== $call['name'] || ( $migration && 'cleanup_theme' === $call['function'] ) || $assistant, "Nadie borra temas (salvo el Asistente, lo que pide la persona, y Migrar, Hello y sus hijos reemplazados): {$where}." );
 			if ( in_array( $call['name'], array( 'update_option', 'update_site_option', 'add_option', 'add_site_option' ), true ) ) {
 				$first = implode( '', array_map( 'token_text', $call['args'][0] ?? array() ) );
 				check( false === stripos( $first, 'allowedthemes' ), "Nadie habilita temas en la red ni en un sitio: {$where}." );

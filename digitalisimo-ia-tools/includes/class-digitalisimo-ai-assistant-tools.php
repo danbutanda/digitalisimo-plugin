@@ -161,8 +161,10 @@ final class Digitalisimo_AI_Assistant_Tools {
 	 * la tienda nunca hace (`digitalisimo_woo_mcp_customer_`: se niega antes de llamar a WooCommerce). «Crear mi sitio»
 	 * (`digitalisimo_site_`: Digitalisimo_AI_Site_Builder y Site_Look) valida antes de escribir; sus 409 y 500 nunca
 	 * cuentan (p. ej. `digitalisimo_site_none` en un sitio que no se creó con el asistente: no se aplicó nada).
+	 * Y la administración de WordPress (`digitalisimo_ia_admin_`: Digitalisimo_AI_Admin_Tool; lo que falla después de
+	 * empezar a escribir es siempre 500).
 	 */
-	const NOT_APPLIED_PREFIXES = array( 'digitalisimo_sales_', 'digitalisimo_ia_post_terms_', 'digitalisimo_ia_site_settings_', 'digitalisimo_ia_comments_', 'digitalisimo_ia_post_manage_', 'digitalisimo_ia_post_create_', 'digitalisimo_ia_users_', 'digitalisimo_ia_plugins_', 'digitalisimo_ia_menus_', 'digitalisimo_ia_widgets_', 'digitalisimo_ia_site_identity_', 'digitalisimo_ia_contact_forms_', 'digitalisimo_ia_page_widgets_', 'digitalisimo_ia_dynamic_list_', 'digitalisimo_ia_content_', 'digitalisimo_ia_confirm_', 'digitalisimo_mcp_confirm_', 'digitalisimo_woo_mcp_customer_', 'digitalisimo_woo_skydropx_guia_', 'digitalisimo_site_' );
+	const NOT_APPLIED_PREFIXES = array( 'digitalisimo_sales_', 'digitalisimo_ia_post_terms_', 'digitalisimo_ia_site_settings_', 'digitalisimo_ia_comments_', 'digitalisimo_ia_post_manage_', 'digitalisimo_ia_post_create_', 'digitalisimo_ia_users_', 'digitalisimo_ia_plugins_', 'digitalisimo_ia_menus_', 'digitalisimo_ia_widgets_', 'digitalisimo_ia_site_identity_', 'digitalisimo_ia_contact_forms_', 'digitalisimo_ia_page_widgets_', 'digitalisimo_ia_dynamic_list_', 'digitalisimo_ia_admin_', 'digitalisimo_ia_content_', 'digitalisimo_ia_confirm_', 'digitalisimo_mcp_confirm_', 'digitalisimo_woo_mcp_customer_', 'digitalisimo_woo_skydropx_guia_', 'digitalisimo_site_' );
 	/** La huella del contenido que dejó la última generación o edición del Asistente (para saber si alguien lo tocó). */
 	const STAMP_META     = '_digitalisimo_ai_assistant_stamp';
 
@@ -452,6 +454,31 @@ final class Digitalisimo_AI_Assistant_Tools {
 			'what'     => 'pasar el sitio de otros constructores y temas a los propios',
 			'prefixes' => array( 'digitalisimo-migration/' ),
 			'ask'      => '/(?<![\p{L}])(?:migra)/iu',
+		),
+		// La administración de WordPress (Digitalisimo_AI_Admin_Tool, D-0072): cada grupo, por el nombre de sus herramientas.
+		'ajustes'       => array(
+			'label'    => 'los ajustes de tu sitio',
+			'what'     => 'los demás ajustes de WordPress, perfil y contraseñas de aplicación',
+			'prefixes' => array( 'digitalisimo-ia/admin-settings', 'digitalisimo-ia/admin-profile' ),
+			'ask'      => '/(?<![\p{L}])(?:ajustes?(?![\p{L}])|configuraci[oó]n|perfil|contrase[ñn]as? de aplicaci|avatar|idioma del sitio|correo de administraci)/iu',
+		),
+		'sistema'       => array(
+			'label'    => 'el mantenimiento de WordPress',
+			'what'     => 'borrar complementos y temas, actualizar WordPress, exportar, importar, salud del sitio, datos personales',
+			'prefixes' => array( 'digitalisimo-ia/admin-system', 'digitalisimo-ia/admin-site-tools' ),
+			'ask'      => '/(?<![\p{L}])(?:versi[oó]n de wordpress|actuali[zc]\p{L}* (?:de )?(?:wordpress|todo)|actualizaciones|desinstal|(?:borr|elimin|quit)\p{L}* (?:el |la |un |una |ese |este |esos |los )?(?:complemento|plugin|tema(?![\p{L}]))|export\p{L}*|importa(?:r|ci[oó]n)?(?![\p{L}])|salud del sitio|datos personales)/iu',
+		),
+		'apariencia'    => array(
+			'label'    => 'las opciones de tu tema',
+			'what'     => 'opciones, CSS, estilos y plantillas del tema',
+			'prefixes' => array( 'digitalisimo-ia/admin-theme' ),
+			'ask'      => '/(?<![\p{L}])(?:css|personalizador|opciones del tema|estilos globales|plantillas? del tema|imagen de (?:cabecera|fondo))/iu',
+		),
+		'red'           => array(
+			'label'    => 'tu red de sitios',
+			'what'     => 'sitios, usuarios, complementos, temas y ajustes de la red de sitios',
+			'prefixes' => array( 'digitalisimo-ia/admin-network' ),
+			'ask'      => '/(?<![\p{L}])(?:multisitio|red de sitios|subsitios?(?![\p{L}])|superadministrador)/iu',
 		),
 		'contenido'     => array(
 			'label'    => 'el contenido de tu sitio',
@@ -1535,6 +1562,10 @@ final class Digitalisimo_AI_Assistant_Tools {
 	public static function precheck( array $entry, $input ) {
 		$name  = (string) ( $entry['name'] ?? '' );
 		$input = is_array( $input ) ? $input : array();
+		// Las herramientas de IA Tools ya lo rechazan solas (Digitalisimo_AI_Confirm::wrap()); aquí, las de otros plugins.
+		if ( class_exists( 'Digitalisimo_AI_Users' ) && Digitalisimo_AI_Users::has_masked( $input ) ) {
+			return array( 'status' => 'error', 'not_applied' => true, 'error' => 'No se propuso: ' . Digitalisimo_AI_Users::MASKED_NOTE );
+		}
 		if ( self::COMPONENT_TOOL === $name && 'create' === ( $input['action'] ?? '' ) && is_numeric( $input['source_post_id'] ?? null ) && is_scalar( $input['element_id'] ?? null ) && '' !== (string) $input['element_id'] && empty( $input['xml_structure'] ) ) {
 			$tree = self::document_tree( (int) $input['source_post_id'] );
 			if ( null === $tree ) {

@@ -25,6 +25,12 @@ final class Digitalisimo_AI_Assistant_Ability {
 	const CATEGORY = 'digitalisimo-ia';
 	/** Herramientas que cambian una parte del sitio con tarjeta en llano y deshacer (Digitalisimo_AI_Change_Tool). */
 	const CHANGE_TOOLS = array( 'Digitalisimo_AI_Menus', 'Digitalisimo_AI_Widgets', 'Digitalisimo_AI_Site_Identity', 'Digitalisimo_AI_Contact_Forms', 'Digitalisimo_AI_Classic_Content', 'Digitalisimo_AI_Page_Widgets' );
+	/**
+	 * La administración de WordPress (Digitalisimo_AI_Admin_Tool, D-0072): los demás ajustes, el perfil y las contraseñas
+	 * de aplicación, borrar complementos y temas y las actualizaciones, las herramientas, las opciones del tema y la red.
+	 * Van en grupos a pedido (Digitalisimo_AI_Assistant_Tools::GROUPS).
+	 */
+	const ADMIN_TOOLS = array( 'Digitalisimo_AI_Admin_Settings', 'Digitalisimo_AI_Admin_Profile', 'Digitalisimo_AI_Admin_System', 'Digitalisimo_AI_Admin_Site_Tools', 'Digitalisimo_AI_Admin_Theme', 'Digitalisimo_AI_Admin_Network' );
 	/** Las de contenido, a pedido en el grupo `contenido` (Digitalisimo_AI_Content_Tool): mismas reglas que las de arriba. */
 	const CONTENT_TOOLS = array( 'Digitalisimo_AI_Content_Edit', 'Digitalisimo_AI_Content_Blocks', 'Digitalisimo_AI_Content_Media' );
 
@@ -44,6 +50,11 @@ final class Digitalisimo_AI_Assistant_Ability {
 		foreach ( self::change_tools() as $class ) {
 			if ( class_exists( $class ) ) {
 				// Su tarjeta y la clase de cada acción, en cada petición (no sólo cuando se registran las Abilities).
+				$class::hooks();
+			}
+		}
+		foreach ( self::ADMIN_TOOLS as $class ) {
+			if ( class_exists( $class ) && $class::available() ) {
 				$class::hooks();
 			}
 		}
@@ -82,6 +93,11 @@ final class Digitalisimo_AI_Assistant_Ability {
 		}
 		foreach ( self::change_tools() as $class ) {
 			if ( class_exists( $class ) ) {
+				$class::register();
+			}
+		}
+		foreach ( self::ADMIN_TOOLS as $class ) {
+			if ( class_exists( $class ) && $class::available() ) {
 				$class::register();
 			}
 		}
@@ -172,6 +188,11 @@ final class Digitalisimo_AI_Assistant_Ability {
 		}
 		foreach ( self::change_tools() as $class ) {
 			if ( class_exists( $class ) ) {
+				$names[] = $class::NAME;
+			}
+		}
+		foreach ( self::ADMIN_TOOLS as $class ) {
+			if ( class_exists( $class ) && $class::available() ) {
 				$names[] = $class::NAME;
 			}
 		}
