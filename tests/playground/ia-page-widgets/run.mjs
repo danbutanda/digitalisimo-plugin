@@ -231,6 +231,80 @@ if ( modes.includes( 'menu' ) ) {
 	console.log( `menu: ${ bad.length ? bad.length + ' comprobaciones fallan' : 'todo bien' }` );
 	failed += bad.length;
 }
+// El chat completo por sus rutas REST: el modelo propone, sale la tarjeta, la persona dice que sí y se deshace. Es el camino
+// de la persona; el barrido va por el MCP y no lo cubre (así pasó inadvertido que WordPress rechazaba todo cambio sin casilla).
+if ( modes.includes( 'chat' ) ) {
+	const bad = [];
+	const expect = ( ok, what, more ) => {
+		console.log( `  ${ ok ? 'ok' : 'FALLA' }: ${ what }${ ok || more === undefined ? '' : ' · ' + JSON.stringify( more ).slice( 0, 700 ) }` );
+		if ( ! ok ) {
+			bad.push( what );
+		}
+	};
+	const same = ( a, b ) => JSON.stringify( a ) === JSON.stringify( b );
+	const PW = 'digitalisimo-ia-page-widgets';
+	const ask = ( post, input, name = PW, more = {} ) => api( '/chat', { paso: 'mensaje', post, llamada: { name, input }, ...more } );
+	const answer = ( post, asked, decision = 'approve', more = {} ) => api( '/chat', { paso: 'respuesta', post, conversacion: asked.conversacion, accion: asked.tarjeta?.id, decision, casilla: asked.tarjeta?.ack ? '1' : '', ...more } );
+	const mcp = ( post, herramienta, entrada, more = {} ) => api( '/chat', { paso: 'mcp', post, herramienta, entrada, ...more } );
+	const { post, arbol: start } = await api( '/chat', { paso: 'pagina' } );
+	const flat = ( list ) => list.flatMap( ( el ) => [ el, ...flat( el.elements || [] ) ] );
+	const find = ( tree, id ) => flat( tree ).find( ( el ) => el.id === id );
+	const cases = {
+		agregar: [ { action: 'add', post_id: post, widget_type: 'heading', settings: { title: 'Nuevo' }, place: { after: 'cha0001' } }, ( t ) => flat( t ).some( ( el ) => el.settings?.title === 'Nuevo' ) ],
+		configurar: [ { action: 'configure', post_id: post, element_id: 'cha0001', settings: { title: 'Adiós' } }, ( t ) => find( t, 'cha0001' ).settings.title === 'Adiós' ],
+		mover: [ { action: 'move', post_id: post, element_id: 'cha0001', place: { inside: 'chk0002', at: 'start' } }, ( t ) => find( t, 'chk0002' ).elements[ 0 ].id === 'cha0001' ],
+		duplicar: [ { action: 'duplicate', post_id: post, element_id: 'cht0001' }, ( t ) => flat( t ).filter( ( el ) => el.widgetType === 'nested-tabs' ).length === 2 ],
+		quitar: [ { action: 'remove', post_id: post, element_id: 'chb0001' }, ( t ) => ! find( t, 'chb0001' ) ],
+		'quitar uno de una lista (casilla)': [ { action: 'configure', post_id: post, element_id: 'chl0001', settings: { icon_list: [ { _id: 'l2' } ] } }, ( t ) => find( t, 'chl0001' ).settings.icon_list.length === 1, true ],
+		'agregar código (casilla)': [ { action: 'add', post_id: post, widget_type: 'html', settings: { html: '<script>x()</script>' } }, ( t ) => flat( t ).filter( ( el ) => el.widgetType === 'html' ).length === 2, true ],
+	};
+	for ( const [ what, [ input, done, ack ] ] of Object.entries( cases ) ) {
+		const asked = await ask( post, input );
+		expect( asked.tarjeta && !! asked.tarjeta.ack === !! ack && same( asked.arbol, start ), `${ what }: sale la tarjeta y todavía no se escribe nada`, asked.tarjeta || asked.resultado || asked );
+		const yes = await answer( post, asked );
+		expect( yes.resultado?.estado === 'ok' && done( yes.arbol ) && same( yes.publica, start ), `${ what }: con el sí se hace, sin publicar`, yes.resultado || yes );
+		const back = await answer( post, await ask( post, { action: 'undo', change_id: yes.resultado?.datos?.change_id || '' } ) );
+		expect( back.resultado?.estado === 'ok' && same( back.arbol, start ), `${ what }: deshacer por el chat deja la página idéntica`, back.resultado || back );
+	}
+	let asked = await ask( post, cases.configurar[ 0 ] );
+	let no = await answer( post, asked, 'reject' );
+	expect( same( no.arbol, start ), 'con un no, nada cambia', no.resultado );
+	asked = await ask( post, cases.configurar[ 0 ] );
+	const other = await mcp( post, 'digitalisimo-ia/page-widgets', { action: 'configure', post_id: post, element_id: 'chb0001', settings: { title: 'De otra conversación' } } );
+	no = await answer( post, asked );
+	expect( no.resultado?.estado !== 'ok' && find( no.arbol, 'cha0001' ).settings.title === 'Uno' && find( no.arbol, 'chb0001' ).settings.title === 'De otra conversación', 'si la página cambió entre la tarjeta y el sí, no se escribe y lo otro sigue', no.resultado );
+	await mcp( post, 'digitalisimo-ia/page-widgets', { action: 'undo', change_id: other.ok?.change_id || '' } );
+	asked = await ask( post, { action: 'move', post_id: post, element_id: 'cha0001', place: { after: 'chk0001' } } );
+	expect( ! asked.tarjeta && /inside/.test( asked.resultado?.detalle || '' ) && same( asked.arbol, start ), 'junto al contenido de una pestaña: se rechaza antes de la tarjeta', asked.resultado );
+	asked = await ask( post, { action: 'add', post_id: post, widget_type: 'text-editor', settings: { editor: 'Hola [digi_pw_rastro]' } } );
+	expect( asked.tarjeta?.ack && asked.rastro === 0 && asked.editor === null && asked.php.length === 0, 'un código corto pide casilla, no corre antes del sí y el modo del editor queda como estaba', [ asked.tarjeta, asked.rastro, asked.editor, asked.php ] );
+	asked = await ask( post, { action: 'configure', post_id: post, element_id: 'cha0001', settings: { __dynamic__: { title: { name: 'shortcode', settings: { shortcode: '[digi_pw_rastro]' } } } } } );
+	expect( asked.tarjeta?.ack && asked.rastro === 0, 'y una etiqueta dinámica que lo lleva, igual', [ asked.tarjeta, asked.rastro ] );
+	asked = await ask( post, cases.configurar[ 0 ], PW, { como: 1 } );
+	expect( ! asked.tarjeta && /HTML libre/.test( asked.resultado?.detalle || '' ) && same( asked.publica, start ), 'sin permiso de HTML libre no se cambia una página que perdería el código de otra pieza', asked.resultado || asked );
+	asked = await ask( post, cases.configurar[ 0 ] );
+	let yes = await answer( post, asked, 'approve', { falla: 1 } );
+	expect( yes.resultado?.estado === 'ok' && /sí quedó guardado/.test( yes.resultado.detalle ) && find( yes.arbol, 'cha0001' ).settings.title === 'Adiós', 'si otro complemento falla después de guardar, se dice que sí quedó', yes.resultado );
+	const classic = { action: 'update', post_id: post, element_id: 'chb0001', changes: [ { key: 'title', value: 'Directo' } ] };
+	const held = await mcp( post, 'digitalisimo-ia/classic-content', classic );
+	expect( /sin publicar/.test( held.error || '' ) && same( held.publica, start ), 'con cambios sin publicar, classic-content no escribe en la página', held.error || held.ok );
+	yes = await answer( post, await ask( post, { action: 'undo', change_id: yes.resultado?.datos?.change_id || '' } ) );
+	expect( same( yes.arbol, start ), 'y se deshace', yes.resultado );
+	// Dos personas: la editora deja algo sin publicar en una página sin código; quien administra la cambia después; ella publica.
+	const two = await api( '/chat', { paso: 'pagina' } );
+	await mcp( two.post, 'digitalisimo-ia/page-widgets', { action: 'remove', post_id: two.post, element_id: 'chh0001' } );
+	await mcp( two.post, 'elementor/publish-document', { post_id: two.post } );
+	await sleep( 1500 );
+	const hers = await mcp( two.post, 'digitalisimo-ia/page-widgets', { action: 'configure', post_id: two.post, element_id: 'cha0001', settings: { title: 'De la editora' } }, { como: 1 } );
+	const seen = await mcp( two.post, 'digitalisimo-ia/page-widgets', { action: 'configure', post_id: two.post, element_id: 'chb0001', settings: { title: 'De quien administra' } } );
+	expect( hers.ok?.ok && /Sin HTML tiene cambios sin publicar/.test( JSON.stringify( seen.ok ) ), 'a la segunda persona se le dice que la otra tiene cambios sin publicar', [ hers.error, seen.ok || seen.error ] );
+	await sleep( 1500 );
+	await mcp( two.post, 'elementor/publish-document', { post_id: two.post } );
+	const late = await mcp( two.post, 'elementor/publish-document', { post_id: two.post }, { como: 1 } );
+	expect( find( late.publica, 'chb0001' ).settings.title === 'De quien administra' && late.ok?.old_changes, 'publicar un autoguardado más viejo que la página no borra lo de ahora, y se dice', late.ok || late.error );
+	console.log( `chat: ${ bad.length ? bad.length + ' comprobaciones fallan' : 'todo bien' }` );
+	failed += bad.length;
+}
 if ( modes.includes( 'barrido' ) ) {
 	const kind = process.env.ESTRUCTURA || 'container';
 	const only = process.env.ONLY ? new RegExp( process.env.ONLY ) : null;

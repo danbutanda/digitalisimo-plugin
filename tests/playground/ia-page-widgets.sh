@@ -10,8 +10,10 @@
 #            de PHP y que el widget salió en el HTML. Deja la tabla en $OUT/barrido-<estructura>.md y .json.
 #   menu     «el menú del encabezado en una sola línea»: 11 enlaces en la plantilla del encabezado, con los ajustes del
 #            widget y sin CSS; con CHROME_PATH mide las filas antes, después y al deshacer.
+#   chat     el camino de la persona, por las rutas del Asistente: proponer, tarjeta, sí y deshacer, en las seis acciones, y
+#            lo que no debe pasar (nada corre antes del sí, nada de otra pieza ni de otra persona se pierde).
 # Uso: bash tests/playground/ia-page-widgets.sh      (un solo Playground a la vez en el servidor)
-#   MODE           «medir menu barrido» por defecto
+#   MODE           «medir menu chat barrido» por defecto
 #   WOO=0          sin WooCommerce (con él hace falta reference/woocommerce.11.2.1.zip)
 #   ATOMIC=1       con el editor atómico encendido (por defecto apagado: páginas con contenedores clásicos)
 #   ONLY           sólo los widgets cuyo nombre cumple esa expresión regular, para repetir unos
@@ -97,7 +99,7 @@ if [ "${HOLD:-0}" = 1 ]; then
   exit 0
 fi
 status=0
-MODE="${MODE:-medir menu barrido}" ONLY="${ONLY:-}" ESTRUCTURA="${ESTRUCTURA:-container}" PARTE="${PARTE:-1/1}" node "$D/run.mjs" "$PORT" "$host" "$OUT" || status=1
+MODE="${MODE:-medir menu chat barrido}" ONLY="${ONLY:-}" ESTRUCTURA="${ESTRUCTURA:-container}" PARTE="${PARTE:-1/1}" node "$D/run.mjs" "$PORT" "$host" "$OUT" || status=1
 if grep -qE 'PHP Fatal error|Uncaught' "$OUT/server.log"; then echo "Errores de PHP en el servidor"; grep -E 'PHP Fatal error|Uncaught' "$OUT/server.log" | head -5; status=1; fi
 [ $status -eq 0 ] || { echo "Cualquier widget: ensayo con fallos ($(( $(date +%s) - start )) s)"; exit 1; }
 echo "Cualquier widget validado en Playground en $(( $(date +%s) - start )) s. Tablas: $OUT/barrido-*.md"

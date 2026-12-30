@@ -45,6 +45,7 @@ add_action( 'rest_api_init', function () {
 	register_rest_route( 'digi-pw/v1', '/lugar', array( 'methods' => 'POST', 'permission_callback' => $auth, 'callback' => 'digi_pw_in_place' ) );
 	register_rest_route( 'digi-pw/v1', '/call', array( 'methods' => 'POST', 'permission_callback' => $auth, 'callback' => 'digi_pw_one_call' ) );
 	register_rest_route( 'digi-pw/v1', '/encabezado', array( 'methods' => 'POST', 'permission_callback' => $auth, 'callback' => 'digi_pw_header' ) );
+	register_rest_route( 'digi-pw/v1', '/chat', array( 'methods' => 'POST', 'permission_callback' => $auth, 'callback' => 'digi_pw_chat' ) );
 	register_rest_route( 'digi-pw/v1', '/log', array( 'methods' => 'GET', 'permission_callback' => $auth, 'callback' => 'digi_pw_log' ) );
 } );
 
@@ -1020,3 +1021,77 @@ add_action(
 	},
 	99
 );
+
+/* ------------------------------------------------------------------ */
+/* El chat completo: proponer, tarjeta, sí, deshacer.                   */
+/* ------------------------------------------------------------------ */
+
+/** Un código corto que deja rastro cada vez que corre: antes del sí no debe correr nunca. */
+add_shortcode( 'digi_pw_rastro', function () { update_option( 'digi_pw_rastro', 1 + (int) get_option( 'digi_pw_rastro', 0 ), false ); return 'corrió'; } );
+// Otro complemento que falla después de guardar, sólo mientras se pida.
+add_action( 'elementor/document/after_save', function () { if ( ! empty( $GLOBALS['digi_pw_falla'] ) ) { throw new RuntimeException( 'otro complemento falló' ); } }, 99 );
+
+/**
+ * Un paso de una conversación por las rutas REST del Asistente (con su permiso, sus nonces y la validación de WordPress) y
+ * el modelo simulado por su filtro. `paso`: `pagina` (una página publicada de prueba), `mensaje` (el modelo pide `llamada`;
+ * devuelve la tarjeta), `respuesta` (la persona dice sí o no), `mcp` (una herramienta suelta) o `ver`.
+ */
+function digi_pw_chat( WP_REST_Request $r ) {
+	$step = (string) $r->get_param( 'paso' );
+	$post = (int) $r->get_param( 'post' );
+	if ( $r->get_param( 'como' ) ) {
+		$user = get_user_by( 'login', 'sin_html' );
+		$id   = $user ? $user->ID : wp_insert_user( array( 'user_login' => 'sin_html', 'user_pass' => wp_generate_password(), 'role' => 'editor', 'display_name' => 'Sin HTML' ) );
+		add_filter( 'map_meta_cap', function ( $caps, $cap, $who ) use ( $id ) { return 'unfiltered_html' === $cap && (int) $who === (int) $id ? array( 'do_not_allow' ) : $caps; }, 99, 3 );
+		wp_set_current_user( $id );
+	}
+	$GLOBALS['digi_pw_falla'] = (bool) $r->get_param( 'falla' );
+	$out = array();
+	if ( 'pagina' === $step ) {
+		$w    = function ( $id, $type, $set, $kids = array() ) { return array( 'id' => $id, 'elType' => 'widget', 'widgetType' => $type, 'settings' => $set, 'elements' => $kids ); };
+		$box  = function ( $id, $kids, $inner = false ) { return array( 'id' => $id, 'elType' => 'container', 'settings' => array(), 'elements' => $kids, 'isInner' => $inner ); };
+		$tree = array(
+			$box( 'chc0001', array( $w( 'cha0001', 'heading', array( 'title' => 'Uno' ) ), $w( 'chb0001', 'heading', array( 'title' => 'Dos' ) ), $w( 'chl0001', 'icon-list', array( 'icon_list' => array( array( '_id' => 'l1', 'text' => 'Tornillos' ), array( '_id' => 'l2', 'text' => 'Pinturas' ) ) ) ) ) ),
+			$box( 'chc0002', array( $w( 'cht0001', 'nested-tabs', array( 'tabs' => array( array( '_id' => 't1', 'tab_title' => 'A' ), array( '_id' => 't2', 'tab_title' => 'B' ) ) ), array( $box( 'chk0001', array( $w( 'chx0001', 'heading', array( 'title' => 'contenido A' ) ) ), true ), $box( 'chk0002', array( $w( 'chy0001', 'heading', array( 'title' => 'contenido B' ) ) ), true ) ) ), $w( 'chh0001', 'html', array( 'html' => '<script>medir()</script>' ) ) ) ),
+		);
+		$post = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Página del chat', 'post_author' => 1 ) );
+		update_post_meta( $post, '_elementor_edit_mode', 'builder' );
+		update_post_meta( $post, '_elementor_template_type', 'wp-page' );
+		\Elementor\Plugin::$instance->documents->get( $post, false )->save( array( 'elements' => $tree ) );
+		delete_option( 'digi_pw_rastro' );
+	} elseif ( 'mcp' === $step ) {
+		$res = wp_get_ability( (string) $r->get_param( 'herramienta' ) )->execute( (array) $r->get_param( 'entrada' ) );
+		$out = is_wp_error( $res ) ? array( 'error' => $res->get_error_message() ) : array( 'ok' => $res );
+	} elseif ( 'mensaje' === $step || 'respuesta' === $step ) {
+		$call = (array) $r->get_param( 'llamada' );
+		$GLOBALS['digi_pw_guion'] = 'mensaje' === $step ? array( array( 'text' => 'Va.', 'calls' => array( array( 'id' => 'toolu_' . wp_generate_password( 8, false ), 'name' => (string) $call['name'], 'input' => (array) $call['input'] ) ) ), 'Listo.' ) : array( 'Listo.' );
+		add_filter( 'digitalisimo_ai_assistant_pre_model', function () { return $GLOBALS['digi_pw_guion'] ? array_shift( $GLOBALS['digi_pw_guion'] ) : 'Listo.'; }, 10, 0 );
+		add_filter( 'digitalisimo_ai_assistant_limits', function () { return array( 'per_minute' => 0, 'per_day' => 0, 'concurrent' => 1 ); } );
+		$route = '';
+		foreach ( array_keys( rest_get_server()->get_routes() ) as $path ) {
+			if ( preg_match( 'mensaje' === $step ? '#/assistant/message$#' : '#/assistant/confirm$#', $path ) ) {
+				$route = $path;
+			}
+		}
+		$req = new WP_REST_Request( 'POST', $route );
+		$req->set_header( 'X-WP-Nonce', wp_create_nonce( 'wp_rest' ) );
+		$req->set_header( 'X-Digitalisimo-Assistant', wp_create_nonce( Digitalisimo_AI_Assistant::NONCE ) );
+		$req->set_body_params( 'mensaje' === $step ? array( 'message' => 'Hazlo, por favor' ) : array( 'conversation' => (int) $r->get_param( 'conversacion' ), 'action' => (string) $r->get_param( 'accion' ), 'decision' => (string) $r->get_param( 'decision' ), 'explicit' => (string) $r->get_param( 'casilla' ) ) );
+		$res  = rest_do_request( $req );
+		$data = $res->get_data();
+		$out  = array( 'ruta' => $route, 'http' => $res->get_status(), 'crudo' => isset( $data['events'] ) ? null : $data );
+		foreach ( (array) ( $data['events'] ?? array() ) as $e ) {
+			if ( 'conversation' === ( $e['type'] ?? '' ) ) {
+				$out['conversacion'] = $e['id'];
+			} elseif ( 'confirm' === ( $e['type'] ?? '' ) ) {
+				$out['tarjeta'] = array_intersect_key( $e['action'], array_flip( array( 'id', 'text', 'ack', 'final', 'details' ) ) );
+			} elseif ( 'tool' === ( $e['type'] ?? '' ) ) {
+				$out['resultado'] = array( 'estado' => $e['message']['status'], 'detalle' => $e['message']['detail'], 'datos' => json_decode( (string) $e['message']['detail'], true ) );
+			}
+		}
+	}
+	$GLOBALS['digi_pw_falla'] = false;
+	Digitalisimo_AI_Change_Tool::reread_post( $post );
+	$draft = \Elementor\Plugin::$instance->documents->get_doc_or_auto_save( $post, get_current_user_id() );
+	return $out + array( 'post' => $post, 'arbol' => digi_pw_canon( $draft ? $draft->get_elements_data() : array() ), 'publica' => digi_pw_canon( json_decode( (string) get_post_meta( $post, '_elementor_data', true ), true ) ), 'rastro' => (int) get_option( 'digi_pw_rastro', 0 ), 'editor' => \Closure::bind( function () { return $this->is_edit_mode; }, \Elementor\Plugin::$instance->editor, 'Elementor\Core\Editor\Editor' )(), 'php' => array_values( array_unique( $GLOBALS['digi_pw_errors'] ) ) );
+}
