@@ -380,6 +380,12 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 	/* El plan.                                                             */
 	/* ------------------------------------------------------------------ */
 
+	/** Por el MCP, WordPress cambia cualquier negativa del permiso por un «sin permiso» sin motivo: éste lo dice execute(). */
+	public static function permission( $input = null ) {
+		$can = parent::permission( $input );
+		return is_wp_error( $can ) && self::ERR . 'pending' === $can->get_error_code() && ! ( class_exists( 'Digitalisimo_AI_Assistant_Context', false ) && Digitalisimo_AI_Assistant_Context::allows( self::NAME ) ) ? true : $can;
+	}
+
 	public static function plan( array $input ) {
 		$post = self::document( $input['post_id'] ?? 0 );
 		if ( is_wp_error( $post ) ) {
