@@ -1,0 +1,77 @@
+{
+ "objectClassName": "domain",
+ "handle": "ejemplo.com.br",
+ "ldhName": "ejemplo.com.br",
+ "status": [
+  "active"
+ ],
+ "entities": [
+  {
+   "objectClassName": "entity",
+   "handle": "TIT-1",
+   "roles": [
+    "registrant"
+   ],
+   "vcardArray": [
+    "vcard",
+    [
+     [
+      "version",
+      {},
+      "text",
+      "4.0"
+     ],
+     [
+      "fn",
+      {},
+      "text",
+      "Persona Titular Ejemplo"
+     ],
+     [
+      "org",
+      {},
+      "text",
+      "Empresa Titular Ejemplo"
+     ],
+     [
+      "adr",
+      {},
+      "text",
+      [
+       "",
+       "",
+       "Calle Privada 123",
+       "Ciudad Ejemplo",
+       "Estado Ejemplo",
+       "01234",
+       "MX"
+      ]
+     ],
+     [
+      "tel",
+      {
+       "type": "voice"
+      },
+      "uri",
+      "tel:+525500001234"
+     ],
+     [
+      "email",
+      {},
+      "text",
+      "titular@correo-titular.test"
+     ]
+    ]
+   ]
+  }
+ ],
+ "nameservers": [
+  {
+   "objectClassName": "nameserver",
+   "ldhName": "a.dns-ejemplo.net"
+  }
+ ],
+ "rdapConformance": [
+  "rdap_level_0"
+ ]
+}

@@ -162,7 +162,8 @@ class Digitalisimo_Hosting_Webuzo {
 		return long2ip( (int) $l );
 	}
 
-	private static function public_ip( $ip ) {
+	/** ¿La IP es pública? (también la usa la consulta WHOIS, class-hosting-whois-lookup.php). */
+	public static function public_ip( $ip ) {
 		if ( filter_var( $ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6 ) ) {
 			$b = @inet_pton( $ip );
 			if ( false === $b || 16 !== strlen( $b ) ) return false;

@@ -1,0 +1,9 @@
+Domain Name: ejemplo.pe
+Sponsoring Registrar: Registrador Ejemplo Peru
+Domain Status: ok
+Registrant Name: Persona Titular Ejemplo
+Admin Name: Persona Titular Ejemplo
+Admin Email: titular@correo-titular.test
+Name Server: ns.dns-ejemplo.net
+Name Server: ns2.dns-ejemplo.net
+>>> Last update of WHOIS database: 2026-12-29T20:50:30.6Z <<<
