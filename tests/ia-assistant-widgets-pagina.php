@@ -1002,9 +1002,14 @@ check( ! empty( $row['value_cut'] ), 'W26: la lectura general dice que ese texto
 $no   = $raw( $conf( $pt, 'tx00001', array( 'editor' => str_replace( 'Aviso', 'AVISO', $row['value'] ) ) ) );
 check( 400 === w_status( $no ) && false !== strpos( w_msg( $no ), 'recortado' ) && $long === w_find( w_tree( $pt ), 'tx00001' )['settings']['editor'], 'W26: lo recortado no se guarda encima de lo entero: ' . w_msg( $no ) );
 $all  = '';
+$first = null;
 $from = 0;
-while ( null !== $from ) { $g = $run( array( 'action' => 'get', 'post_id' => $pt, 'element_id' => 'tx00001', 'control' => 'editor', 'desde' => $from ) ); $all .= $g['controles'][0]['value']; $from = $g['sigue_desde'] ?? null; }
+while ( null !== $from ) { $g = $run( array( 'action' => 'get', 'post_id' => $pt, 'element_id' => 'tx00001', 'control' => 'editor', 'desde' => $from ) ); $one = $g['controles'][0]['value']; $first = $first ?? $one; $all .= preg_replace( '/ …\(sigue en desde \d+\)$/u', '', $one ); $from = $g['sigue_desde'] ?? null; }
 check( $long === $all, 'W26: un texto largo se lee entero, por tramos' );
+$no   = $raw( $conf( $pt, 'tx00001', array( 'editor' => str_replace( 'Aviso', 'AVISO', $first ) ) ) );
+check( 400 === w_status( $no ) && $long === w_find( w_tree( $pt ), 'tx00001' )['settings']['editor'], 'W26: un solo tramo tampoco se guarda como si fuera todo: ' . w_msg( $no ) );
+$card = $T::card( $conf( $pt, 'tx00001', array( 'editor' => '<p>Corto.</p>' ) ) );
+check( false !== strpos( (string) $card['text'], 'era de' ), 'W26: si un texto largo queda más corto, la tarjeta lo dice: ' . $card['text'] );
 $set  = array();
 foreach ( range( 1, 20 ) as $i ) $set[ 'opcion_' . $i ] = 'b';
 $card = t_card( t_ask( $NAME, array( 'action' => 'add', 'post_id' => $pt, 'widget_type' => 'gigante', 'settings' => $set ), 'x' ) );

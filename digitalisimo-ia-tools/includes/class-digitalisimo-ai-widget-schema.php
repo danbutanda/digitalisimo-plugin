@@ -390,7 +390,8 @@ final class Digitalisimo_AI_Widget_Schema {
 			$from = min( $from, $size );
 			$part = function_exists( 'mb_strcut' ) ? mb_strcut( $value, $from, self::PART, 'UTF-8' ) : substr( $value, $from, self::PART );
 			$next = $from + strlen( $part );
-			return array( 'value' => $part, 'largo' => $size ) + ( $next < $size ? array( 'sigue_desde' => $next, 'nota' => 'Es sólo un tramo: pide lo mismo con desde ' . $next . '. Para cambiarlo hace falta el texto entero.' ) : array() );
+			// La marca va en el propio texto: si vuelve en lo que se manda guardar, falta el resto (was_cut()).
+			return array( 'value' => $part . ( $next < $size ? ' …(sigue en desde ' . $next . ')' : '' ), 'largo' => $size ) + ( $next < $size ? array( 'sigue_desde' => $next, 'nota' => 'Es sólo un tramo: pide lo mismo con desde ' . $next . '. Para cambiarlo hace falta el texto entero, sin las marcas «…(sigue en desde …)».' ) : array() );
 		}
 		if ( ! is_array( $value ) || ! $value || array_keys( $value ) !== range( 0, count( $value ) - 1 ) ) {
 			return is_array( $value ) && strlen( (string) wp_json_encode( $value ) ) > 600 ? array( 'value' => $value ) : array();
@@ -837,6 +838,9 @@ final class Digitalisimo_AI_Widget_Schema {
 	private static function was_cut( $new, $old ) {
 		if ( ! is_string( $new ) ) {
 			return false;
+		}
+		if ( preg_match( '/…\(sigue en desde \d+\)/u', $new ) ) {
+			return true;
 		}
 		$ends = function ( $text ) { return 1 === preg_match( '/(…|\.\.\.|\(recortado\))\s*(<\/[a-z0-9]+>\s*)*$/u', $text ); };
 		if ( is_array( $old ) ) {

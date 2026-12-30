@@ -2965,6 +2965,11 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		$list = self::list_diff( $plan, $key );
 		if ( null === $list ) {
 			$new = self::value_words( $plan['settings'][ $key ], Digitalisimo_AI_Widget_Schema::is_secret( $key ), $long ? 1200 : 60 );
+			$had = is_string( $plan['before'][ $key ] ?? null ) ? strlen( $plan['before'][ $key ] ) : 0;
+			$has = is_string( $plan['settings'][ $key ] ) ? strlen( $plan['settings'][ $key ] ) : $had;
+			if ( $had > 600 && $has < $had ) {
+				$new .= ' (el texto de hoy era de ' . number_format( $had, 0, '.', ' ' ) . ' letras y queda de ' . number_format( $has, 0, '.', ' ' ) . ')';
+			}
 			return 'lost' === ( $plan['sensitive'][ $key ] ?? '' ) ? 'se quita ' . self::value_words( self::told( $key, self::gone_from( $plan['before'][ $key ] ?? '', $plan['settings'][ $key ] ) ), false, 120 ) . ( '' === $plan['settings'][ $key ] || array() === $plan['settings'][ $key ] ? ' y queda vacío' : ' y queda ' . $new ) : $new;
 		}
 		if ( ! ( $plan['before'][ $key ] ?? array() ) ) {
