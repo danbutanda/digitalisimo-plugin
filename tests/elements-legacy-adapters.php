@@ -454,6 +454,22 @@ namespace {
 	if ( ! class_exists( '\Elementor\Controls_Manager' ) ) {
 		eval( 'namespace Elementor; class Controls_Manager { const TAB_STYLE = "style"; }' ); // phpcs:ignore
 	}
+	function digi_group_parts( $group ) {
+		$parts = array( 'typography' => array( 'typography', 'font_family', 'font_size', 'font_weight' ), 'border' => array( 'border', 'width', 'color' ), 'background' => array( 'background', 'color', 'image' ) );
+		return $parts[ $group ] ?? array( str_replace( '-', '_', $group ) );
+	}
+	if ( ! class_exists( '\Elementor\Plugin' ) ) {
+		eval( 'namespace Elementor; class Plugin { public static $instance; public $controls_manager; }' ); // phpcs:ignore
+	}
+	class Digi_Groups {
+		public function get_control_groups( $group ) { return new Digi_Group( $group ); }
+	}
+	class Digi_Group {
+		private $group;
+		public function __construct( $group ) { $this->group = $group; }
+		public function get_fields() { return array_fill_keys( digi_group_parts( $this->group ), array() ); }
+	}
+	\Elementor\Plugin::$instance = (object) array( 'controls_manager' => new Digi_Groups() );
 	class Digi_Stack_Base {
 		public $keys = array();
 		public $twice = array();
@@ -464,8 +480,7 @@ namespace {
 		public function add_control( $name, $args ) { $this->put( $name ); }
 		public function add_responsive_control( $name, $args ) { foreach ( array( '', '_tablet', '_mobile' ) as $screen ) { $this->put( $name . $screen ); } }
 		public function add_group_control( $group, $args ) {
-			$parts = array( 'typography' => array( 'typography', 'font_family', 'font_size', 'font_weight' ), 'border' => array( 'border', 'width', 'color' ), 'background' => array( 'background', 'color', 'image' ) );
-			foreach ( $parts[ $group ] ?? array( str_replace( '-', '_', $group ) ) as $part ) { $this->put( $args['name'] . '_' . $part ); }
+			foreach ( array_diff( digi_group_parts( $group ), (array) ( $args['exclude'] ?? array() ) ) as $part ) { $this->put( $args['name'] . '_' . $part ); }
 		}
 		protected function register_controls(): void {}
 	}
@@ -476,6 +491,14 @@ namespace {
 		$class = 'Digi_Stack_' . $n;
 		$twice = ( new $class() )->run();
 		check_adapter( ! $twice, 'Estilos registrados dos veces en ' . $id . ': ' . implode( ', ', array_slice( $twice, 0, 5 ) ) );
+		// Y ninguno se pierde por parecerse a otro: cada estilo del mapa quedó, entero.
+		$keys = ( function ( $class ) { $one = new $class(); $one->run(); return $one->keys; } )( $class );
+		foreach ( Translator::styles( $id ) as $control ) {
+			foreach ( isset( $control['group'] ) ? array_diff( digi_group_parts( $control['group'] ), (array) ( $control['exclude'] ?? array() ) ) : array( '' ) as $part ) {
+				$key = $control['name'] . ( '' !== $part ? '_' . $part : '' );
+				check_adapter( isset( $keys[ $key ] ), 'Falta el estilo ' . $key . ' en ' . $id . '.' );
+			}
+		}
 	}
 
 	echo 'DIGITALÍSIMO Elements: adaptadores de Element Pack (' . count( $ids ) . ") validados.\n";

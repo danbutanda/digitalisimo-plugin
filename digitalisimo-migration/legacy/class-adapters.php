@@ -68,6 +68,7 @@ trait Legacy_Adapter {
 		// Se pone al día con lo que se va registrando: un mapa puede traer dos veces un nombre, o uno que un grupo ya creó. Se
 		// queda el primero, que es lo que hace el constructor (y además deja un aviso en el registro de errores).
 		$existing = array_keys( (array) $this->get_controls() );
+		$first    = $existing;
 		$this->start_controls_section( 'digitalisimo_legacy_style', array(
 			'label' => 'Estilo heredado',
 			'tab'   => \Elementor\Controls_Manager::TAB_STYLE,
@@ -79,8 +80,8 @@ trait Legacy_Adapter {
 			}
 			$label = ucfirst( str_replace( '_', ' ', $name ) );
 			if ( isset( $control['group'] ) ) {
-				// Un grupo sólo choca con controles que comparten su prefijo, no con uno de igual nombre.
-				foreach ( $existing as $key ) {
+				// Un grupo sólo choca con controles del widget propio que comparten su prefijo, no con uno de igual nombre.
+				foreach ( $first as $key ) {
 					if ( 0 === strpos( $key, $name . '_' ) ) {
 						continue 2;
 					}
@@ -90,6 +91,26 @@ trait Legacy_Adapter {
 					if ( isset( $control[ $key ] ) ) {
 						$args[ $key ] = $control[ $key ];
 					}
+				}
+				// Con lo que puso esta misma vuelta se compara por el nombre exacto de cada control que crearía el grupo: un ajuste
+				// suelto con ese prefijo (`campo_border_radius`) no quita el borde entero.
+				$taken = array();
+				$free  = 0;
+				foreach ( $this->group_fields( (string) $control['group'] ) as $field ) {
+					if ( in_array( $field, (array) ( $args['exclude'] ?? array() ), true ) ) {
+						continue;
+					}
+					if ( in_array( $name . '_' . $field, $existing, true ) ) {
+						$taken[] = $field;
+					} else {
+						++$free;
+					}
+				}
+				if ( $taken && ! $free ) {
+					continue;
+				}
+				if ( $taken ) {
+					$args['exclude'] = array_merge( (array) ( $args['exclude'] ?? array() ), $taken );
 				}
 				$this->add_group_control( $control['group'], $args );
 				$existing = array_keys( (array) $this->get_controls() );
@@ -112,6 +133,13 @@ trait Legacy_Adapter {
 			}
 		}
 		$this->end_controls_section();
+	}
+
+	/** Los controles que crea un grupo del constructor, sin su prefijo. */
+	private function group_fields( string $group ): array {
+		$plugin = class_exists( '\Elementor\Plugin' ) ? \Elementor\Plugin::$instance : null;
+		$object = $plugin && isset( $plugin->controls_manager ) && method_exists( $plugin->controls_manager, 'get_control_groups' ) ? $plugin->controls_manager->get_control_groups( $group ) : null;
+		return is_object( $object ) && method_exists( $object, 'get_fields' ) ? array_map( 'strval', array_keys( (array) $object->get_fields() ) ) : array();
 	}
 }
 
