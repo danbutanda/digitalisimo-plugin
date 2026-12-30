@@ -1515,6 +1515,9 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		return $why;
 	}
 
+	/** Los espacios de nombres del constructor y los nuestros. */
+	const OWN_SPACES = array( 'Elementor\\Core\\', 'Elementor\\Modules\\', 'Elementor\\Includes\\', 'ElementorPro\\Modules\\', 'Digitalisimo\\Elements\\', 'Digitalisimo\\Store\\' );
+
 	/** Las etiquetas dinámicas que no son del constructor ni nuestras. @return string[] */
 	private static function foreign_tags( array $settings ) {
 		$plugin = self::plugin();
@@ -1526,7 +1529,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 				if ( $parts ) {
 					$info  = $tags ? $tags->get_tag_info( $parts['name'] ) : null;
 					$class = ltrim( (string) ( $info['class'] ?? '' ), '\\' );
-					if ( ! preg_match( '/^(Elementor|ElementorPro|Digitalisimo)\\\\/', $class ) ) {
+					if ( ! array_filter( self::OWN_SPACES, function ( $space ) use ( $class ) { return 0 === strpos( $class, $space ); } ) ) {
 						$out[] = $parts['name'];
 					}
 				} elseif ( is_array( $one ) ) {
