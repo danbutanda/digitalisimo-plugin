@@ -388,7 +388,7 @@ if ( modes.includes( 'barrido' ) ) {
 			row.fail = 'al pintarse revienta: ' + boom[ 1 ];
 		} else if ( at < 0 ) {
 			// El constructor no pinta ni la caja de una pieza que no saca nada. ¿La herramienta lo había avisado?
-			const told = ( row.avisos || [] ).concat( row.necesita || [] ).some( ( a ) => /sale vacío|Sin eso sale vacío|puede salir vacío/.test( a ) );
+			const told = ( row.avisos || [] ).concat( row.necesita || [] ).some( ( a ) => /sale vacío|Sin eso sale vacío|puede salir vacío|No lo probé antes/.test( a ) );
 			row.fail = `no pinta nada en la página pública (${ told ? 'la herramienta lo avisó' : 'SIN aviso de la herramienta' }; recién puesta: ${ row.de_fabrica || '?' })`;
 		} else if ( /<b>(Fatal error|Warning|Notice|Deprecated)<\/b>:/.test( html ) ) {
 			row.fail = 'la página pública muestra un error de PHP';
