@@ -65,6 +65,8 @@ trait Legacy_Adapter {
 		if ( ! $styles ) {
 			return;
 		}
+		// Se pone al día con lo que se va registrando: un mapa puede traer dos veces un nombre, o uno que un grupo ya creó. Se
+		// queda el primero, que es lo que hace el constructor (y además deja un aviso en el registro de errores).
 		$existing = array_keys( (array) $this->get_controls() );
 		$this->start_controls_section( 'digitalisimo_legacy_style', array(
 			'label' => 'Estilo heredado',
@@ -90,7 +92,12 @@ trait Legacy_Adapter {
 					}
 				}
 				$this->add_group_control( $control['group'], $args );
+				$existing = array_keys( (array) $this->get_controls() );
 				continue;
+			}
+			$existing[] = $name;
+			if ( ! empty( $control['responsive'] ) ) {
+				array_push( $existing, $name . '_tablet', $name . '_mobile' );
 			}
 			$args = array( 'label' => $label, 'type' => $control['type'], 'selectors' => $control['selectors'] );
 			foreach ( array( 'default', 'desktop_default', 'tablet_default', 'mobile_default', 'selectors_dictionary', 'condition', 'size_units', 'options' ) as $key ) {

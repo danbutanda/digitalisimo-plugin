@@ -449,5 +449,34 @@ namespace {
 	$json = wp_json_encode( array( $converted['settings'], $accordion, $products ) );
 	check_adapter( ! preg_match( '/"(ep_|element_pack_|bdt_|_digitalisimo_legacy)|"widgetType":"bdt-(accordion|wc)/', $json ) && ! $Native::is_legacy( $accordion ) && $Native::is_legacy( $converted['elements'][2] ), 'Tras convertir no queda ningún identificador heredado salvo el widget sin mapa.' );
 
+	// Los estilos heredados de cada adaptador se registran una sola vez: un nombre repetido (en su mapa, o porque un grupo ya
+	// lo creó) dejaba un aviso de PHP por página en el registro de errores (barrido de widgets del 2026-12-29).
+	if ( ! class_exists( '\Elementor\Controls_Manager' ) ) {
+		eval( 'namespace Elementor; class Controls_Manager { const TAB_STYLE = "style"; }' ); // phpcs:ignore
+	}
+	class Digi_Stack_Base {
+		public $keys = array();
+		public $twice = array();
+		public function get_controls() { return $this->keys; }
+		private function put( $key ) { if ( isset( $this->keys[ $key ] ) ) { $this->twice[] = $key; } $this->keys[ $key ] = array(); }
+		public function start_controls_section( $name, $args ) {}
+		public function end_controls_section() {}
+		public function add_control( $name, $args ) { $this->put( $name ); }
+		public function add_responsive_control( $name, $args ) { foreach ( array( '', '_tablet', '_mobile' ) as $screen ) { $this->put( $name . $screen ); } }
+		public function add_group_control( $group, $args ) {
+			$parts = array( 'typography' => array( 'typography', 'font_family', 'font_size', 'font_weight' ), 'border' => array( 'border', 'width', 'color' ), 'background' => array( 'background', 'color', 'image' ) );
+			foreach ( $parts[ $group ] ?? array( str_replace( '-', '_', $group ) ) as $part ) { $this->put( $args['name'] . '_' . $part ); }
+		}
+		protected function register_controls(): void {}
+	}
+	require_once __DIR__ . '/../digitalisimo-migration/legacy/class-adapters.php';
+	foreach ( $ids as $n => $id ) {
+		if ( ! Translator::styles( $id ) ) { continue; }
+		eval( 'class Digi_Stack_' . $n . ' extends Digi_Stack_Base { use \\Digitalisimo\\Elements\\Legacy\\Legacy_Adapter; const LEGACY_ID = "' . $id . '"; public function run() { $this->register_controls(); return $this->twice; } }' ); // phpcs:ignore
+		$class = 'Digi_Stack_' . $n;
+		$twice = ( new $class() )->run();
+		check_adapter( ! $twice, 'Estilos registrados dos veces en ' . $id . ': ' . implode( ', ', array_slice( $twice, 0, 5 ) ) );
+	}
+
 	echo 'DIGITALÍSIMO Elements: adaptadores de Element Pack (' . count( $ids ) . ") validados.\n";
 }
