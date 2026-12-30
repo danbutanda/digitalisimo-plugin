@@ -1269,7 +1269,9 @@ variable. Ahora:
   109 000 caracteres las de siempre, 128 000 con las de diseño y 167 000 con todos los grupos a pedido dentro; antes los
   pesos de la prueba eran 70 000 y no avisaban): un turno de 8 pasos queda en unos 81 200 tokens (18 800 de holgura);
   uno de 16 con 42 lecturas grandes, en 89 000 (11 000); y el peor caso, ese mismo turno en una conversación que ya
-  cargó TODOS los grupos, en 93 600 (6 400).
+  cargó TODOS los grupos, en 93 600 (6 400). Vuelto a medir el 2026-12-29 con los grupos de contenido y de administración
+  (177 000 caracteres de herramientas con todos; en multisitio, unos 3 000 más): ese peor caso dejaba sólo 2 800 tokens. Ahora,
+  si con el margen tampoco cabe, los resultados viejos del turno quedan en su pura marca (`BARE_BYTES`): 93 700 (6 300).
 - **Conversaciones viejas**: las llamadas a herramientas que ya no se ofrecen (las de WooCommerce, `core/…`, las de
   diseño) siguen en el historial; Anthropic las acepta sin declararlas (comprobado con el endpoint gratuito de conteo,
   que valida la forma), así que no se tocan.

@@ -39,6 +39,8 @@ final class Digitalisimo_AI_Assistant_History {
 	const LAST_STEP_MARGIN  = 0.15;
 	/** Lo que queda de un resultado viejo del turno en curso cuando el turno entero no cabe ni compactado (bytes). */
 	const STUB_BYTES        = 500;
+	/** Y si ni así cabe bajo el escalón de precio (todos los grupos a pedido y decenas de lecturas): sólo su marca (bytes). */
+	const BARE_BYTES        = 120;
 	/**
 	 * Tope de cada resultado de herramienta de un turno anterior al modelo (bytes; docs/ASSISTANT.md, «Contexto»): ya
 	 * cumplió su papel y, si hace falta otra vez, se vuelve a consultar. Filtro `digitalisimo_ai_assistant_old_result_bytes`
@@ -633,6 +635,16 @@ final class Digitalisimo_AI_Assistant_History {
 			// mismo paso), los resultados del último paso se reparten lo que queda, recortados con su marca y nunca por
 			// debajo de LAST_STEP_BYTES.
 			$hard = $budget + (int) ( self::LAST_STEP_MARGIN * ( $budget + max( 0, (int) $fixed ) ) );
+			foreach ( $messages as $i => $m ) {
+				if ( $total <= $hard || $i >= $latest ) {
+					break;
+				}
+				if ( 'tool' === $m['role'] ) {
+					$before                    = strlen( (string) wp_json_encode( $m ) );
+					$messages[ $i ]['content'] = self::compact( $m['content'], self::BARE_BYTES );
+					$total                    -= $before - strlen( (string) wp_json_encode( $messages[ $i ] ) );
+				}
+			}
 			if ( $total > $hard ) {
 				$tools = array();
 				foreach ( $messages as $i => $m ) {

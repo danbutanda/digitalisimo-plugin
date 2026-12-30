@@ -835,6 +835,8 @@ function digi_pw_content( $name, array $controls, $image ) {
 		'bdt-qrcode'        => array( 'text' => 'https://example.com' ),
 		'bdt-video-player'  => array( 'source' => 'media', 'video' => array( 'id' => (int) get_option( 'digi_pw_mp4' ) ) ),
 		'bdt-video-gallery' => array( 'source' => 'media', 'video' => array( 'id' => (int) get_option( 'digi_pw_mp4' ) ) ),
+		'taxonomy-filter'               => array( 'selected_element' => 'pwl0001', 'taxonomy' => 'category' ),
+		'digitalisimo-taxonomy-filter'  => array( 'selected_element' => 'pwl0001', 'taxonomy' => 'category' ),
 		'digitalisimo-loop-meta-filter' => array( 'selected_element' => 'pwl0001', 'meta_key' => '__custom', 'meta_key_custom' => 'dificultad', 'options' => array( array( 'value' => 'facil', 'label' => 'Fácil' ) ) ),
 		'digitalisimo-store-onepage'    => array( 'products' => array( (string) get_option( 'digi_pw_product' ) ) ),
 		'wp-widget-media_image'         => array( 'wp' => array( 'attachment_id' => $image, 'url' => $media, 'size' => 'full' ) ),
