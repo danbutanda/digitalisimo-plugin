@@ -641,4 +641,29 @@ check( 'heading' === ( $rows['tt00001']['widget'] ?? '' ) && ! isset( $rows['tt0
 $r = wp_get_ability( $TOOL )->execute( array( 'action' => 'read', 'post_id' => $plantilla ) );
 check( is_array( $r ) && 'gl00001' === ( $r['widgets'][0]['element_id'] ?? '' ), 'K-G: en su plantilla, el contenido sí se lee (y se cambia) con esta herramienta: ' . t_json( $r ) );
 
+/* ---------------- K15: con cambios del constructor sin publicar en esa página ---------------- */
+// Las herramientas del constructor dejan lo suyo en el autoguardado; ésta escribe en la página. Al publicar aquéllos, lo de
+// ésta se regresaba en silencio.
+class K_DB extends Fake_DB {
+	public $auto = array();
+	public function esc_like( $t ) { return $t; }
+	public function get_col( $q ) { return false !== strpos( $q[0], 'a.post_author = %d' ) ? $this->auto : array(); }
+}
+$k_was = $GLOBALS['wpdb'];
+$GLOBALS['wpdb'] = new K_DB();
+$k_doc = k_doc( '', 'Con pendientes', array( k_w( 'p100001', 'heading', array( 'title' => 'Uno' ) ) ) );
+$k_in  = array( 'action' => 'update', 'post_id' => $k_doc, 'element_id' => 'p100001', 'changes' => array( array( 'key' => 'title', 'value' => 'Dos' ) ) );
+$GLOBALS['wpdb']->auto = array( 99001 );
+$GLOBALS['meta'][99001]['_elementor_data'] = str_replace( 'Uno', 'Pendiente', get_post_meta( $k_doc, '_elementor_data', true ) );
+$k_raw = get_post_meta( $k_doc, '_elementor_data', true );
+$r     = wp_get_ability( $TOOL )->execute( $k_in );
+check( is_wp_error( $r ) && 409 === $r->get_error_data()['status'] && false !== strpos( $r->get_error_message(), 'page-widgets' ) && $k_raw === get_post_meta( $k_doc, '_elementor_data', true ), 'K15: no escribe en la página, dice por qué (también por el MCP) y con cuál sí: ' . ( is_wp_error( $r ) ? $r->get_error_message() : t_json( $r ) ) );
+$GLOBALS['meta'][99001]['_elementor_data'] = $k_raw;
+$r     = wp_get_ability( $TOOL )->execute( $k_in );
+check( is_array( $r ) && ! empty( $r['ok'] ), 'K15: un autoguardado igual a la página no estorba' );
+$GLOBALS['meta'][99001]['_elementor_data'] = str_replace( 'Uno', 'Pendiente', $k_raw );
+$z     = Digitalisimo_AI_Classic_Content::execute( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) );
+check( is_wp_error( $z ) && false !== strpos( get_post_meta( $k_doc, '_elementor_data', true ), 'Dos' ), 'K15: ni deshace encima de lo pendiente' );
+$GLOBALS['wpdb'] = $k_was;
+
 echo "OK: $checks comprobaciones\n";

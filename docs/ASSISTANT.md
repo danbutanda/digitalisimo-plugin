@@ -1630,6 +1630,27 @@ poner ni configurar. Diseño (esta sección se escribió antes de programar; lo 
 - **Por qué sale vacío**: si el pintado en seco no saca nada, se dice lo que el propio widget le explica a quien lo edita
   («Elige el Loop Grid que filtra este widget»), no sólo que está vacío (`own_words()`).
 - **Se compara la página entera**: si al guardar el constructor acomodó otra pieza además de la pedida, el resultado lo dice.
+- **Segunda revisión** (2026-12-29, con WordPress 7.2 real). El barrido iba por el MCP y no vio que por el chat no se hacía
+  nada: `plan_seal` no estaba en el esquema cerrado y WordPress rechazaba el cambio después del sí. Ahora está declarada (y
+  oculta al modelo), los dobles de las pruebas validan el esquema como WordPress y `MODE=chat` recorre el camino de la
+  persona. Lo demás que quedó:
+  - **Guardar**: con el candado puesto se relee de la base (`Change_Tool::reread_post()`, también en `classic-content` y
+    `dynamic-list`). Un error no quiere decir que no se escribió: se lee qué quedó (`settle()`), se devuelve lo de antes si
+    quedó a medias y la copia para deshacer sólo se borra si la página está como estaba. Junto al contenido de una pestaña
+    no se pone nada: el constructor lo tiraba, con todo y la pieza que se movía.
+  - **Antes del sí no corre nada**: ni códigos cortos ni etiquetas de otro complemento ni widgets que piden algo a otro
+    sitio se pintan de prueba (se dice); lo demás se pinta como visitante, sin red, sin correo y sin códigos cortos ajenos.
+    Los códigos cortos y las etiquetas dinámicas, también dentro de textos y listas, piden casilla y segundo paso, y la
+    tarjeta los nombra. Una etiqueta escrita como texto se comprueba igual que la otra forma.
+  - **Lo de otros**: sin permiso de HTML libre, guardar limpiaría la página entera; se simula antes y, si se llevaría algo
+    de otra pieza, no se hace. Se dice si otra persona tiene cambios sin publicar en esa página. `classic-content` (que
+    escribe a la vista de todos) se niega mientras haya cambios propios sin publicar, y `publish-document` ya no publica un
+    autoguardado más viejo que la página: queda en su historial.
+  - **Listas y textos**: se comparan elemento por elemento (quién entra, sale y cambia, con su nombre; casilla si se
+    quitan), se leen enteros por partes, de los que no cambian basta su `_id`, y un valor recortado se rechaza. Sin `_id` se
+    emparejan por nombre; si cambia la cantidad y no se sabe cuál es cuál, se pide.
+  - **Claves**: las vivas no van al registro de deshacer (deshacer deja la de ahora y lo dice) y la dirección de un webhook
+    se da sin su secreto. Quitar a dónde llegan los mensajes de un formulario lleva casilla.
 - **Sin tocar Elements**: todo está en IA Tools (`class-digitalisimo-ai-page-widgets.php` y
   `class-digitalisimo-ai-widget-schema.php`); el núcleo vendorizado se usa por sus funciones públicas.
 - **Fuera de esta tanda**: los 22 widgets atómicos siguen por las herramientas del constructor; contenedores y
@@ -1656,7 +1677,7 @@ Migración (`Legacy_Adapter`). De los que el editor ofrece en su panel pasan 247
 antes de unir los grupos de contenido y de administración; 66, los que dependían de un arreglo entre ellos, se repitieron
 después de unir el de contenido (44) o los dos (25).
 
-Pruebas: `tests/ia-assistant-widgets-pagina.php` (W1–W20, con un constructor simulado en
+Pruebas: `tests/ia-assistant-widgets-pagina.php` (W1–W30, con un constructor simulado en
 `tests/ia-assistant-agent/elementor-widgets.php`; el nombre `ia-assistant-widgets.php` ya era de las barras laterales
 del tema) y, con WordPress, el constructor y WooCommerce de verdad, `tests/playground/ia-page-widgets.sh`.
 

@@ -258,6 +258,18 @@ $quoted = Digitalisimo_AI_Assistant_Tools::as_data( 'demo/x', array( 'status' =>
 $small  = Digitalisimo_AI_Assistant_History::compact( $quoted, 1500 );
 check( strlen( $small ) <= 1500 && is_array( json_decode( $small, true ) ), 'C8: un resultado lleno de comillas recortado a 1 500 bytes mide ' . strlen( $small ) . ' (JSON válido)' );
 
+// Con qué se sigue trabajando y con qué se deshace no se pierde por mucho que se recorte (dos veces seguidas).
+$done = Digitalisimo_AI_Assistant_Tools::as_data( 'demo/x', array( 'status' => 'ok', 'data' => array( 'ok' => true, 'donde' => str_repeat( 'la página «Inicio» ', 90 ), 'change_id' => '9f3a0c1122334455', 'element_id' => 'abc1234' ) ) );
+$bare = Digitalisimo_AI_Assistant_History::compact( Digitalisimo_AI_Assistant_History::compact( $done, 500 ), Digitalisimo_AI_Assistant_History::BARE_BYTES );
+check( array( 'change_id' => '9f3a0c1122334455', 'element_id' => 'abc1234' ) === ( json_decode( $bare, true )['ids'] ?? null ), 'C8: el resultado de un cambio conserva element_id y change_id aun en su pura marca: ' . $bare );
+$list = array( array( 'role' => 'user', 'text' => 'arma la página' ) );
+for ( $i = 0; $i < 12; $i++ ) {
+	$list[] = array( 'role' => 'assistant', 'text' => '', 'calls' => array( array( 'id' => 't' . $i, 'ability' => 'digitalisimo-seo/big', 'input' => array( 'n' => $i ) ) ) );
+	$list[] = array( 'role' => 'tool', 'call' => 't' . $i, 'ability' => 'digitalisimo-seo/big', 'content' => $i ? Digitalisimo_AI_Assistant_Tools::as_data( 'demo/x', array( 'status' => 'ok', 'data' => str_repeat( 'dato ', 1900 ) ) ) : $done );
+}
+$out = array_values( array_filter( Digitalisimo_AI_Assistant_History::for_model( array( 'messages' => $list ), Digitalisimo_AI_Assistant_Tools::catalog(), array( 'provider' => 'anthropic', 'model' => 'claude-haiku-5-5' ), 60000 ), function ( $m ) { return 'tool' === $m['role']; } ) );
+check( $done === $out[0]['content'] && strlen( $out[1]['content'] ) < 1600, 'C8: se recortan primero las lecturas, que se pueden repetir; el resultado del cambio, entero (' . strlen( $out[0]['content'] ) . ' y ' . strlen( $out[1]['content'] ) . ' bytes)' );
+
 /* ---------------- C9: «plugin» no llega a la persona ---------------- */
 $T = 'Digitalisimo_AI_Assistant_Tools';
 check( 'Skydropx: el complemento está instalado. Complementos al día.' === $T::plain_words( 'Skydropx: el plugin está instalado. Plugins al día.' ), 'C9: «plugin» se dice «complemento» (corrida real de Haiku 5.5 con «el plugin está instalado»)' );
