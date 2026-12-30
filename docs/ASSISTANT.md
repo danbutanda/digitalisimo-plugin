@@ -1636,6 +1636,26 @@ poner ni configurar. Diseño (esta sección se escribió antes de programar; lo 
   secciones como piezas (se crean sólo como envoltorio de un widget); insertar un widget global existente en otra
   página; el grupo `seo` a pedido (liberaría otros 21 000 caracteres en todos los sitios).
 
+**Barrido real** (2026-12-29, WordPress 7.2, el constructor y WooCommerce 11.2.1, página con contenedores): de 553 widgets
+registrados, 22 son atómicos y 4 no son piezas; se probaron los 527 restantes, cada uno de punta a punta (esquema entero,
+agregar, deshacer idéntico, un ajuste de cada tipo de control, duplicar, mover, quitar y verlo como visitante).
+
+| Resultado | Widgets |
+|---|---|
+| Pasan todo | 455 |
+| … se ven en una página corriente / sólo con su contenido o en su lugar (ficha, pedido, archivo…) / sale su caja, lo de dentro lo pone JavaScript o un servicio | 345 / 104 / 6 |
+| No se ponen y se dice por qué: les falta su complemento (62) o son copias de un widget global (2) | 64 |
+| La herramienta hace todo bien, pero no se vieron en el ensayo, y lo avisa: tres piden encender un módulo de la Tienda; uno, un atributo de muestras; la galería de WordPress, sin aclarar | 5 |
+| Dejan un aviso de PHP con la depuración encendida | 3 |
+
+Lo que falta de esos tres: `author-box` y su heredado leen `author_avatar.id` sin comprobar que exista
+(`modules/theme-elements/widgets/author-box.php`, en Elements), y `bdt-post-gallery` registra dos veces los estilos de su
+paginación. Además, `digitalisimo-post-content` y `digitalisimo-woo-product-content` en una página corriente salen vacíos y la
+herramienta no lo avisa. Los demás avisos de ese tipo (nueve heredados) eran una sola causa y se corrigieron en DIGITALÍSIMO
+Migración (`Legacy_Adapter`). De los que el editor ofrece en su panel pasan 247 de 252. 461 se barrieron
+antes de unir los grupos de contenido y de administración; 66, los que dependían de un arreglo entre ellos, se repitieron
+después de unir el de contenido (44) o los dos (25).
+
 Pruebas: `tests/ia-assistant-widgets-pagina.php` (W1–W20, con un constructor simulado en
 `tests/ia-assistant-agent/elementor-widgets.php`; el nombre `ia-assistant-widgets.php` ya era de las barras laterales
 del tema) y, con WordPress, el constructor y WooCommerce de verdad, `tests/playground/ia-page-widgets.sh`.
