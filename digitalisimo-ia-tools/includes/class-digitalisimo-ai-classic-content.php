@@ -389,6 +389,9 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 		if ( '' !== $lock ) {
 			return self::error( 'locked', $lock . ' tiene abierto ' . self::where( $post ) . ' en el editor ahora: no lo cambio para no pisar lo que está haciendo. Inténtalo cuando lo cierre.', 409 );
 		}
+		if ( self::own_pending( $post->ID ) ) {
+			return self::error( 'pending', self::PENDING_OWN, 409 );
+		}
 		$id = self::element_id( $input['element_id'] ?? '' );
 		if ( '' === $id ) {
 			return self::error( 'missing_element', 'Falta element_id: el widget que se cambia (lo da action read con post_id).' );
@@ -1062,6 +1065,9 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 		if ( '' !== $lock ) {
 			return self::error( 'locked', $lock . ' tiene abierto ' . self::where( $post ) . ' en el editor ahora: inténtalo cuando lo cierre.', 409 );
 		}
+		if ( self::own_pending( $post->ID ) ) {
+			return self::error( 'pending', self::PENDING_OWN, 409 );
+		}
 		$el = self::find_unique( self::data( $post->ID ), (string) $entry['element'] );
 		if ( is_wp_error( $el ) ) {
 			return self::error( 'gone', 'Ese widget ya no está en ' . (string) $entry['where'] . '.', 409 );
@@ -1088,6 +1094,9 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 		return $out;
 	}
 
+	/** Esta herramienta escribe en la página, a la vista de todos; las del constructor, en el autoguardado. */
+	const PENDING_OWN = 'Esa página tiene cambios tuyos guardados sin publicar, y esto se vería enseguida: al publicar aquéllos se regresaría a como estaba. No cambié nada. Haz este mismo cambio con digitalisimo-ia/page-widgets (action configure), que lo deja junto con los otros, o publica primero los pendientes (elementor/publish-document).';
+
 	/** @var bool ¿La última escritura llegó a guardar el diseño? */
 	private static $wrote = false;
 
@@ -1104,6 +1113,11 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 			return self::error( 'busy', 'Hay otro cambio en curso en ese documento. Inténtalo en un momento.', 409 );
 		}
 		try {
+			// Con el candado puesto: lo que se leyó antes de tenerlo pudo cambiar.
+			self::reread_post( $post_id );
+			if ( self::own_pending( $post_id ) ) {
+				return self::error( 'pending', self::PENDING_OWN, 409 );
+			}
 			$want = self::target( $post_id, $element, $records, $from, $to );
 			if ( is_wp_error( $want ) ) {
 				return $want;
@@ -1204,13 +1218,14 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 	 * sí, y en el CSS, el JS o una dirección cualquier cambio (ver same_text()). `code`: las etiquetas o atributos que de
 	 * verdad desaparecerían; `other`: los widgets que cambiarían de otra forma.
 	 *
-	 * @return array{code: string[], other: string[]}
+	 * @param string[] $mine Las piezas del propio cambio: lo que pierdan va aparte, en `mine`.
+	 * @return array{code: string[], other: string[], mine: string[]}
 	 */
-	private static function lost( array $before, array $after ) {
-		$out = array( 'code' => array(), 'other' => array() );
+	public static function lost( array $before, array $after, array $mine_ids = array() ) {
+		$out = array( 'code' => array(), 'other' => array(), 'mine' => array() );
 		self::walk(
 			$before,
-			function ( array $el ) use ( $after, &$out ) {
+			function ( array $el ) use ( $after, $mine_ids, &$out ) {
 				// El elemento entero (settings, styles u otra propiedad suya) menos sus hijos, que se comparan por su cuenta.
 				$now  = self::find( $after, (string) ( $el['id'] ?? '' ) );
 				$mine = $el;
@@ -1220,14 +1235,16 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 					return;
 				}
 				$gone = self::vanished( $mine, $then );
-				if ( $gone ) {
+				if ( in_array( (string) ( $el['id'] ?? '' ), $mine_ids, true ) ) {
+					$out['mine'] = array_merge( $out['mine'], $gone ? $gone : array( self::clip( (string) ( $el['widgetType'] ?? $el['elType'] ?? '' ), 40 ) ) );
+				} elseif ( $gone ) {
 					$out['code'] = array_merge( $out['code'], $gone );
 				} else {
 					$out['other'][] = 'el widget ' . self::clip( (string) ( $el['widgetType'] ?? $el['elType'] ?? '' ), 40 );
 				}
 			}
 		);
-		return array( 'code' => array_values( array_unique( $out['code'] ) ), 'other' => array_values( array_unique( $out['other'] ) ) );
+		return array( 'code' => array_values( array_unique( $out['code'] ) ), 'other' => array_values( array_unique( $out['other'] ) ), 'mine' => array_values( array_unique( $out['mine'] ) ) );
 	}
 
 	/**

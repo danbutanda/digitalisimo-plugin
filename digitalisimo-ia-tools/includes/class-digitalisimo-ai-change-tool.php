@@ -292,6 +292,69 @@ abstract class Digitalisimo_AI_Change_Tool {
 		return count( $rows );
 	}
 
+	/**
+	 * La próxima lectura de una página sale de la base: la página, sus autoguardados y lo que el constructor ya tenía
+	 * abierto de ella. Se llama con el candado puesto: lo que esta petición leyó antes de tenerlo pudo cambiar, y volver a
+	 * guardarlo borraba lo de otro.
+	 */
+	public static function reread_post( $post_id ) {
+		$post_id = (int) $post_id;
+		$ids     = array( $post_id );
+		if ( isset( $GLOBALS['wpdb'] ) && method_exists( $GLOBALS['wpdb'], 'get_col' ) && method_exists( $GLOBALS['wpdb'], 'esc_like' ) ) {
+			$db  = $GLOBALS['wpdb'];
+			$ids = array_merge( $ids, array_map( 'intval', (array) $db->get_col( $db->prepare( "SELECT ID FROM {$db->posts} WHERE post_parent = %d AND post_type = 'revision' AND post_name LIKE %s", $post_id, $db->esc_like( $post_id . '-autosave' ) . '%' ) ) ) ); // phpcs:ignore WordPress.DB
+		}
+		if ( function_exists( 'wp_cache_delete' ) ) {
+			foreach ( $ids as $id ) {
+				wp_cache_delete( $id, 'posts' );
+				wp_cache_delete( $id, 'post_meta' );
+			}
+		}
+		$plugin = class_exists( '\Elementor\Plugin' ) ? \Elementor\Plugin::$instance : null;
+		if ( $plugin && isset( $plugin->documents ) && is_object( $plugin->documents ) && method_exists( $plugin->documents, 'get' ) ) {
+			$plugin->documents->get( $post_id, false );
+		}
+	}
+
+	/**
+	 * ¿Tiene esta persona cambios suyos del constructor sin publicar en esa página? (su autoguardado, más nuevo que la
+	 * página y con otro diseño). Lo que se escriba directo en la página se perdería al publicarlos.
+	 */
+	public static function own_pending( $post_id ) {
+		if ( ! isset( $GLOBALS['wpdb'] ) || ! method_exists( $GLOBALS['wpdb'], 'get_col' ) || ! method_exists( $GLOBALS['wpdb'], 'esc_like' ) ) {
+			return false;
+		}
+		$db  = $GLOBALS['wpdb'];
+		$ids = (array) $db->get_col( $db->prepare( "SELECT a.ID FROM {$db->posts} a INNER JOIN {$db->posts} p ON p.ID = a.post_parent WHERE a.post_parent = %d AND a.post_type = 'revision' AND a.post_name LIKE %s AND a.post_modified_gmt > p.post_modified_gmt AND a.post_author = %d", (int) $post_id, $db->esc_like( (int) $post_id . '-autosave' ) . '%', (int) get_current_user_id() ) ); // phpcs:ignore WordPress.DB
+		foreach ( $ids as $id ) {
+			$draft = get_post_meta( (int) $id, '_elementor_data', true );
+			if ( $draft && $draft !== get_post_meta( (int) $post_id, '_elementor_data', true ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Quién más tiene cambios suyos sin publicar en esa página, más nuevos que ella: sus nombres. @return string[] */
+	public static function others_pending( $post_id ) {
+		if ( ! isset( $GLOBALS['wpdb'] ) || ! method_exists( $GLOBALS['wpdb'], 'get_col' ) || ! method_exists( $GLOBALS['wpdb'], 'esc_like' ) ) {
+			return array();
+		}
+		$db   = $GLOBALS['wpdb'];
+		$rows = (array) $db->get_col( $db->prepare( "SELECT a.post_author FROM {$db->posts} a INNER JOIN {$db->posts} p ON p.ID = a.post_parent WHERE a.post_parent = %d AND a.post_type = 'revision' AND a.post_name LIKE %s AND a.post_modified_gmt > p.post_modified_gmt AND a.post_author <> %d", (int) $post_id, $db->esc_like( (int) $post_id . '-autosave' ) . '%', (int) get_current_user_id() ) ); // phpcs:ignore WordPress.DB
+		return array_values(
+			array_unique(
+				array_map(
+					function ( $id ) {
+						$who = get_userdata( (int) $id );
+						return $who && '' !== (string) ( $who->display_name ?? '' ) ? self::clip( (string) $who->display_name, 60 ) : 'Otra persona';
+					},
+					$rows
+				)
+			)
+		);
+	}
+
 	/** Toma un candado (Digitalisimo_AI_Assistant_Guard), esperando hasta `$wait` segundos. Su clave, o false. */
 	public static function take_lock( $name, $ttl, $wait = 0 ) {
 		if ( ! class_exists( 'Digitalisimo_AI_Assistant_Guard' ) ) {

@@ -1541,7 +1541,9 @@ namespace {
 	}
 	list( $r, $left ) = $conv( $two, array( 'sections' => array( array( 'section' => 'Repostería' ) ) ) );
 	check( ! is_wp_error( $r ) && 1 === count( $r['secciones'] ) && l_staged( $portada )[1] === $two[1], 'L20: con sections bien escrita se cambia sólo la pedida: ' . $said( $r ) );
+	$GLOBALS['digi_sin_esquema'] = true;
 	list( $r ) = $conv( $two, array( 'sections' => array( 'section' => 'Bollería' ), 'term' => '', 'after' => '', 'title' => null ) );
+	$GLOBALS['digi_sin_esquema'] = false;
 	check( ! is_wp_error( $r ) && 1 === count( $r['secciones'] ) && l_staged( $portada )[0] === $two[0], 'L20: un solo objeto en sections se entiende, y las claves de otra acción que llegan vacías no estorban: ' . $said( $r ) );
 	// (5) Los sinónimos obvios en español se aceptan.
 	list( $r ) = $conv( $two, array( 'sections' => array( array( 'section' => 'Repostería', 'layout' => 'Lista', 'count' => 2, 'show' => array( 'Foto', 'fecha', 'resumen' ) ) ) ) );

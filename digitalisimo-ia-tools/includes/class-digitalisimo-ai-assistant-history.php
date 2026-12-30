@@ -335,6 +335,15 @@ final class Digitalisimo_AI_Assistant_History {
 			}
 			$data = array_key_exists( 'datos', $decoded ) ? ( is_string( $decoded['datos'] ) ? $decoded['datos'] : (string) wp_json_encode( $decoded['datos'], $flags ) ) : '';
 		}
+		// Con qué se sigue trabajando y con qué se deshace: esos ids no se pierden por mucho que se recorte.
+		foreach ( is_array( $decoded ) && is_array( $decoded['datos'] ?? null ) ? array( 'change_id', 'element_id', 'post_id', 'section_id' ) : array() as $key ) {
+			if ( isset( $decoded['datos'][ $key ] ) && is_scalar( $decoded['datos'][ $key ] ) ) {
+				$payload['ids'][ $key ] = $decoded['datos'][ $key ];
+			}
+		}
+		if ( isset( $decoded['ids'] ) && is_array( $decoded['ids'] ) ) {
+			$payload['ids'] = $decoded['ids'];
+		}
 		$length               = function_exists( 'mb_strlen' ) ? mb_strlen( $content, 'UTF-8' ) : strlen( $content );
 		$payload['recortado'] = sprintf( '[resultado anterior recortado: %d caracteres]', $length );
 		$room                 = max( 0, $bytes - strlen( (string) wp_json_encode( $payload, $flags ) ) - 32 );
@@ -618,9 +627,18 @@ final class Digitalisimo_AI_Assistant_History {
 			}
 			// Primero a COMPACT_BYTES; si el turno es tan largo que ni así (decenas de lecturas), los más viejos quedan en
 			// su marca y poco más (STUB_BYTES): el modelo sabe que los leyó y puede volver a pedirlos.
+			// Las lecturas primero, que se pueden repetir; lo que dejó un cambio, sólo si con ellas no basta.
+			$order = array();
+			foreach ( $messages as $i => $m ) {
+				if ( $i < $latest && 'tool' === $m['role'] ) {
+					$order[ $i ] = false !== strpos( (string) $m['content'], 'change_id' ) ? 1 : 0;
+				}
+			}
+			$order = array_merge( array_keys( $order, 0, true ), array_keys( $order, 1, true ) );
 			foreach ( array( self::COMPACT_BYTES, self::STUB_BYTES ) as $bytes ) {
-				foreach ( $messages as $i => $m ) {
-					if ( $total <= $budget || $i >= $latest ) {
+				foreach ( $order as $i ) {
+					$m = $messages[ $i ];
+					if ( $total <= $budget ) {
 						break;
 					}
 					if ( 'tool' === $m['role'] ) {
@@ -635,8 +653,9 @@ final class Digitalisimo_AI_Assistant_History {
 			// mismo paso), los resultados del último paso se reparten lo que queda, recortados con su marca y nunca por
 			// debajo de LAST_STEP_BYTES.
 			$hard = $budget + (int) ( self::LAST_STEP_MARGIN * ( $budget + max( 0, (int) $fixed ) ) );
-			foreach ( $messages as $i => $m ) {
-				if ( $total <= $hard || $i >= $latest ) {
+			foreach ( $order as $i ) {
+				$m = $messages[ $i ];
+				if ( $total <= $hard ) {
 					break;
 				}
 				if ( 'tool' === $m['role'] ) {

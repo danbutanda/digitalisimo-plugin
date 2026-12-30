@@ -131,8 +131,8 @@ final class Digitalisimo_AI_Confirm {
 	 */
 	public static function for_chat( $name, array $schema, $description, array $meta = array() ) {
 		if ( self::covers( $name ) ) {
-			// `seal` (la huella de una tarjeta) la pone el servidor al confirmar: el modelo no la escribe.
-			unset( $schema['properties'][ self::FIELD ], $schema['properties']['seal'] );
+			// `seal` y `plan_seal` (la huella de una tarjeta) las pone el servidor al confirmar: el modelo no las escribe.
+			unset( $schema['properties'][ self::FIELD ], $schema['properties']['seal'], $schema['properties']['plan_seal'] );
 			$description = trim( str_replace( self::NOTE, '', (string) $description ) );
 			return array( $schema, (string) $description );
 		}
@@ -388,7 +388,7 @@ final class Digitalisimo_AI_Confirm {
 	 */
 	public static function bind( $name, array $input ) {
 		// La huella propia de una tarjeta (`seal`) la agrega el servidor al confirmar: no es parte de lo que se pidió.
-		unset( $input['seal'] );
+		unset( $input['seal'], $input['plan_seal'] );
 		$parts = array(
 			function_exists( 'get_current_blog_id' ) ? (int) get_current_blog_id() : 1,
 			(int) get_current_user_id(),

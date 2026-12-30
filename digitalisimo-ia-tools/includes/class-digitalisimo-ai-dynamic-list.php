@@ -994,7 +994,7 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 		$id    = self::add( array( 'post' => (int) $post->ID, 'section' => (string) $section['id'], 'previous' => $plan['previous'], 'where' => self::where( $post ), 'label' => self::label( $plan ) ) );
 		$saved = self::save( $loaded['doc'], $tree );
 		if ( is_wp_error( $saved ) ) {
-			self::drop( $id );
+			self::drop_untouched( $id, $loaded['tree'], $post );
 			return $saved;
 		}
 		// Cómo quedó de verdad en el documento guardado: con su huella se sabe después si alguien la cambió.
@@ -1004,7 +1004,7 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 		$kept  = Digitalisimo_AI_Fixed_Cards::locate( $now, (string) $section['id'] );
 		$kept  = $kept ? $kept['node'] : null;
 		if ( null === $kept ) {
-			self::drop( $id );
+			self::drop_untouched( $id, $loaded['tree'], $post );
 			return new WP_Error( self::ERR . 'not_saved', 'El constructor no guardó la sección. No pude confirmar cómo quedó ' . self::where( $post ) . ': revísala antes de repetir.', array( 'status' => 500 ) );
 		}
 		self::update_entry( $id, array( 'hash' => self::hash( $kept ), 'look' => self::look( $kept ) ) );
@@ -2600,7 +2600,7 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 		$id    = self::add( array( 'post' => (int) $post->ID, 'items' => $items, 'where' => self::where( $post ) ) );
 		$saved = self::save( $loaded['doc'], $plan['tree'] );
 		if ( is_wp_error( $saved ) ) {
-			self::drop( $id );
+			self::drop_untouched( $id, $loaded['tree'], $post );
 			return $saved;
 		}
 		$now  = method_exists( $saved, 'get_elements_data' ) ? (array) $saved->get_elements_data() : array();
@@ -3868,7 +3868,17 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 			return '';
 		}
 		$key = Digitalisimo_AI_Assistant_Guard::lock( 'cc_' . (int) $post->ID, 60 );
+		Digitalisimo_AI_Change_Tool::reread_post( $post->ID );
 		return false === $key ? self::error( 'busy', 'Hay otro cambio en curso sobre ' . self::where( $post ) . ': no cambié nada. Vuelve a intentarlo en un momento.', 423 ) : (string) $key;
+	}
+
+	/** Quita la copia para deshacer sólo si, leída otra vez de la base, la página está como antes: un error no dice que no se escribió. */
+	private static function drop_untouched( $id, array $before, $post ) {
+		Digitalisimo_AI_Change_Tool::reread_post( $post->ID );
+		$now = self::load( (int) $post->ID );
+		if ( ! is_wp_error( $now ) && self::print_of( $now['tree'] ) === self::print_of( $before ) ) {
+			self::drop( $id );
+		}
 	}
 
 	private static function release( $key ) {

@@ -211,6 +211,7 @@ $GLOBALS['get_posts_args'] = array();
 t_ask( $NAME, array( 'action' => 'list', 'type' => 'document', 'page' => 2, 'limit' => 5 ) );
 $args = array_values( array_filter( $GLOBALS['get_posts_args'], function ( $a ) { return 'attachment' === ( $a['post_type'] ?? '' ); } ) )[0] ?? array();
 check( array( 'application', 'text' ) === ( $args['post_mime_type'] ?? null ) && 6 === $args['posts_per_page'] && 5 === $args['offset'], 'M1: documentos y páginas: ' . t_json( $args ) );
+$GLOBALS['digi_sin_esquema'] = true; // WordPress ya rechaza estas entradas; aquí, lo que contesta la herramienta.
 foreach ( array(
 	'un tipo que no existe'  => array( array( 'action' => 'list', 'type' => 'planos' ), 'image, video, audio o document' ),
 	'un orden que no existe' => array( array( 'action' => 'list', 'order' => 'color' ), 'date, size o name' ),
@@ -220,6 +221,7 @@ foreach ( array(
 	$ev = t_ask( $NAME, $case[0] );
 	check( $fail( $ev ) && false !== strpos( $said(), $case[1] ), 'M1: ' . $what . ' se rechaza diciendo lo que vale: ' . $said() );
 }
+$GLOBALS['digi_sin_esquema'] = false;
 $ev = t_ask( $NAME, array( 'action' => 'options' ) );
 $op = t_sent()['datos'] ?? array();
 check( ! t_card( $ev ) && false !== strpos( $op['en_otra'] ?? '', 'image_text' ) && false !== strpos( $op['no_se_puede'] ?? '', 'dirección de internet' ) && false !== strpos( $op['edit_image'] ?? '', 'rotate' ), 'M1: options dice qué vale, qué va en otra herramienta y qué no se puede: ' . t_json( $op ) );

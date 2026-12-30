@@ -38,6 +38,42 @@ class WP_REST_Request implements ArrayAccess {
 }
 #[\AllowDynamicProperties]
 class WP_Post { public function __construct( array $d ) { foreach ( $d as $k => $v ) $this->$k = $v; } }
+/**
+ * Como rest_validate_value_from_schema(), que WordPress corre antes de cada herramienta (WP_Ability::validate_input()): sin
+ * esto, una clave que el servidor agrega y el esquema cerrado no declara pasaba las pruebas y fallaba en todos los sitios.
+ */
+function digi_schema_error( array $schema, $value, $path ) {
+	$types = (array) ( $schema['type'] ?? array() );
+	$is    = function ( $type ) use ( $value ) {
+		switch ( $type ) {
+			case 'object': return is_object( $value ) || ( is_array( $value ) && ( ! $value || array_keys( $value ) !== range( 0, count( $value ) - 1 ) ) );
+			case 'array': return is_array( $value ) && ( ! $value || array_keys( $value ) === range( 0, count( $value ) - 1 ) ) || is_scalar( $value );
+			case 'string': return is_string( $value );
+			case 'integer': return is_numeric( $value ) && round( (float) $value ) === (float) $value;
+			case 'number': return is_numeric( $value );
+			case 'boolean': return is_bool( $value ) || in_array( $value, array( 0, 1, '0', '1', 'true', 'false', '' ), true );
+			case 'null': return null === $value;
+		}
+		return true;
+	};
+	if ( $types && ! array_filter( $types, $is ) ) return $path . ' is not of type ' . implode( ',', $types ) . '.';
+	if ( isset( $schema['enum'] ) && ! in_array( $value, $schema['enum'], false ) ) return $path . ' is not one of ' . implode( ', ', array_map( 'strval', $schema['enum'] ) ) . '.';
+	if ( is_string( $value ) && isset( $schema['maxLength'] ) && strlen( utf8_decode_safe( $value ) ) > $schema['maxLength'] ) return $path . ' must be at most ' . $schema['maxLength'] . ' characters long.';
+	if ( in_array( 'object', $types, true ) && ( is_array( $value ) || is_object( $value ) ) ) {
+		$value = (array) $value;
+		foreach ( (array) ( $schema['required'] ?? array() ) as $key ) if ( ! array_key_exists( $key, $value ) ) return $key . ' is a required property of ' . $path . '.';
+		foreach ( $value as $key => $one ) {
+			$sub = $schema['properties'][ $key ] ?? ( is_array( $schema['additionalProperties'] ?? null ) ? $schema['additionalProperties'] : null );
+			if ( null === $sub && false === ( $schema['additionalProperties'] ?? null ) ) return $key . ' is not a valid property of Object.';
+			$bad = is_array( $sub ) ? digi_schema_error( $sub, $one, $path . '[' . $key . ']' ) : '';
+			if ( '' !== $bad ) return $bad;
+		}
+	} elseif ( in_array( 'array', $types, true ) && is_array( $value ) && is_array( $schema['items'] ?? null ) ) {
+		foreach ( $value as $i => $one ) { $bad = digi_schema_error( $schema['items'], $one, $path . '[' . $i . ']' ); if ( '' !== $bad ) return $bad; }
+	}
+	return '';
+}
+function utf8_decode_safe( $text ) { return (string) preg_replace( '/[\x80-\xBF]/', '', $text ); }
 class WP_Ability {
 	public $name; public $args;
 	public function __construct( $name, $args ) { $this->name = $name; $this->args = $args; }
@@ -49,6 +85,10 @@ class WP_Ability {
 	public function get_meta() { return $this->args['meta'] ?? array(); }
 	public function check_permissions( $input = null ) { return call_user_func( $this->args['permission_callback'], $input ); }
 	public function execute( $input = null ) {
+		$schema = $this->get_input_schema();
+		// `digi_sin_esquema`: para probar lo que la herramienta contesta a lo que WordPress ya habría rechazado.
+		$bad    = $schema && empty( $GLOBALS['digi_sin_esquema'] ) ? digi_schema_error( $schema, $input, 'input' ) : '';
+		if ( '' !== $bad ) return new WP_Error( 'ability_invalid_input', 'Ability "' . $this->name . '" has invalid input. Reason: ' . $bad );
 		if ( true !== $this->check_permissions( $input ) ) return new WP_Error( 'ability_invalid_permissions', 'Sin permiso.' );
 		$GLOBALS['executed'][] = array( $this->name, $input );
 		return call_user_func( $this->args['execute_callback'], $input );
@@ -119,7 +159,7 @@ function wp_insert_post( $d, $err = false ) {
 	return $id;
 }
 function get_post( $id ) { if ( $id instanceof WP_Post ) return $id; return $GLOBALS['posts'][ (int) $id ] ?? null; }
-function wp_cache_delete( $key, $group = '' ) { $GLOBALS['cache_deleted'][] = array( $key, $group ); return true; }
+function wp_cache_delete( $key, $group = '' ) { $GLOBALS['cache_deleted'][] = array( $key, $group ); if ( 'post_meta' === $group && isset( $GLOBALS['pw_reread'] ) ) call_user_func( $GLOBALS['pw_reread'], $key ); return true; }
 function wp_parse_url( $url, $component = -1 ) { return parse_url( $url, $component ); }
 function get_post_meta( $id, $k = '', $s = false ) { return '' === $k ? array_map( function ( $v ) { return array( $v ); }, $GLOBALS['meta'][ $id ] ?? array() ) : ( $GLOBALS['meta'][ $id ][ $k ] ?? '' ); }
 function update_post_meta( $id, $k, $v ) { $p = $GLOBALS['posts'][ $id ] ?? null; $GLOBALS['meta'][ $id ][ $k ] = sanitize_meta( $k, wp_unslash( $v ), 'post', $p ? $p->post_type : '' ); return true; }

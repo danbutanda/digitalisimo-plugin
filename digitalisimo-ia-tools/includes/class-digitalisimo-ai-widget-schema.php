@@ -50,7 +50,7 @@ final class Digitalisimo_AI_Widget_Schema {
 		'popover_toggle'   => 'true (abre sus ajustes) o false',
 		'select2'          => 'una de options, o una lista si multiple',
 		'color'            => '"#1a2b3c", rgba(…) o var(--…); un color del sitio va en __globals__',
-		'url'              => '{"url": "https://…", "is_external": true|false, "nofollow": true|false} o sólo la dirección',
+		'url'              => '{"url": "https://…", "is_external": true|false, "nofollow": true|false, "custom_attributes": "clave|valor"} o sólo la dirección',
 		'media'            => '{"id": número de la biblioteca} o {"url": "https://…"}',
 		'gallery'          => 'lista de {"id": número} o {"url": …}',
 		'icons'            => '{"value": "fas fa-star", "library": "fa-solid"}',
@@ -60,7 +60,7 @@ final class Digitalisimo_AI_Widget_Schema {
 		'image_dimensions' => '{"width": número, "height": número}',
 		'box_shadow'       => '{"horizontal","vertical","blur","spread": números, "color": color}',
 		'text_shadow'      => '{"horizontal","vertical","blur": números, "color": color}',
-		'repeater'         => 'la lista COMPLETA de elementos, cada uno con las claves de fields (lee los actuales antes de cambiarla)',
+		'repeater'         => 'la lista COMPLETA de elementos, en su orden, cada uno con las claves de fields y el _id que ya tiene (action get con control los da en elementos). De uno con _id basta mandar lo que cambia: {"_id": "a1b2c3"} lo deja igual. Uno sin _id es nuevo; el que falte, se quita',
 		'date_time'        => '"2027-01-31 18:00"',
 		'font'             => 'nombre de la tipografía',
 		'animation'        => 'nombre de la animación (fadeIn, fadeInUp, zoomIn…) o ""',
@@ -352,11 +352,15 @@ final class Digitalisimo_AI_Widget_Schema {
 		}
 		if ( is_array( $values ) ) {
 			if ( array_key_exists( $key, $values ) ) {
-				$out['value'] = self::is_secret( $key ) && '' !== $values[ $key ] ? Digitalisimo_AI_Assistant_Tools::MASK : self::brief( self::without_people( $key, $values[ $key ] ), 'repeater' === $type ? 4000 : 600 );
+				$seen         = self::seen( $key, $values[ $key ] );
+				$out['value'] = self::brief( $seen, 'repeater' === $type ? 4000 : 600 );
+				if ( $out['value'] !== $seen ) {
+					$out['value_cut'] = 'Recortado: léelo entero con action get y control ' . $key . ' antes de cambiarlo.';
+				}
 			}
 			foreach ( $devices as $device ) {
 				if ( array_key_exists( $key . '_' . $device, $values ) && ! self::is_secret( $key ) ) {
-					$out['value_by_device'][ $device ] = self::brief( $values[ $key . '_' . $device ], 200 );
+					$out['value_by_device'][ $device ] = self::brief( self::seen( $key, $values[ $key . '_' . $device ] ), 200 );
 				}
 			}
 			if ( isset( $values['__globals__'][ $key ] ) && '' !== $values['__globals__'][ $key ] ) {
@@ -368,6 +372,174 @@ final class Digitalisimo_AI_Widget_Schema {
 		}
 		return $out;
 	}
+
+	/** Cuánto de un valor va en cada parte al leer un solo ajuste (bytes). */
+	const PART = 6000;
+
+	/**
+	 * El valor de un ajuste, entero y por partes: una lista, elemento por elemento, con el índice de todos (`elementos`: su
+	 * _id y cómo se llama); un texto largo, por tramos. Vacío si cabe tal cual.
+	 */
+	private static function whole_value( $key, array $control, $value, $from ) {
+		$value = self::seen( $key, $value );
+		if ( is_string( $value ) ) {
+			$size = strlen( $value );
+			if ( $size <= 600 ) {
+				return array();
+			}
+			$from = min( $from, $size );
+			$part = function_exists( 'mb_strcut' ) ? mb_strcut( $value, $from, self::PART, 'UTF-8' ) : substr( $value, $from, self::PART );
+			$next = $from + strlen( $part );
+			return array( 'value' => $part, 'largo' => $size ) + ( $next < $size ? array( 'sigue_desde' => $next, 'nota' => 'Es sólo un tramo: pide lo mismo con desde ' . $next . '. Para cambiarlo hace falta el texto entero.' ) : array() );
+		}
+		if ( ! is_array( $value ) || ! $value || array_keys( $value ) !== range( 0, count( $value ) - 1 ) ) {
+			return is_array( $value ) && strlen( (string) wp_json_encode( $value ) ) > 600 ? array( 'value' => $value ) : array();
+		}
+		$out  = array();
+		$used = 0;
+		$next = null;
+		foreach ( $value as $i => $item ) {
+			if ( $i < $from ) {
+				continue;
+			}
+			$size = strlen( (string) wp_json_encode( $item ) );
+			if ( $out && $used + $size > self::PART ) {
+				$next = $i;
+				break;
+			}
+			$out[] = $item;
+			$used += $size;
+		}
+		$more = array( 'value' => $out, 'total' => count( $value ) );
+		if ( 'repeater' === (string) ( $control['type'] ?? '' ) && ( 0 === $from || null !== $next ) ) {
+			$more['elementos'] = array();
+			foreach ( $value as $item ) {
+				if ( is_array( $item ) ) {
+					$more['elementos'][] = (string) ( $item['_id'] ?? '(sin _id)' ) . ' · ' . self::cut( self::item_name( $item ), 40 );
+				}
+			}
+		}
+		if ( null !== $next ) {
+			$more['sigue_desde'] = $next;
+			$more['nota']        = 'Hay más elementos: pide lo mismo con desde ' . $next . '. Al cambiar la lista van todos; de los que no cambian basta su _id.';
+		}
+		return $more;
+	}
+
+	/** Un valor como lo ve el modelo: sin claves, sin el secreto de un webhook y sin el correo entero de nadie. */
+	public static function seen( $key, $value ) {
+		if ( is_array( $value ) ) {
+			foreach ( $value as $k => $v ) {
+				$value[ $k ] = self::seen( is_string( $k ) ? $k : $key, $v );
+			}
+			return $value;
+		}
+		if ( ! is_string( $value ) || '' === $value ) {
+			return $value;
+		}
+		if ( preg_match( '/webhook/i', (string) $key ) && preg_match( '#^(https?://[^/?\#]+)[/?\#]#i', $value, $m ) ) {
+			return $m[1] . '/' . Digitalisimo_AI_Assistant_Tools::MASK;
+		}
+		if ( self::is_secret( $key ) ) {
+			return Digitalisimo_AI_Assistant_Tools::MASK;
+		}
+		return self::without_people( $key, $value );
+	}
+
+	/** ¿Ese ajuste lleva puesta una clave viva (de un servicio, o la dirección secreta de un webhook)? */
+	public static function live_secret( $key, $value ) {
+		if ( ! is_string( $value ) || strlen( trim( $value ) ) < 8 ) {
+			return false;
+		}
+		if ( preg_match( '/webhook/i', (string) $key ) ) {
+			return (bool) preg_match( '#^https?://[^/?\#]+[/?\#].#i', $value );
+		}
+		return ( self::is_secret( $key ) && ! preg_match( '/\s/', trim( $value ) ) ) || ( class_exists( 'Digitalisimo_AI_Content_Secrets' ) && ! preg_match( '/<|\s/', $value ) && Digitalisimo_AI_Content_Secrets::value( $value ) );
+	}
+
+	/** Cómo se llama un elemento de una lista, para nombrarlo: su título, o el primer texto que traiga. */
+	public static function item_name( array $item ) {
+		foreach ( array( 'tab_title', 'item_title', 'title', 'field_label', 'name', 'label', 'text', 'heading', 'item_text', 'button_text', 'custom_id' ) as $key ) {
+			if ( isset( $item[ $key ] ) && is_scalar( $item[ $key ] ) && '' !== self::text( $item[ $key ] ) ) {
+				return self::text( $item[ $key ] );
+			}
+		}
+		foreach ( $item as $key => $value ) {
+			if ( '_id' !== $key && is_string( $value ) && strlen( $value ) > 2 && preg_match( '/(title|name|text|label|content|description)$/', (string) $key ) && '' !== self::text( $value ) ) {
+				return self::text( $value );
+			}
+		}
+		foreach ( $item as $value ) {
+			if ( is_array( $value ) && is_string( $value['url'] ?? null ) && '' !== $value['url'] ) {
+				return basename( (string) strtok( $value['url'], '?#' ) );
+			}
+		}
+		return '';
+	}
+
+	/**
+	 * Cuál elemento de antes es cada uno de los nuevos: por su `_id`; sin él, por su nombre; y, si la lista sigue del mismo
+	 * tamaño, por su lugar (le cambiaron el nombre). Si no viene ningún `_id` y faltan unos y sobran otros, no se adivina.
+	 *
+	 * @return array|string Posición nueva => posición de antes (o null: es nuevo), o por qué no se sabe.
+	 */
+	public static function pair( array $new, array $old ) {
+		$new  = array_values( $new );
+		$old  = array_values( $old );
+		$map  = array();
+		$used = array();
+		$ids  = array();
+		foreach ( $old as $i => $item ) {
+			$id = is_array( $item ) && is_scalar( $item['_id'] ?? null ) ? (string) $item['_id'] : '';
+			if ( '' !== $id && ! isset( $ids[ $id ] ) ) {
+				$ids[ $id ] = $i;
+			}
+		}
+		$loose = array();
+		$by_id = false;
+		foreach ( $new as $j => $item ) {
+			$id        = is_array( $item ) && is_scalar( $item['_id'] ?? null ) ? (string) $item['_id'] : '';
+			$map[ $j ] = '' !== $id && isset( $ids[ $id ] ) && ! isset( $used[ $ids[ $id ] ] ) ? $ids[ $id ] : null;
+			if ( null !== $map[ $j ] ) {
+				$used[ $map[ $j ] ] = true;
+				$by_id              = true;
+			} elseif ( '' === $id || ! $ids ) {
+				$loose[] = $j;
+			}
+		}
+		$named = array();
+		foreach ( $old as $i => $item ) {
+			$name = is_array( $item ) && ! isset( $used[ $i ] ) ? self::norm( self::item_name( $item ) ) : '';
+			if ( '' !== $name ) {
+				$named[ $name ][] = $i;
+			}
+		}
+		foreach ( $loose as $n => $j ) {
+			$name = is_array( $new[ $j ] ) ? self::norm( self::item_name( $new[ $j ] ) ) : '';
+			if ( '' !== $name && 1 === count( $named[ $name ] ?? array() ) && ! isset( $used[ $named[ $name ][0] ] ) ) {
+				$map[ $j ]                     = $named[ $name ][0];
+				$used[ $named[ $name ][0] ]    = true;
+				unset( $loose[ $n ] );
+			}
+		}
+		// Quien llama ya dijo cuál es cuál con algún _id: lo que viene sin él y no se llama como ninguno es nuevo.
+		if ( ! $loose || $by_id || count( $used ) === count( $old ) ) {
+			return $map;
+		}
+		if ( count( $new ) === count( $old ) ) {
+			foreach ( $loose as $j ) {
+				if ( isset( $used[ $j ] ) ) {
+					return self::NEEDS_ID;
+				}
+				$map[ $j ]  = $j;
+				$used[ $j ] = true;
+			}
+			return $map;
+		}
+		return self::NEEDS_ID;
+	}
+
+	const NEEDS_ID = 'no se sabe cuál elemento es cuál: pon a cada uno el _id que ya tiene (action get con ese control los da en elementos); a los nuevos, un _id distinto.';
 
 	/** Los campos de un repetidor: clave => control. */
 	public static function fields( array $control ) {
@@ -445,8 +617,14 @@ final class Digitalisimo_AI_Widget_Schema {
 			if ( ! isset( $rows[ $one ] ) ) {
 				return new WP_Error( 'unknown_control', 'Ese widget no tiene el ajuste «' . self::cut( $one, 60 ) . '».' . self::suggest( $one, array_keys( $rows ) ) );
 			}
-			$row = self::describe( $rows[ $one ], $controls, $values, true );
-			return array( 'controles' => array( $row ), 'formas' => self::shapes( array( $row ) ) );
+			$row  = self::describe( $rows[ $one ], $controls, $values, true );
+			$more = is_array( $values ) && array_key_exists( $one, $values ) ? self::whole_value( $one, $rows[ $one ], $values[ $one ], $from ) : array();
+			if ( $more ) {
+				unset( $row['value_cut'] );
+				$row['value'] = $more['value'];
+				unset( $more['value'] );
+			}
+			return array( 'controles' => array( $row ), 'formas' => self::shapes( array( $row ) ) ) + $more;
 		}
 		if ( '' !== $tab && ! isset( $index[ $tab ] ) ) {
 			return new WP_Error( 'unknown_tab', 'Ese widget no tiene la pestaña «' . self::cut( $tab, 40 ) . '»: tiene ' . implode( ', ', array_keys( $index ) ) . '.' );
@@ -623,6 +801,10 @@ final class Digitalisimo_AI_Widget_Schema {
 				}
 				continue;
 			}
+			if ( self::was_cut( $value, $out[ $key ] ?? null ) ) {
+				$errors[] = '«' . self::cut( $key, 60 ) . '»: eso es el valor recortado que diste por leído, no el entero: se perdería el resto. Léelo completo (action get con control ' . self::cut( $key, 60 ) . ', y desde) y mándalo entero.';
+				continue;
+			}
 			$done = self::value( $control, $value, $out[ $key ] ?? null, $key );
 			if ( is_string( $done ) ) {
 				$errors[] = $done;
@@ -649,6 +831,18 @@ final class Digitalisimo_AI_Widget_Schema {
 			}
 		}
 		return array( 'settings' => $out, 'errors' => $errors, 'changed' => array_values( array_unique( $changed ) ), 'unknown' => array_keys( $unknown ), 'freed' => $freed );
+	}
+
+	/** ¿Un texto nuevo es la lectura recortada del que hay («…»)? Guardarlo borraría lo que no se vio. */
+	private static function was_cut( $new, $old ) {
+		if ( ! is_string( $new ) ) {
+			return false;
+		}
+		$ends = function ( $text ) { return 1 === preg_match( '/(…|\.\.\.|\(recortado\))\s*(<\/[a-z0-9]+>\s*)*$/u', $text ); };
+		if ( is_array( $old ) ) {
+			return $ends( $new ) && strlen( (string) wp_json_encode( $old ) ) > strlen( $new );
+		}
+		return is_string( $old ) && $ends( $new ) && ! $ends( $old ) && strlen( $old ) > strlen( $new ) && strlen( $new ) > 150;
 	}
 
 	/**
@@ -891,12 +1085,11 @@ final class Digitalisimo_AI_Widget_Schema {
 				}
 				$fields = self::fields( $control );
 				$names  = array_keys( array_filter( $fields, function ( $f ) { return ! self::is_ui( $f ); } ) );
-				$old_by = array();
-				foreach ( is_array( $old ) ? $old : array() as $item ) {
-					if ( is_array( $item ) && isset( $item['_id'] ) ) {
-						$old_by[ (string) $item['_id'] ] = $item;
-					}
-				}
+				$had  = array_values( array_filter( is_array( $old ) ? $old : array(), 'is_array' ) );
+				$pair = self::pair( $value, $had );
+				// Primero lo que está mal en un elemento; después, que no se sepa cuál es.
+				$lost = is_string( $pair ) ? $pair : '';
+				$pair = is_string( $pair ) ? array() : $pair;
 				$list    = array();
 				$seen    = array();
 				$unknown = false;
@@ -904,10 +1097,13 @@ final class Digitalisimo_AI_Widget_Schema {
 					if ( ! is_array( $item ) ) {
 						return $bad( 'cada elemento va como un objeto con las claves de fields.' );
 					}
+					$row  = null !== ( $pair[ $i ] ?? null ) ? $had[ $pair[ $i ] ] : array();
+					if ( ! isset( $item['_id'] ) && isset( $row['_id'] ) ) {
+						$item['_id'] = (string) $row['_id'];
+					}
 					$id   = isset( $item['_id'] ) && is_string( $item['_id'] ) && preg_match( '/^[A-Za-z0-9_\-]{1,40}$/', $item['_id'] ) && ! isset( $seen[ $item['_id'] ] ) ? $item['_id'] : substr( md5( $path . '|' . $i . '|' . wp_json_encode( $item ) . '|' . count( $seen ) ), 0, 7 );
 					$seen[ $id ] = true;
 					// Un elemento que ya existía conserva lo que no se menciona; uno nuevo sale con lo que trae.
-					$row  = isset( $item['_id'], $old_by[ $item['_id'] ] ) ? $old_by[ $item['_id'] ] : array();
 					unset( $item['_id'] );
 					$done = self::validate( $item, $fields, $row );
 					if ( $done['errors'] ) {
@@ -917,6 +1113,9 @@ final class Digitalisimo_AI_Widget_Schema {
 					$done           = $done['settings'];
 					$done['_id']    = $id;
 					$list[]         = $done;
+				}
+				if ( '' !== $lost ) {
+					return $bad( $lost );
 				}
 				return array( 'value' => $list ) + ( $unknown ? array( 'unknown' => true ) : array() );
 			case 'wp_widget':
@@ -964,6 +1163,15 @@ final class Digitalisimo_AI_Widget_Schema {
 		return array( 'value' => $current );
 	}
 
+	/** Una etiqueta dinámica guardada (`[elementor-tag id="…" name="…" settings="…"]`) en sus partes, o null. */
+	public static function tag_parts( $text ) {
+		if ( ! is_string( $text ) || ! preg_match( '/^\[elementor-tag id="([A-Za-z0-9]{0,20})" name="([A-Za-z0-9_\-]{1,80})" settings="([^"\]]*)"\]$/', trim( $text ), $m ) ) {
+			return null;
+		}
+		$settings = '' === $m[3] ? array() : json_decode( rawurldecode( $m[3] ), true );
+		return is_array( $settings ) ? array( 'name' => $m[2], 'settings' => $settings ) : null;
+	}
+
 	/** `__dynamic__`: clave => el texto de la etiqueta o {name, settings} ('' o null lo quita). */
 	private static function dynamics( $value, array $controls, array $current ) {
 		if ( ! is_array( $value ) ) {
@@ -980,15 +1188,23 @@ final class Digitalisimo_AI_Widget_Schema {
 				unset( $current[ $key ] );
 				continue;
 			}
+			if ( is_string( $tag ) ) {
+				// Escrita como la guarda el constructor: se comprueba igual que la otra forma.
+				$parsed = self::tag_parts( $tag );
+				if ( ! $parsed ) {
+					return '«__dynamic__.' . $key . '» va como {"name": etiqueta, "settings": {}} (las etiquetas, con list y what dynamic_tags).';
+				}
+				if ( isset( $current[ $key ] ) && $current[ $key ] === $tag ) {
+					continue;
+				}
+				$tag = $parsed;
+			}
 			$text = apply_filters( 'digitalisimo_ai_widget_dynamic_tag', null, $tag, $cats, $key );
 			if ( is_wp_error( $text ) ) {
 				return '«__dynamic__.' . $key . '»: ' . $text->get_error_message();
 			}
 			if ( ! is_string( $text ) ) {
-				if ( ! is_string( $tag ) || ! preg_match( '/^\[elementor-tag id="[A-Za-z0-9]{1,20}" name="[A-Za-z0-9_\-]{1,80}" settings="[^"\]]*"\]$/', $tag ) ) {
-					return '«__dynamic__.' . $key . '» va como {"name": etiqueta, "settings": {}} (las etiquetas, con list y what dynamic_tags).';
-				}
-				$text = $tag;
+				return '«__dynamic__.' . $key . '» va como {"name": etiqueta, "settings": {}} (las etiquetas, con list y what dynamic_tags).';
 			}
 			$current[ $key ] = $text;
 		}
@@ -1024,7 +1240,7 @@ final class Digitalisimo_AI_Widget_Schema {
 	 * Lo delicado de unos ajustes que cambian (D-0072): `code` (código que se ejecuta en el sitio), `data` (a dónde se
 	 * mandan datos: correos, webhooks, redirecciones) y `key` (una clave de un servicio). Clave del ajuste => clase.
 	 */
-	public static function sensitive( array $changed, array $settings, array $controls, $widget = '' ) {
+	public static function sensitive( array $changed, array $settings, array $controls, $widget = '', array $before = array() ) {
 		$out  = array();
 		// Qué es código que corre lo decide un solo lugar para todas las herramientas (Content_Parts::runs()); aquí sólo se
 		// agrega lo que corre por ir en ese ajuste: JavaScript suelto o un código corto.
@@ -1037,23 +1253,106 @@ final class Digitalisimo_AI_Widget_Schema {
 			return Digitalisimo_AI_Content_Parts::runs( $value );
 		};
 		foreach ( $changed as $key ) {
-			if ( '__globals__' === $key || '__dynamic__' === $key || ! array_key_exists( $key, $settings ) ) {
+			$key   = (string) $key;
+			$old   = $before[ $key ] ?? null;
+			$value = $settings[ $key ] ?? null;
+			if ( '__globals__' === $key ) {
 				continue;
 			}
-			$type  = (string) ( $controls[ $key ]['type'] ?? '' );
-			$value = $settings[ $key ];
+			if ( '__dynamic__' === $key ) {
+				foreach ( (array) $value as $name => $tag ) {
+					if ( ( ( (array) $old )[ $name ] ?? null ) !== $tag ) {
+						$out[ $key ] = self::shortcodes( self::tag_parts( $tag )['settings'] ?? array() ) || preg_match( '/shortcode/i', (string) $tag ) ? 'code' : 'tag';
+						if ( 'code' === $out[ $key ] ) {
+							break;
+						}
+					}
+				}
+				continue;
+			}
+			$type = (string) ( $controls[ $key ]['type'] ?? '' );
+			$data = (bool) preg_match( self::DATA_KEYS, $key );
+			// Quitar a dónde llegan los mensajes de un formulario también es delicado: dejarían de llegar.
+			if ( $data && self::taken_out( $old, $value ) ) {
+				$out[ $key ] = 'lost';
+				continue;
+			}
 			if ( '' === $value || array() === $value || null === $value ) {
 				continue;
 			}
-			if ( preg_match( '/(api_?key|secret|token|passw|(^|_)(key|sdk)($|_))/i', $key ) ) {
+			if ( self::is_secret( $key ) ) {
 				$out[ $key ] = 'key';
-			} elseif ( ( 'code' === $type && in_array( strtolower( (string) ( $controls[ $key ]['language'] ?? '' ) ), array( 'javascript', 'js', 'php' ), true ) ) || 'shortcode' === (string) $widget || preg_match( self::RUNS_BY_KEY, $key ) || $runs( $value ) ) {
+			} elseif ( ( 'code' === $type && in_array( strtolower( (string) ( $controls[ $key ]['language'] ?? '' ) ), array( 'javascript', 'js', 'php' ), true ) ) || 'shortcode' === (string) $widget || preg_match( self::RUNS_BY_KEY, $key ) || $runs( $value ) || array_diff( self::shortcodes( $value ), self::shortcodes( $old ) ) ) {
 				$out[ $key ] = 'code';
-			} elseif ( preg_match( '/(webhook|redirect|(^|_)e?mails?($|_)|(^|_)(to|cc|bcc)$|submit_actions)/i', $key ) ) {
+			} elseif ( $data ) {
 				$out[ $key ] = 'data';
+			} elseif ( self::has_tags( $value, $old ) ) {
+				$out[ $key ] = 'tag';
 			}
 		}
 		return $out;
+	}
+
+	/** A dónde se mandan datos: correos, avisos a otros servicios, a dónde se lleva a la persona. */
+	const DATA_KEYS = '/(webhook|redirect|(^|_)e?mails?($|_)|(^|_)(to|cc|bcc)(_2)?$|submit_actions)/i';
+
+	/** ¿Se vacía, o pierde algo de lo que tenía? (una lista de acciones, los correos separados por comas) */
+	private static function taken_out( $old, $new ) {
+		$parts = function ( $value ) {
+			$value = is_array( $value ) ? $value : ( is_scalar( $value ) ? preg_split( '/[\s,;]+/', (string) $value ) : array() );
+			return array_values( array_filter( array_map( function ( $one ) { return is_scalar( $one ) ? trim( (string) $one ) : ''; }, $value ), 'strlen' ) );
+		};
+		$had = $parts( $old );
+		return $had && ( ! $parts( $new ) || ( is_array( $old ) && array_diff( $had, $parts( $new ) ) ) );
+	}
+
+	/**
+	 * Los códigos cortos de un dato, con todo lo que tenga dentro: los que el sitio conoce y los que tienen esa forma
+	 * (un complemento puede registrar el suyo sólo en la página pública). «[Ver más]» no lo es.
+	 *
+	 * @return string[] Cada uno como está escrito.
+	 */
+	public static function shortcodes( $value ) {
+		$out = array();
+		if ( is_array( $value ) ) {
+			foreach ( $value as $k => $one ) {
+				// Las etiquetas dinámicas de un elemento de una lista: dentro de sus ajustes.
+				$parts = is_string( $one ) ? self::tag_parts( $one ) : null;
+				$out   = array_merge( $out, self::shortcodes( $parts ? $parts['settings'] : $one ) );
+				if ( $parts && preg_match( '/shortcode/i', $parts['name'] ) ) {
+					$out[] = $one;
+				}
+			}
+			return array_values( array_unique( $out ) );
+		}
+		if ( ! is_string( $value ) || false === strpos( $value, '[' ) && false === strpos( $value, '&#' ) ) {
+			return $out;
+		}
+		$text = html_entity_decode( $value, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		preg_match_all( '/\[([A-Za-z][A-Za-z0-9_\-]*)((?:\s[^\[\]]*)?)\/?\]/', $text, $m, PREG_SET_ORDER );
+		foreach ( $m as $one ) {
+			$known = isset( $GLOBALS['shortcode_tags'] ) && is_array( $GLOBALS['shortcode_tags'] ) && isset( $GLOBALS['shortcode_tags'][ $one[1] ] );
+			if ( $known || preg_match( '/[_\-]/', $one[1] ) || preg_match( '/[A-Za-z0-9_\-]\s*=\s*["\']?/', $one[2] ) || false !== strpos( $text, '[/' . $one[1] . ']' ) ) {
+				$out[] = $one[0];
+			}
+		}
+		return array_values( array_unique( $out ) );
+	}
+
+	/** ¿Una lista trae en sus elementos una etiqueta dinámica que antes no? */
+	private static function has_tags( $value, $old ) {
+		$find = function ( $v ) use ( &$find ) {
+			$out = array();
+			foreach ( is_array( $v ) ? $v : array() as $k => $one ) {
+				if ( '__dynamic__' === $k && is_array( $one ) ) {
+					$out = array_merge( $out, array_values( array_filter( $one, 'is_string' ) ) );
+				} elseif ( is_array( $one ) ) {
+					$out = array_merge( $out, $find( $one ) );
+				}
+			}
+			return $out;
+		};
+		return (bool) array_diff( $find( $value ), $find( $old ) );
 	}
 
 	/** Los ajustes cuyo texto corre aunque no lleve etiquetas. */
@@ -1065,7 +1364,8 @@ final class Digitalisimo_AI_Widget_Schema {
 	}
 
 	public static function is_secret( $key ) {
-		return (bool) preg_match( '/(api_?key|secret|token|passw|(^|_)(key|sdk)($|_))/i', (string) $key );
+		// Un `meta_key` es el nombre de un campo, no una clave.
+		return ! preg_match( '/(meta|sort|order|filter)_key/i', (string) $key ) && preg_match( '/(api_?key|secret|token|passw|(^|_)(key|sdk)($|_))/i', (string) $key );
 	}
 
 	/** ¿Tiene forma de color? */

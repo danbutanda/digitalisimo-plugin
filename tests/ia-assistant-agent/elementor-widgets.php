@@ -104,6 +104,12 @@ namespace {
 	}
 	class Digi_PW_Roles { public function user_can( $what ) { return empty( $GLOBALS['pw_content_only'] ); } }
 	class Digi_PW_Experiments { public function is_feature_active( $name ) { return 'container' === $name ? ! empty( $GLOBALS['pw_containers'] ) : false; } }
+	/** Como el editor del núcleo: sin decidir es null, y is_edit_mode() contesta ya resuelto. */
+	class Digi_PW_Editor {
+		private $is_edit_mode;
+		public function set_edit_mode( $mode ) { $this->is_edit_mode = $mode; }
+		public function is_edit_mode() { return null === $this->is_edit_mode ? false : (bool) $this->is_edit_mode; }
+	}
 	class Digi_PW_Files { public function clear_cache() { $GLOBALS['pw_css_cleared'] = (int) ( $GLOBALS['pw_css_cleared'] ?? 0 ) + 1; } }
 	class Digi_PW_Tags {
 		public $tags = array(
@@ -111,7 +117,7 @@ namespace {
 			'site-url'   => array( 'title' => 'Dirección del sitio', 'categories' => array( 'url' ) ),
 		);
 		public function get_tags_config() { return $this->tags; }
-		public function get_tag_info( $name ) { return isset( $this->tags[ $name ] ) ? array( 'class' => 'x' ) : null; }
+		public function get_tag_info( $name ) { return isset( $this->tags[ $name ] ) ? array( 'class' => $this->tags[ $name ]['class'] ?? 'ElementorPro\\Modules\\DynamicTags\\Tag' ) : null; }
 		public function tag_data_to_tag_text( $id, $name, array $settings = array() ) { return sprintf( '[elementor-tag id="%s" name="%s" settings="%s"]', $id, $name, rawurlencode( (string) json_encode( $settings, JSON_FORCE_OBJECT ) ) ); }
 	}
 
@@ -120,11 +126,24 @@ namespace {
 	$pw->documents            = new Digi_PW_Documents();
 	$pw->elements_manager     = new Digi_PW_Elements();
 	$pw->role_manager         = new Digi_PW_Roles();
-	foreach ( array( 'experiments' => new Digi_PW_Experiments(), 'files_manager' => new Digi_PW_Files(), 'dynamic_tags' => new Digi_PW_Tags() ) as $pw_key => $pw_value ) {
+	foreach ( array( 'experiments' => new Digi_PW_Experiments(), 'files_manager' => new Digi_PW_Files(), 'dynamic_tags' => new Digi_PW_Tags(), 'editor' => new Digi_PW_Editor() ) as $pw_key => $pw_value ) {
 		@$pw->$pw_key = $pw_value; // phpcs:ignore -- el Plugin simulado no declara estas propiedades.
 	}
 	/** Registra un widget con nombre: los de elementor-clasico.php no dicen el suyo. */
 	function digi_pw_widget( $name, $title, array $controls, array $more = array() ) {
 		\Elementor\Plugin::$instance->widgets_manager->types[ $name ] = new Digi_PW_Widget( $name, $title, $controls, $more );
 	}
+}
+
+namespace {
+	// Al pintar de prueba se cierran la red y el correo, y después se dejan como estaban.
+	if ( ! function_exists( 'remove_filter' ) ) {
+		function remove_filter( $hook, $cb, $prio = 10 ) {
+			foreach ( $GLOBALS['hooks'][ $hook ] ?? array() as $i => $one ) {
+				if ( $one === $cb ) unset( $GLOBALS['hooks'][ $hook ][ $i ] );
+			}
+			return true;
+		}
+	}
+	if ( ! function_exists( '__return_false' ) ) { function __return_false() { return false; } }
 }

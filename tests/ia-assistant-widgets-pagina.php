@@ -33,7 +33,14 @@
  *   W18 las piezas de versiones anteriores: se leen y se cambian como las carga el constructor, y lo que él no
  *       conservaría se dice antes de escribir;
  *   W19 las opciones que un widget sólo arma en la administración, y lo que dice cuando no saca nada;
- *   W20 las opciones que el editor arma según la página: a qué listado se liga un filtro.
+ *   W20 las opciones que el editor arma según la página: a qué listado se liga un filtro;
+ *   W21 junto al contenido de una pestaña no va nada, y lo que el constructor tire al guardar se devuelve;
+ *   W22 un complemento que falla después de guardar: se averigua qué quedó, y la copia no se pierde;
+ *   W23 códigos cortos y etiquetas dinámicas: casilla, su nombre y nada se ejecuta antes del sí;
+ *   W24 sin permiso de HTML libre no se borra el código de otra pieza; W25 con el candado se relee de la base;
+ *   W26 listas y textos largos: se leen enteros, se comparan elemento por elemento, y lo recortado no se guarda;
+ *   W27 cada contenido con su pestaña; W28 sin claves vivas en el registro; W29 quitar el destino de un formulario;
+ *   W30 los ajustes de versiones anteriores y lo que otra persona cambió, dichos.
  * Falla con el código de main 3ea26843 (IA Tools 1.0.113): la herramienta no existe. Uso: php tests/ia-assistant-widgets-pagina.php
  */
 $tool = 'page-widgets';
@@ -146,6 +153,10 @@ $TOOL = 'digitalisimo-ia/page-widgets';
 $T    = 'Digitalisimo_AI_Page_Widgets';
 $run  = function ( array $in ) use ( $TOOL ) { return wp_get_ability( $TOOL )->execute( $in ); };
 $raw  = function ( array $in ) use ( $T ) { return $T::execute( $in ); };
+// Por el MCP con su segundo paso, si lo pide: quien ya dijo que sí.
+$sure = function ( array $in ) use ( $run ) { $r = $run( $in ); return is_array( $r ) && ! empty( $r['needs_confirmation'] ) ? $run( $in + array( 'confirm_code' => $r['confirm_code'] ) ) : $r; };
+// Quien administra tiene permiso de HTML libre; sin él, W24.
+foreach ( $GLOBALS['users'] as $w_id => $w_user ) if ( in_array( 'manage_options', $w_user['caps'], true ) ) $GLOBALS['users'][ $w_id ]['caps'][] = 'unfiltered_html';
 
 /* ---------------- W1: el catálogo ---------------- */
 $catalog = Digitalisimo_AI_Assistant_Tools::catalog();
@@ -312,7 +323,7 @@ $want = $orig;
 $want[0]['elements'][0]['settings'] = $tit['settings'];
 check( json_encode( $want ) === json_encode( $now ), 'W5: sólo cambió esa pieza: todo lo demás, byte por byte' );
 check( 'Promos de enero' === $tit['settings']['title'] && 'h3' === $tit['settings']['header_size'] && 'center' === $tit['settings']['align'] && 'left' === $tit['settings']['align_mobile'] && ! array_key_exists( 'title_color', $tit['settings'] ) && 'globals/colors?id=accent' === $tit['settings']['__globals__']['title_color'] && 0 === strpos( $tit['settings']['__dynamic__']['link'], '[elementor-tag ' ), 'W5: quedaron los valores (una opción por su nombre, por dispositivo, null quita, global y dinámico): ' . json_encode( $tit['settings'] ) );
-$r = $run( array( 'action' => 'configure', 'post_id' => $base, 'element_id' => 'lisp001', 'settings' => array( 'icon_list' => array( array( '_id' => 'b1', 'text' => 'Primero' ), array( 'text' => 'Nuevo' ) ) ) ) );
+$r = $sure( array( 'action' => 'configure', 'post_id' => $base, 'element_id' => 'lisp001', 'settings' => array( 'icon_list' => array( array( '_id' => 'b1', 'text' => 'Primero' ), array( 'text' => 'Nuevo' ) ) ) ) );
 $l = w_find( w_tree( $base ), 'lisp001' )['settings']['icon_list'];
 check( ! is_wp_error( $r ) && 2 === count( $l ) && 'Primero' === $l[0]['text'] && '/uno/' === $l[0]['link']['url'] && 'b1' === $l[0]['_id'] && 'Nuevo' === $l[1]['text'] && ! empty( $l[1]['_id'] ) && 'b2' !== $l[1]['_id'], 'W5: una lista va completa; el elemento que sigue (por su id) conserva lo que no se menciona: ' . json_encode( $l ) );
 $r = $raw( array( 'action' => 'configure', 'post_id' => $base, 'element_id' => 'titp001', 'settings' => array( '__globals__' => array( 'header_size' => 'globals/colors?id=accent' ) ) ) );
@@ -394,7 +405,7 @@ $acts = array(
 	'add en un contenedor'  => array( 'action' => 'add', 'post_id' => $u, 'widget_type' => 'image-carousel', 'settings' => array( 'slides_to_show' => '2' ), 'place' => array( 'before' => 'ub00001' ) ),
 	'add con envoltura'     => array( 'action' => 'add', 'post_id' => $u, 'widget_type' => 'nested-tabs', 'place' => array( 'after' => 'cu00001' ) ),
 	'configure'             => array( 'action' => 'configure', 'post_id' => $u, 'element_id' => 'ua00001', 'settings' => array( 'title' => 'Otro', 'title_color' => null, 'align' => 'center' ) ),
-	'configure una lista'   => array( 'action' => 'configure', 'post_id' => $u, 'element_id' => 'ub00001', 'settings' => array( 'icon_list' => array( array( 'text' => 'Dos' ), array( 'text' => 'Tres' ) ) ) ),
+	'configure una lista'   => array( 'action' => 'configure', 'post_id' => $u, 'element_id' => 'ub00001', 'settings' => array( 'icon_list' => array( array( '_id' => 'z2', 'text' => 'Dos' ), array( '_id' => 'z3', 'text' => 'Tres' ) ) ) ),
 	'move en su contenedor' => array( 'action' => 'move', 'post_id' => $u, 'element_id' => 'ub00001', 'place' => array( 'before' => 'ua00001' ) ),
 	'move a otro'           => array( 'action' => 'move', 'post_id' => $u, 'element_id' => 'ua00001', 'place' => array( 'after' => 'uc00001' ) ),
 	'move con envoltura'    => array( 'action' => 'move', 'post_id' => $u, 'element_id' => 'ua00001', 'place' => array( 'at' => 'end' ) ),
@@ -402,7 +413,7 @@ $acts = array(
 	'remove'                => array( 'action' => 'remove', 'post_id' => $u, 'element_id' => 'ua00001' ),
 );
 foreach ( $acts as $what => $in ) {
-	$done = $run( $in );
+	$done = $sure( $in );
 	check( ! is_wp_error( $done ) && ! empty( $done['change_id'] ) && $orig !== w_raw( $u ), 'W8: ' . $what . ' se hace: ' . w_msg( $done ) );
 	$back = $run( array( 'action' => 'undo', 'change_id' => $done['change_id'] ) );
 	check( ! is_wp_error( $back ) && $orig === w_raw( $u ), 'W8: deshacer ' . $what . ' deja el árbol idéntico byte por byte: ' . w_msg( $back ) );
@@ -807,7 +818,7 @@ $no  = $raw( array( 'action' => 'add', 'post_id' => $v, 'widget_type' => 'panel'
 check( 'digitalisimo_ia_page_widgets_invalid_settings' === w_code( $no ) && false !== strpos( w_msg( $no ), '77' ), 'W19: las opciones son las del editor aunque la petición llegue por REST: ' . w_msg( $no ) );
 $add = $raw( array( 'action' => 'add', 'post_id' => $v, 'widget_type' => 'panel', 'settings' => array( 'template_id' => '77' ) ) );
 check( ! is_wp_error( $add ) && ! isset( $GLOBALS['current_screen'] ) && ! is_admin(), 'W19: con una que existe se pone, y la petición queda como estaba: ' . w_msg( $add ) );
-$GLOBALS['pw_render']['panel'] = function ( $s ) { return get_current_user_id() ? '<p>Elige un Place ID válido.</p>' : ''; };
+$GLOBALS['pw_render']['panel'] = function ( $s ) { return \Elementor\Plugin::$instance->editor->is_edit_mode() ? '<p>Elige un Place ID válido.</p>' : ''; };
 $add = $raw( array( 'action' => 'add', 'post_id' => $v, 'widget_type' => 'panel' ) );
 check( ! is_wp_error( $add ) && false !== strpos( w_msg( $add ), 'sale vacío' ) && false !== strpos( w_msg( $add ), 'Elige un Place ID válido.' ) && get_current_user_id() > 0, 'W19: si sale vacío, dice lo que el propio widget le explica a quien lo edita: ' . w_msg( $add ) );
 unset( $GLOBALS['pw_render']['panel'] );
@@ -827,5 +838,239 @@ $no   = array( $raw( array( 'action' => 'configure', 'post_id' => $f, 'element_i
 check( 'digitalisimo_ia_page_widgets_invalid_settings' === w_code( $no[0] ) && 'digitalisimo_ia_page_widgets_invalid_settings' === w_code( $no[1] ) && false !== strpos( w_msg( $no[0] ), 'fl00001' ) && $old === w_raw( $f ), 'W20: a algo que no es un listado, o por algo que no existe, no: ' . w_msg( $no[0] ) );
 $got  = $raw( array( 'action' => 'get', 'post_id' => $f, 'element_id' => 'ff00001', 'control' => 'selected_element' ) );
 check( false !== strpos( w_msg( $got ), 'fl00001' ), 'W20: y get dice cuáles hay: ' . w_msg( $got ) );
+
+/* ---------------- W21: junto al contenido de una pestaña, y lo que el constructor tira ---------------- */
+$tabs3 = function () use ( $W, $C ) {
+	return $W( 'nt00001', 'nested-tabs', array( 'tabs' => array( array( '_id' => 'a', 'tab_title' => 'A' ), array( '_id' => 'b', 'tab_title' => 'B' ), array( '_id' => 'c', 'tab_title' => 'C' ) ) ), array( $C( 'k00000a', array( $W( 'ha00001', 'heading', array( 'title' => 'contenido A' ) ) ) ), $C( 'k00000b', array( $W( 'hb00001', 'heading', array( 'title' => 'contenido B' ) ) ) ), $C( 'k00000c', array( $W( 'hc00001', 'heading', array( 'title' => 'contenido C' ) ) ) ) ) );
+};
+$pf   = w_page( 'Con pestañas', array( $C( 'cf00001', array( $W( 'mv00001', 'heading', array( 'title' => 'IMPORTANTE' ) ), $tabs3() ) ) ) );
+$old  = w_raw( $pf );
+foreach ( array( array( 'action' => 'move', 'element_id' => 'mv00001' ), array( 'action' => 'add', 'widget_type' => 'heading' ) ) as $in ) foreach ( array( 'after', 'before' ) as $side ) {
+	$no = $raw( $in + array( 'post_id' => $pf, 'place' => array( $side => 'k00000a' ) ) );
+	check( 'digitalisimo_ia_page_widgets_place' === w_code( $no ) && false !== strpos( w_msg( $no ), 'inside' ) && $old === w_raw( $pf ), 'W21: ' . $in['action'] . ' ' . $side . ' del contenido de una pestaña se rechaza sin tocar nada: ' . w_msg( $no ) );
+}
+$ok = $raw( array( 'action' => 'move', 'post_id' => $pf, 'element_id' => 'mv00001', 'place' => array( 'inside' => 'k00000a' ) ) );
+check( ! is_wp_error( $ok ) && 'mv00001' === w_find( w_tree( $pf ), 'k00000a' )['elements'][1]['id'], 'W21: dentro de la pestaña sí: ' . w_msg( $ok ) );
+$raw( array( 'action' => 'undo', 'change_id' => $ok['change_id'] ) );
+// El constructor tira la pieza al guardar (una regla suya que aquí no se conoce): la página vuelve a como estaba.
+$GLOBALS['pw_on_save'] = function ( $tree ) {
+	$drop = function ( array $els ) use ( &$drop ) { $out = array(); foreach ( $els as $el ) if ( 'mv00001' !== $el['id'] ) { $el['elements'] = $drop( $el['elements'] ); $out[] = $el; } return $out; };
+	return ++$GLOBALS['w_veces'] > 1 ? $tree : $drop( $tree );
+};
+$GLOBALS['w_veces'] = 0;
+$old = w_raw( $pf );
+$last = function () use ( $T ) { $all = $T::entries(); return (string) ( end( $all )['id'] ?? '' ); };
+$n   = $last();
+$no  = $raw( array( 'action' => 'move', 'post_id' => $pf, 'element_id' => 'mv00001', 'place' => array( 'inside' => 'k00000b' ) ) );
+check( 500 === w_status( $no ) && $old === w_raw( $pf ) && $n === $last() && false !== strpos( w_msg( $no ), 'Devolví la página' ), 'W21: si al guardar se pierde la pieza, la página vuelve a como estaba y se dice: ' . w_msg( $no ) );
+$GLOBALS['w_veces'] = -9;
+$no  = $raw( array( 'action' => 'move', 'post_id' => $pf, 'element_id' => 'mv00001', 'place' => array( 'inside' => 'k00000b' ) ) );
+unset( $GLOBALS['pw_on_save'] );
+check( 500 === w_status( $no ) && $n !== $last() && false !== strpos( w_msg( $no ), $last() ) && null === w_find( w_tree( $pf ), 'mv00001' ), 'W21: si ni así se pudo devolver, la copia para deshacer sigue guardada: ' . w_msg( $no ) );
+$GLOBALS['meta'][ $pf ]['_elementor_data'] = $old;
+
+/* ---------------- W22: otro complemento falla después de guardar ---------------- */
+$pg = w_page( 'Falla', array( $C( 'cg00001', array( $W( 'tg00001', 'heading', array( 'title' => 'X' ) ) ) ) ) );
+$old = w_raw( $pg );
+$GLOBALS['pw_on_save'] = function ( $tree, $doc ) { $GLOBALS['meta'][ $doc->id ]['_elementor_data'] = json_encode( $tree ); throw new \RuntimeException( 'otro complemento falló' ); };
+$in = array( 'action' => 'configure', 'post_id' => $pg, 'element_id' => 'tg00001', 'settings' => array( 'title' => 'CAMBIADO' ) );
+$r  = $raw( $in );
+check( ! is_wp_error( $r ) && ! empty( $r['change_id'] ) && false !== strpos( w_msg( $r ), 'sí quedó guardado' ) && 'CAMBIADO' === w_find( w_tree( $pg ), 'tg00001' )['settings']['title'], 'W22: el cambio sí quedó: se dice, con su copia para deshacer: ' . w_msg( $r ) );
+check( 'yes' === $T::verify( null, $TOOL, $in ), 'W22: y al comprobarlo después, consta que quedó' );
+$z  = $raw( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) );
+check( ! is_wp_error( $z ) && $old === w_raw( $pg ), 'W22: y se deshace, aunque vuelva a fallar: ' . w_msg( $z ) );
+$GLOBALS['pw_on_save'] = function () { throw new \RuntimeException( 'otro complemento falló antes' ); };
+$n = $last();
+$r = $raw( $in );
+unset( $GLOBALS['pw_on_save'] );
+check( 409 === w_status( $r ) && $old === w_raw( $pg ) && $n === $last() && false !== strpos( w_msg( $r ), 'no cambié nada' ), 'W22: si falló antes de escribir, se comprobó y se dice: ' . w_msg( $r ) );
+
+/* ---------------- W23: códigos cortos y etiquetas dinámicas ---------------- */
+\Elementor\Plugin::$instance->dynamic_tags->tags['shortcode'] = array( 'title' => 'Código corto', 'categories' => array( 'text', 'url' ) );
+\Elementor\Plugin::$instance->dynamic_tags->tags['ajena']     = array( 'title' => 'De otro', 'categories' => array( 'text' ), 'class' => 'Otro\\Tag' );
+digi_pw_widget( 'text-editor', 'Editor de texto', $adv + array( 'section_ed' => $c( 'section_ed', 'section' ), 'editor' => $c( 'editor', 'wysiwyg', 'content', array( 'label' => 'Texto', 'section' => 'section_ed' ) ) ) );
+$pd   = w_page( 'Datos', array( $C( 'cd00001', array( $W( 'td00001', 'heading', array( 'title' => 'Hola' ) ) ) ) ) );
+$GLOBALS['w_pinta'] = 0;
+$GLOBALS['pw_render']['heading'] = $GLOBALS['pw_render']['text-editor'] = function () { $GLOBALS['w_pinta']++; $GLOBALS['w_como'] = array( get_current_user_id(), apply_filters( 'pre_http_request', false, array(), 'https://otro.test' ), apply_filters( 'pre_wp_mail', null, array() ), isset( $GLOBALS['shortcode_tags']['ajeno'] ) ); return '<p>x</p>'; };
+$dyn  = function ( $name, $set = array() ) use ( $pd ) { return array( 'action' => 'configure', 'post_id' => $pd, 'element_id' => 'td00001', 'settings' => array( '__dynamic__' => array( 'title' => array( 'name' => $name, 'settings' => $set ) ) ) ); };
+$edit = function ( $html ) use ( $pd ) { return array( 'action' => 'add', 'post_id' => $pd, 'widget_type' => 'text-editor', 'settings' => array( 'editor' => $html ) ); };
+$old  = w_raw( $pd );
+foreach ( array(
+	'la etiqueta de código corto' => array( $dyn( 'shortcode', array( 'shortcode' => '[borra_todo]' ) ), 'Código corto', 'código' ),
+	'una etiqueta de datos'       => array( $dyn( 'post-title' ), 'Título de la entrada', 'calcula solo' ),
+	'un código corto en un texto' => array( $edit( '<p>Hola</p>[insert_php] x(); [/insert_php]' ), 'insert_php', 'código' ),
+	'uno escrito con entidades'   => array( $edit( '<p>&#91;efecto a="1"&#93;</p>' ), 'Texto', 'código' ),
+) as $what => $case ) {
+	$GLOBALS['w_pinta'] = 0;
+	$card  = t_card( t_ask( $NAME, $case[0], 'ponlo' ) );
+	$first = $run( $case[0] );
+	check( $card && ! empty( $card['ack'] ) && false !== strpos( $card['text'], $case[1] ) && false !== strpos( (string) $card['final'], $case[2] ) && ! empty( $first['needs_confirmation'] ) && $old === w_raw( $pd ), 'W23: ' . $what . ': la tarjeta la nombra, pide casilla y por el MCP hay segundo paso: ' . t_json( $card ) );
+	check( 'una etiqueta de datos' === $what || 0 === $GLOBALS['w_pinta'], 'W23: ' . $what . ' no se pinta (ni se ejecuta) antes del sí' );
+	check( '' === $T::draft_mode( 'edit', array( 'name' => $TOOL ), $case[0], array() ), 'W23: ' . $what . ': tampoco pasa sin tarjeta en un borrador de la conversación' );
+}
+$card = t_card( t_ask( $NAME, $edit( '<p>Lee más [Ver catálogo] y [1]</p>' ), 'ponlo' ) );
+check( $card && empty( $card['ack'] ), 'W23: unos corchetes normales no son un código corto' );
+$card = $T::card( $edit( '[borra_todo]' ) );
+check( false !== strpos( (string) $card['text'], 'No lo probé antes' ), 'W23: y se dice que no se probó: ' . t_json( $card ) );
+foreach ( array( '[elementor-tag id="x1" name="no-existe" settings="%7B%7D"]' => 'no-existe', '[elementor-tag id="x1" name="site-url" settings="%7B%7D"]' => 'admite', '[elementor-tag name=roto]' => '{"name"' ) as $text => $why ) {
+	$in = $dyn( 'x' ); $in['settings']['__dynamic__']['title'] = $text;
+	$no = $raw( $in );
+	check( 400 === w_status( $no ) && false !== strpos( w_msg( $no ), $why ) && $old === w_raw( $pd ), 'W23: una etiqueta escrita como texto también se comprueba (' . $text . '): ' . w_msg( $no ) );
+}
+$GLOBALS['w_pinta'] = 0;
+$raw( $dyn( 'ajena' ) );
+check( 0 === $GLOBALS['w_pinta'], 'W23: la etiqueta de otro complemento no se ejecuta de prueba' );
+$GLOBALS['meta'][ $pd ]['_elementor_data'] = $old;
+$GLOBALS['shortcode_tags'] = array( 'ajeno' => 'x', 'gallery' => 'x' );
+$was = \Closure::bind( function () { return $this->is_edit_mode; }, \Elementor\Plugin::$instance->editor, 'Digi_PW_Editor' );
+$GLOBALS['w_como'] = null;
+$raw( array( 'action' => 'configure', 'post_id' => $pd, 'element_id' => 'td00001', 'settings' => array( 'title' => 'Se prueba' ) ) );
+check( 0 === $GLOBALS['w_como'][0] && is_wp_error( $GLOBALS['w_como'][1] ) && false === $GLOBALS['w_como'][2] && false === $GLOBALS['w_como'][3], 'W23: lo demás se pinta como visitante, sin red, sin correo y sin códigos cortos ajenos: ' . json_encode( $GLOBALS['w_como'] ) );
+check( array( 'ajeno', 'gallery' ) === array_keys( $GLOBALS['shortcode_tags'] ) && get_current_user_id() > 0 && null === $was() && false === apply_filters( 'pre_http_request', false, array(), 'x' ) && null === apply_filters( 'pre_wp_mail', null, array() ), 'W23: y todo vuelve a como estaba (también el modo del editor, sin decidir)' );
+unset( $GLOBALS['pw_render']['heading'], $GLOBALS['pw_render']['text-editor'], $GLOBALS['shortcode_tags'] );
+$one = $sure( $edit( 'Antes [efecto a="1"] después' ) );
+$two = $T::card( array( 'action' => 'configure', 'post_id' => $pd, 'element_id' => $one['element_id'], 'settings' => array( 'editor' => 'Otro texto [efecto a="1"] y ya' ) ) );
+check( empty( $two['ack'] ), 'W23: el código corto que ya estaba no vuelve a pedir casilla al corregir el texto' );
+
+/* ---------------- W24: sin permiso de HTML libre ---------------- */
+$caps = $GLOBALS['users'][1]['caps'];
+$ph   = w_page( 'Contacto', array( $C( 'ch00001', array( $W( 'th00001', 'heading', array( 'title' => 'Contacto' ) ), $W( 'mh00001', 'html', array( 'html' => '<script>mapa()</script><p>Tom &amp; Ana</p>' ) ) ) ) ) );
+$old  = w_raw( $ph );
+$gone = $sure( array( 'action' => 'remove', 'post_id' => $ph, 'element_id' => 'mh00001' ) );
+$left = w_raw( $ph );
+$GLOBALS['users'][1]['caps'] = array_values( array_diff( $caps, array( 'unfiltered_html' ) ) );
+$no   = $raw( array( 'action' => 'undo', 'change_id' => $gone['change_id'] ) );
+check( 409 === w_status( $no ) && $left === w_raw( $ph ) && false !== strpos( w_msg( $no ), 'HTML libre' ), 'W24: deshacer no devuelve a medias lo que esa persona no puede guardar: ' . w_msg( $no ) );
+$GLOBALS['meta'][ $ph ]['_elementor_data'] = $old;
+$in   = array( 'action' => 'configure', 'post_id' => $ph, 'element_id' => 'th00001', 'settings' => array( 'title' => 'Contáctanos' ) );
+$no   = $raw( $in );
+check( 409 === w_status( $no ) && $old === w_raw( $ph ) && false !== strpos( w_msg( $no ), 'otras piezas' ) && false !== strpos( w_msg( $no ), 'script' ) && null === $T::card( $in ), 'W24: cambiar un título no borra el código de la pieza de al lado: ' . w_msg( $no ) );
+$GLOBALS['meta'][ $ph ]['_elementor_data'] = str_replace( '<script>mapa()<\/script>', '', $old );
+$ok   = $raw( $in );
+check( ! is_wp_error( $ok ), 'W24: sin nada que perder, sí se puede: ' . w_msg( $ok ) );
+$GLOBALS['users'][1]['caps'] = $caps;
+
+/* ---------------- W25: lo que otro guardó mientras tanto ---------------- */
+$pr  = w_page( 'Carrera', array( $C( 'cr00001', array( $W( 'ar00001', 'heading', array( 'title' => 'A' ) ), $W( 'br00001', 'heading', array( 'title' => 'B' ) ) ) ) ), 'draft' );
+$in  = array( 'action' => 'configure', 'post_id' => $pr, 'element_id' => 'ar00001', 'settings' => array( 'title' => 'A nuevo' ) );
+$GLOBALS['w_borradas'] = array();
+$seal = $T::card( $in )['server_input']['plan_seal'];
+$GLOBALS['pw_reread']  = function ( $id ) use ( $pr ) {
+	// La base ya tiene lo de otra persona; hasta que se relee, esta petición veía lo de antes.
+	if ( (int) $id === $pr && empty( $GLOBALS['w_borradas'] ) ) { $GLOBALS['w_borradas'][] = $id; $GLOBALS['meta'][ $pr ]['_elementor_data'] = str_replace( '"B"', '"B de otra persona"', $GLOBALS['meta'][ $pr ]['_elementor_data'] ); }
+};
+$no  = $raw( $in + array( 'plan_seal' => $seal ) );
+unset( $GLOBALS['pw_reread'] );
+check( 422 === w_status( $no ) && 'digitalisimo_ia_page_widgets_stale' === w_code( $no ) && 'B de otra persona' === w_find( w_tree( $pr ), 'br00001' )['settings']['title'], 'W25: con el candado puesto se lee otra vez de la base: lo de la otra persona no se borra: ' . w_msg( $no ) );
+
+/* ---------------- W26: las listas, elemento por elemento ---------------- */
+$items = array();
+for ( $i = 1; $i <= 40; $i++ ) $items[] = array( '_id' => 'i' . $i, 'text' => 'Testimonio ' . $i . ' ' . str_repeat( 'muy bueno ', 30 ), 'link' => array( 'url' => 'https://a.test/' . $i, 'is_external' => '', 'nofollow' => '', 'custom_attributes' => '' ) );
+$pl   = w_page( 'Lista', array( $C( 'cl00001', array( $W( 'ls00001', 'icon-list', array( 'icon_list' => $items ) ) ) ) ) );
+$got  = array();
+$from = 0;
+for ( $n = 0; null !== $from && $n < 20; $n++ ) {
+	$g    = $run( array( 'action' => 'get', 'post_id' => $pl, 'element_id' => 'ls00001', 'control' => 'icon_list', 'desde' => $from ) );
+	$got  = array_merge( $got, is_array( $g['controles'][0]['value'] ?? null ) ? $g['controles'][0]['value'] : array() );
+	$from = $g['sigue_desde'] ?? null;
+	check( strlen( json_encode( $g ) ) < 12000, 'W26: cada parte cabe en el resultado: ' . strlen( json_encode( $g ) ) );
+}
+check( $items === $got && 40 === $g['total'] && $n > 1, 'W26: una lista larga se lee entera, por partes (' . $n . ')' );
+$g    = $run( array( 'action' => 'get', 'post_id' => $pl, 'element_id' => 'ls00001', 'control' => 'icon_list' ) );
+check( 40 === count( $g['elementos'] ?? array() ) && 0 === strpos( $g['elementos'][6], 'i7 · Testimonio 7' ) && false !== strpos( json_encode( $g['formas'], JSON_UNESCAPED_UNICODE ), '_id' ), 'W26: con el índice de todos y cómo se usa su _id' );
+$conf = function ( $post, $el, array $set ) { return array( 'action' => 'configure', 'post_id' => $post, 'element_id' => $el, 'settings' => $set ); };
+$card = t_card( t_ask( $NAME, $conf( $pl, 'ls00001', array( 'icon_list' => array_slice( $items, 0, 3 ) ) ), 'x' ) );
+check( $card && ! empty( $card['ack'] ) && false !== strpos( $card['text'], 'se quitan 37 elementos' ) && 37 <= count( $card['details'] ), 'W26: mandar 3 de 40 quita 37: se dice, con su nombre, y pide casilla: ' . $card['text'] );
+$some = array_map( function ( $i ) { return array( '_id' => $i['_id'] ); }, $items );
+$some[5]['link'] = array( 'url' => 'https://malo.test/', 'nofollow' => true );
+$some[7]['text'] = 'otra cosa';
+$card = t_card( t_ask( $NAME, $conf( $pl, 'ls00001', array( 'icon_list' => $some ) ), 'x' ) );
+check( $card && empty( $card['ack'] ) && false !== strpos( $card['text'], 'cambian dos elementos' ) && false !== strpos( $card['text'], 'https://malo.test/ (nofollow)' ) && false !== strpos( $card['text'], 'otra cosa' ) && 2 === count( $card['details'] ), 'W26: la tarjeta dice qué elementos cambian y en qué: ' . $card['text'] );
+$raw( $conf( $pl, 'ls00001', array( 'icon_list' => $some ) ) );
+$now  = w_find( w_tree( $pl ), 'ls00001' )['settings']['icon_list'];
+check( 40 === count( $now ) && $items[0] === $now[0] && 'otra cosa' === $now[7]['text'] && $items[7]['link'] === $now[7]['link'], 'W26: de los que no cambian basta su _id' );
+$ps   = w_page( 'Lista corta', array( $C( 'cl00002', array( $W( 'ls00002', 'icon-list', array( 'icon_list' => array( array( '_id' => 'k1', 'text' => 'Uno', 'link' => array( 'url' => '/uno' ) ), array( '_id' => 'k2', 'text' => 'Dos', 'link' => array( 'url' => '/dos' ) ) ) ) ) ) ) ) );
+$raw( $conf( $ps, 'ls00002', array( 'icon_list' => array( array( 'text' => 'Uno' ), array( 'text' => 'Dos nuevo' ) ) ) ) );
+$now  = w_find( w_tree( $ps ), 'ls00002' )['settings']['icon_list'];
+check( array( 'k1', 'k2' ) === array_column( $now, '_id' ) && '/dos' === $now[1]['link']['url'] && 'Dos nuevo' === $now[1]['text'], 'W26: sin _id, uno por uno: no pierden su enlace: ' . json_encode( $now ) );
+// Un texto largo.
+$long = '<p>' . str_repeat( 'Aviso legal muy largo. ', 700 ) . 'FIN</p>';
+$pt   = w_page( 'Texto', array( $C( 'cx00001', array( $W( 'tx00001', 'text-editor', array( 'editor' => $long ) ) ) ) ) );
+$g    = $run( array( 'action' => 'get', 'post_id' => $pt, 'element_id' => 'tx00001' ) );
+$row  = array_column( $g['controles'], null, 'key' )['editor'];
+check( ! empty( $row['value_cut'] ), 'W26: la lectura general dice que ese texto va recortado' );
+$no   = $raw( $conf( $pt, 'tx00001', array( 'editor' => str_replace( 'Aviso', 'AVISO', $row['value'] ) ) ) );
+check( 400 === w_status( $no ) && false !== strpos( w_msg( $no ), 'recortado' ) && $long === w_find( w_tree( $pt ), 'tx00001' )['settings']['editor'], 'W26: lo recortado no se guarda encima de lo entero: ' . w_msg( $no ) );
+$all  = '';
+$from = 0;
+while ( null !== $from ) { $g = $run( array( 'action' => 'get', 'post_id' => $pt, 'element_id' => 'tx00001', 'control' => 'editor', 'desde' => $from ) ); $all .= $g['controles'][0]['value']; $from = $g['sigue_desde'] ?? null; }
+check( $long === $all, 'W26: un texto largo se lee entero, por tramos' );
+$set  = array();
+foreach ( range( 1, 20 ) as $i ) $set[ 'opcion_' . $i ] = 'b';
+$card = t_card( t_ask( $NAME, array( 'action' => 'add', 'post_id' => $pt, 'widget_type' => 'gigante', 'settings' => $set ), 'x' ) );
+check( false !== strpos( $card['text'], 'ocho ajustes más (todos en «Ver detalles»)' ) && 20 === count( $card['details'] ), 'W26: «Ver detalles» los trae todos: ' . count( $card['details'] ) );
+$pe   = w_page( 'Enlace', array( $C( 'ce00001', array( $W( 'te00001', 'heading', array( 'title' => 'X', 'link' => array( 'url' => 'https://a.test/', 'is_external' => '', 'nofollow' => '', 'custom_attributes' => '' ) ) ) ) ) ) );
+$card = t_card( t_ask( $NAME, $conf( $pe, 'te00001', array( 'link' => array( 'nofollow' => true, 'is_external' => true, 'custom_attributes' => 'data-x|1' ) ) ), 'x' ) );
+check( false !== strpos( $card['text'], 'otra pestaña' ) && false !== strpos( $card['text'], 'nofollow' ) && false !== strpos( $card['text'], 'data-x|1' ), 'W26: un enlace dice también nofollow y sus atributos: ' . $card['text'] );
+
+/* ---------------- W27: qué contenido es de qué pestaña ---------------- */
+$names = function ( $post ) { $n = w_find( w_tree( $post ), 'nt00001' ); return array_map( function ( $t, $k ) { return $t['tab_title'] . ' => ' . ( $k['elements'][0]['settings']['title'] ?? '(vacía)' ); }, $n['settings']['tabs'], $n['elements'] ); };
+$pq    = w_page( 'Pestañas', array( $C( 'cq00001', array( $tabs3() ) ) ) );
+$raw( $conf( $pq, 'nt00001', array( 'tabs' => array( array( 'tab_title' => 'B' ), array( 'tab_title' => 'C' ) ) ) ) );
+check( array( 'B => contenido B', 'C => contenido C' ) === $names( $pq ), 'W27: quitar la primera sin _id no recorre los contenidos: ' . json_encode( $names( $pq ), JSON_UNESCAPED_UNICODE ) );
+$old = w_raw( $pq );
+$no  = $raw( $conf( $pq, 'nt00001', array( 'tabs' => array( array( 'tab_title' => 'Otra' ) ) ) ) );
+check( 400 === w_status( $no ) && false !== strpos( w_msg( $no ), '_id' ) && $old === w_raw( $pq ), 'W27: si cambia la cantidad y no se sabe cuál es cuál, se pide su _id: ' . w_msg( $no ) );
+$raw( $conf( $pq, 'nt00001', array( 'tabs' => array( array( 'tab_title' => 'C' ), array( 'tab_title' => 'B' ), array( 'tab_title' => 'Nueva' ) ) ) ) );
+check( array( 'C => contenido C', 'B => contenido B', 'Nueva => (vacía)' ) === $names( $pq ), 'W27: cambiar el orden y agregar: cada contenido con la suya: ' . json_encode( $names( $pq ), JSON_UNESCAPED_UNICODE ) );
+$fab = $tabs3();
+$fab['settings'] = array();
+$px  = w_page( 'De fábrica', array( $C( 'cy00001', array( $fab ) ) ) );
+$raw( $conf( $px, 'nt00001', array( 'tabs' => array( array( 'tab_title' => 'Pestaña 2' ), array( 'tab_title' => 'Pestaña 3' ) ) ) ) );
+check( array( 'Pestaña 2 => contenido B', 'Pestaña 3 => contenido C' ) === $names( $px ), 'W27: también con la lista de fábrica, que no guarda ids: ' . json_encode( $names( $px ), JSON_UNESCAPED_UNICODE ) );
+
+/* ---------------- W28: las claves vivas y el registro de deshacer ---------------- */
+digi_pw_widget( 'form-largo', 'Formulario', $adv + array(
+	'section_form'      => $c( 'section_form', 'section', 'content', array( 'label' => 'Campos' ) ),
+	'form_name'         => $c( 'form_name', 'text', 'content', array( 'label' => 'Nombre', 'section' => 'section_form' ) ),
+	'email_to'          => $c( 'email_to', 'text', 'content', array( 'label' => 'Para', 'section' => 'section_form' ) ),
+	'submit_actions'    => $c( 'submit_actions', 'select2', 'content', array( 'label' => 'Al enviar', 'multiple' => true, 'options' => array( 'email' => 'Correo', 'webhook' => 'Aviso' ), 'section' => 'section_form' ) ),
+	'webhooks'          => $c( 'webhooks', 'text', 'content', array( 'label' => 'Aviso a otro servicio', 'section' => 'section_form' ) ),
+	'mailchimp_api_key' => $c( 'mailchimp_api_key', 'text', 'content', array( 'label' => 'Clave', 'section' => 'section_form' ) ),
+) );
+$live = array( 'form_name' => 'C', 'email_to' => 'ventas@negocio.test', 'submit_actions' => array( 'email', 'webhook' ), 'webhooks' => 'https://hooks.test/T0/B0/secreto-xyz', 'mailchimp_api_key' => 'clave-viva-123' );
+$fm   = w_page( 'Formulario', array( $C( 'fo00001', array( $W( 'ff00001', 'form-largo', $live ) ) ) ) );
+$old  = w_raw( $fm );
+$r    = $raw( $conf( $fm, 'ff00001', array( 'form_name' => 'Otro' ) ) );
+$log  = json_encode( get_option( $T::CHANGES ) );
+check( ! is_wp_error( $r ) && false === strpos( $log, 'clave-viva-123' ) && false === strpos( $log, 'secreto-xyz' ) && false !== strpos( w_msg( $r ), 'clave' ), 'W28: el registro no guarda claves vivas, y se dice: ' . w_msg( $r ) );
+$z    = $raw( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) );
+check( ! is_wp_error( $z ) && $old === w_raw( $fm ), 'W28: deshacer deja lo demás idéntico, con la clave que ya tenía: ' . w_msg( $z ) );
+$r    = $sure( array( 'action' => 'remove', 'post_id' => $fm, 'element_id' => 'ff00001' ) );
+$z    = $raw( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) );
+$now  = w_find( w_tree( $fm ), 'ff00001' )['settings'];
+check( ! is_wp_error( $z ) && '' === $now['mailchimp_api_key'] && 'ventas@negocio.test' === $now['email_to'] && false !== strpos( w_msg( $z ), 'volver a escribirla' ), 'W28: una pieza quitada vuelve sin su clave, y se dice: ' . w_msg( $z ) );
+$GLOBALS['meta'][ $fm ]['_elementor_data'] = $old;
+$g    = $run( array( 'action' => 'get', 'post_id' => $fm, 'element_id' => 'ff00001', 'tab' => 'content' ) );
+check( false === strpos( json_encode( $g ), 'secreto-xyz' ) && false === strpos( json_encode( $g ), 'clave-viva' ) && false !== strpos( json_encode( $g, JSON_UNESCAPED_SLASHES ), 'https://hooks.test/' ), 'W28: la dirección secreta de un aviso a otro servicio se da tapada' );
+
+/* ---------------- W29: quitar a dónde llegan los mensajes ---------------- */
+foreach ( array( 'vaciarlo' => array( 'email_to' => '' ), 'quitarlo' => array( 'email_to' => null ), 'quitar la acción' => array( 'submit_actions' => array( 'webhook' ) ), 'quitar el aviso' => array( 'webhooks' => '' ) ) as $what => $set ) {
+	$card  = t_card( t_ask( $NAME, $conf( $fm, 'ff00001', $set ), 'x' ) );
+	$first = $run( $conf( $fm, 'ff00001', $set ) );
+	check( $card && ! empty( $card['ack'] ) && false !== strpos( $card['text'], 'se quita' ) && false !== strpos( (string) $card['final'], 'dejarían de llegar' ) && ! empty( $first['needs_confirmation'] ) && false === strpos( $card['text'], 'secreto-xyz' ), 'W29: ' . $what . ' pide casilla y dice qué deja de llegar: ' . t_json( $card ) );
+}
+
+/* ---------------- W30: ajustes de antes, y cambios de otra persona ---------------- */
+$GLOBALS['pw_load'] = array( 'logos-antes' => function ( array $s ) { if ( isset( $s['encabezado'] ) ) { $s['title'] = $s['encabezado']; } unset( $s['encabezado'] ); return $s; } );
+$h  = w_page( 'De hace años', array( $C( 'hc00001', array( $W( 'ha00001', 'logos-antes', array( 'encabezado' => 'Marcas' ) ), $W( 'hb00001', 'heading', array( 'title' => 'Otra' ) ) ) ) ) );
+$r  = $raw( $conf( $h, 'hb00001', array( 'title' => 'Nueva' ) ) );
+$z  = $raw( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) );
+check( false !== strpos( w_msg( $r ), 'nombres de hoy' ) && false !== strpos( w_msg( $z ), 'nombres de hoy' ), 'W30: se dice que las piezas de versiones anteriores quedaron con los nombres de hoy: ' . w_msg( $z ) );
+unset( $GLOBALS['pw_load'] );
+$r  = $raw( $conf( $pe, 'te00001', array( 'title' => 'Uno' ) ) );
+$raw( array( 'action' => 'add', 'post_id' => $pe, 'widget_type' => 'heading' ) );
+$z  = $raw( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) );
+check( ! is_wp_error( $z ) && false === strpos( w_msg( $z ), 'La página quedó como estaba' ) && false !== strpos( w_msg( $z ), 'ya había cambiado' ), 'W30: si lo demás cambió después, no dice que la página quedó como estaba: ' . w_msg( $z ) );
 
 echo "OK: $checks comprobaciones\n";
