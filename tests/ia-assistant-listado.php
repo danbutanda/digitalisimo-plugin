@@ -2060,6 +2060,16 @@ namespace {
 	check( is_wp_error( $u ) && 500 === $u->get_error_data()['status'] && false !== strpos( $err( $u ), 'No se deshizo bien' ) && ! $done( $r['change_id'] ), 'L24: un deshacer que no quedó no se da por hecho: ' . $err( $u ) );
 	unset( $GLOBALS['wash_save'] );
 
+	/* L25: un listado no cabe en una barra sin cierre: la tarjeta avisa que así no se podrá publicar. */
+	$bar = array( $w( 'tit0001', 'heading', array( 'title' => 'Envío gratis' ) ) );
+	l_reset( $portada, $bar );
+	$was = array( $GLOBALS['posts'][ $portada ]->post_type, $GLOBALS['meta'][ $portada ] );
+	$GLOBALS['posts'][ $portada ]->post_type = 'elementor_library';
+	$GLOBALS['meta'][ $portada ] = array( '_elementor_template_type' => 'popup', '_elementor_data' => json_encode( $bar ), '_elementor_page_settings' => array( 'close_button' => '', 'overlay' => '', 'vertical_position' => 'top', 'width' => array( 'unit' => 'vw', 'size' => 100 ) ) ) + $was[1];
+	$card = $CLASS::card( array( 'action' => 'add', 'post_id' => $portada, 'term' => 'Repostería' ) );
+	check( false !== strpos( (string) ( $card['text'] ?? '' ), 'Así no se podrá publicar: la ventana «' ), 'L25: poner un listado en una barra encendida sin cierre lo avisa: ' . t_json( $card ) );
+	list( $GLOBALS['posts'][ $portada ]->post_type, $GLOBALS['meta'][ $portada ] ) = $was;
+
 	l_kit( $FACTORY );
 	l_reset( $portada, $tree );
 

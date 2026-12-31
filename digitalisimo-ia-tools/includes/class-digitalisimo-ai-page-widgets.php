@@ -182,6 +182,19 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			return $args;
 		}
 		$inner = $args['execute_callback'];
+		if ( in_array( $name, array( 'elementor/publish-document', 'elementor/update-page-settings' ), true ) && is_callable( $args['permission_callback'] ?? null ) ) {
+			// En el escritorio se niega antes de proponer: una tarjeta que después no se puede cumplir sobra. Por MCP lo dice quien ejecuta.
+			$may_inner                   = $args['permission_callback'];
+			$args['permission_callback'] = static function ( ...$params ) use ( $may_inner, $name ) {
+				$may = call_user_func_array( $may_inner, $params );
+				if ( true !== $may || ! class_exists( 'Digitalisimo_AI_Assistant_Context', false ) || ! Digitalisimo_AI_Assistant_Context::allows( $name ) ) {
+					return $may;
+				}
+				$in   = is_array( $params[0] ?? null ) ? $params[0] : array();
+				$trap = self::asked_trap( $name, $in );
+				return '' === $trap ? $may : self::error( 'no_way_out', $trap, 409 );
+			};
+		}
 		if ( in_array( $name, array( 'elementor/manage-elements', 'elementor/build-composition' ), true ) ) {
 			// Escribirían encima de lo que la persona ya confirmó y el constructor no ve: ver hidden_pending().
 			$args['execute_callback'] = static function ( ...$params ) use ( $inner ) {
@@ -272,6 +285,22 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			return $result;
 		};
 		return $args;
+	}
+
+	/** Lo que diría quien ejecuta esa petición si dejara una ventana encendida sin cierre; '' si no. Sólo lee. */
+	private static function asked_trap( $name, array $in ) {
+		$post_id = (int) ( $in['post_id'] ?? 0 );
+		if ( $post_id <= 0 || ! current_user_can( 'edit_post', $post_id ) ) {
+			return '';
+		}
+		if ( 'elementor/update-page-settings' === $name ) {
+			return is_array( $in['settings'] ?? null ) ? self::settings_trap( $post_id, $in['settings'] ) : '';
+		}
+		self::reread_post( $post_id );
+		$auto = self::own_autosave( $post_id );
+		// Lo hecho sobre un diseño que la página ya no tiene no se publica (shelve_old_design()).
+		$trap = self::publish_trap( $post_id, $auto && ! self::is_outdated( $auto->ID, $post_id ) ? (int) $auto->ID : 0 );
+		return '' !== $trap ? 'No lo publiqué. ' . $trap : '';
 	}
 
 	/** Por qué publicar eso (la página, con lo que esta persona tenga pendiente) dejaría una ventana encendida sin cómo cerrarla; '' si no. */

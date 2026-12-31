@@ -635,6 +635,7 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 				'replace'  => $place['replace'],
 				'previous' => $place['previous'],
 				'section'  => $section,
+				'trap'     => Digitalisimo_AI_Popup_Rules::traps( (int) $post->ID, array( 'tree' => $after ) ),
 				'retitle'  => $retitle,
 				'note'     => $note,
 				'told'     => $told,
@@ -2424,7 +2425,7 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 		if ( $dirty ) {
 			return $dirty;
 		}
-		return self::sealed( array( 'post' => $post, 'convert' => $items, 'skipped' => $skipped, 'tree' => $new, 'read' => self::print_of( $tree ) ), $input );
+		return self::sealed( array( 'post' => $post, 'convert' => $items, 'skipped' => $skipped, 'tree' => $new, 'trap' => Digitalisimo_AI_Popup_Rules::traps( (int) $post->ID, array( 'tree' => $new ) ), 'read' => self::print_of( $tree ) ), $input );
 	}
 
 	/**
@@ -2871,6 +2872,9 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 			$text .= ' Es parte de todo tu sitio: se verá en todas las páginas que la usan.';
 		}
 		$text .= in_array( (string) ( $post->post_status ?? '' ), array( 'publish', 'private' ), true ) ? ' Tu sitio no cambia todavía: queda guardado sin publicar para que lo revises primero.' : ' Es un borrador: no se ve en tu sitio.';
+		if ( '' !== (string) ( $plan['trap'] ?? '' ) ) {
+			$text .= ' Así no se podrá publicar: ' . $plan['trap'];
+		}
 		if ( self::self_editing( (int) $post->ID ) ) {
 			$text .= ' ' . self::SELF_EDITING;
 		}
@@ -2922,6 +2926,9 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 			$text .= ' Tu sitio no cambia todavía: queda guardada sin publicar para que la revises primero.';
 		} else {
 			$text .= ' Es un borrador: no se ve en tu sitio.';
+		}
+		if ( '' !== (string) ( $plan['trap'] ?? '' ) ) {
+			$text .= ' Así no se podrá publicar: ' . $plan['trap'];
 		}
 		if ( self::self_editing( (int) $post->ID ) ) {
 			$text .= ' ' . self::SELF_EDITING;

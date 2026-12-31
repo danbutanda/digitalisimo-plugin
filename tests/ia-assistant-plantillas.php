@@ -740,6 +740,16 @@ $tall = array( $w( 'spacer', array( 'space' => $px( 600 ) ), 'sp1' ) );
 $GLOBALS['meta'][ $aut ]['_elementor_data'] = json_encode( array_merge( $note, $tall ) );
 $r = $pub( array( 'post_id' => $low ) );
 check( 'digitalisimo_ia_page_widgets_no_way_out' === ( is_wp_error( $r ) ? $r->get_error_code() : '' ) && 0 === $ran && $has( $msg( $r ), 'No lo publiqué. Así la ventana «Aviso bajo» quedaría encendida sin cómo cerrarla' ), 'T32: publicar en una barra encendida un espacio de 600 px se niega y no publica: ' . $msg( $r ) );
+// En el escritorio ni se propone: el motivo sale al preguntar por el permiso. Por MCP lo dice quien ejecuta.
+$asks = function ( $name, array $in, $desk = true ) {
+	$may = Digitalisimo_AI_Page_Widgets::publish_args( array( 'permission_callback' => function () { return true; }, 'execute_callback' => function () { return true; } ), $name )['permission_callback'];
+	Digitalisimo_AI_Assistant_Context::arm( $desk ? new class() { public function get_header() { return wp_create_nonce( Digitalisimo_AI_Assistant::NONCE ); } } : null );
+	return Digitalisimo_AI_Assistant_Context::with( $name, 'write', function () use ( $may, $in ) { return $may( $in ); } );
+};
+$r = $asks( 'elementor/publish-document', array( 'post_id' => $low ) );
+check( is_wp_error( $r ) && $has( $msg( $r ), 'No lo publiqué. Así la ventana «Aviso bajo»' ) && true === $asks( 'elementor/publish-document', array( 'post_id' => $low ), false ), 'T32: en el escritorio ni sale la tarjeta de publicar: ' . $msg( $r ) );
+$r = $asks( 'elementor/update-page-settings', array( 'post_id' => $low, 'settings' => array( 'overlay' => 'yes', 'prevent_close_on_background_click' => 'yes' ) ) );
+check( is_wp_error( $r ) && true === $asks( 'elementor/update-page-settings', array( 'post_id' => $low, 'settings' => array( 'close_button' => 'yes' ) ) ), 'T32: ni la de unos ajustes que la dejan sin cierre; la que le pone botón, sí: ' . $msg( $r ) );
 $GLOBALS['meta'][ $aut ]['_elementor_page_settings'] = array( 'close_button' => 'yes' ) + $bar;
 check( ! is_wp_error( $pub( array( 'post_id' => $low ) ) ) && 1 === $ran, 'T32: si lo pendiente trae también su botón para cerrar, se publica' );
 $GLOBALS['meta'][ $aut ] = array( '_elementor_page_settings' => $bar, '_elementor_data' => json_encode( $note ) ) + $GLOBALS['meta'][ $aut ];
