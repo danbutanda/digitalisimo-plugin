@@ -44,8 +44,18 @@ trait Digitalisimo_AI_Page_More {
 		$id   = (int) $id;
 		$want = array_map( function ( $n ) use ( $db ) { return '%' . $db->esc_like( $n ) . '%'; }, array( '"templateID":' . $id . ',', '"templateID":' . $id . '}', '"templateID":"' . $id . '"' ) );
 		if ( $pending ) {
-			$rows = (array) $db->get_results( $db->prepare( "SELECT DISTINCT o.ID, o.post_title FROM {$db->postmeta} m INNER JOIN {$db->posts} p ON p.ID = m.post_id INNER JOIN {$db->posts} o ON o.ID = IF( p.post_type = 'revision', p.post_parent, p.ID ) WHERE m.meta_key = '_elementor_data' AND ( ( p.post_type = 'revision' AND p.post_name LIKE '%%-autosave-v1' ) OR ( p.post_type <> 'revision' AND p.post_status NOT IN ( 'trash', 'auto-draft', 'inherit' ) ) ) AND o.post_status NOT IN ( 'trash', 'auto-draft' ) AND o.ID <> %d AND ( m.meta_value LIKE %s OR m.meta_value LIKE %s OR m.meta_value LIKE %s ) LIMIT 2000", array_merge( array( (int) $but ), $want ) ) ); // phpcs:ignore WordPress.DB
-			return array( count( $rows ), array_map( function ( $row ) { return '«' . self::clip( (string) $row->post_title, 50 ) . '»'; }, array_slice( $rows, 0, 3 ) ) );
+			// Los autoguardados se cuentan por su página: se resuelve aquí, no en la consulta.
+			$rows = (array) $db->get_results( $db->prepare( "SELECT p.ID, p.post_title, p.post_type, p.post_name, p.post_parent, p.post_status FROM {$db->postmeta} m INNER JOIN {$db->posts} p ON p.ID = m.post_id WHERE m.meta_key = '_elementor_data' AND p.post_status NOT IN ( 'trash', 'auto-draft' ) AND ( m.meta_value LIKE %s OR m.meta_value LIKE %s OR m.meta_value LIKE %s ) ORDER BY p.ID DESC LIMIT 5000", $want ) ); // phpcs:ignore WordPress.DB
+			$out  = array();
+			foreach ( $rows as $row ) {
+				if ( 'revision' === (string) $row->post_type ) {
+					$row = false !== strpos( (string) $row->post_name, '-autosave' ) ? get_post( (int) $row->post_parent ) : null; // Una versión del historial no cuenta.
+				}
+				if ( $row && ! in_array( (string) $row->post_status, array( 'trash', 'auto-draft', 'inherit' ), true ) && (int) $row->ID !== (int) $but ) {
+					$out[ (int) $row->ID ] = '«' . self::clip( (string) $row->post_title, 50 ) . '»';
+				}
+			}
+			return array( count( $out ), array_slice( array_values( $out ), 0, 3 ) );
 		}
 		$rows = (array) $db->get_results( $db->prepare( "SELECT DISTINCT p.ID, p.post_title FROM {$db->postmeta} m INNER JOIN {$db->posts} p ON p.ID = m.post_id WHERE m.meta_key = '_elementor_data' AND p.post_type <> 'revision' AND p.post_status NOT IN ( 'trash', 'auto-draft', 'inherit' ) AND ( m.meta_value LIKE %s OR m.meta_value LIKE %s OR m.meta_value LIKE %s ) LIMIT 2000", $want ) ); // phpcs:ignore WordPress.DB
 		return array( count( $rows ), array_map( function ( $row ) { return '«' . self::clip( (string) $row->post_title, 50 ) . '»'; }, array_slice( $rows, 0, 3 ) ) );
@@ -68,7 +78,7 @@ trait Digitalisimo_AI_Page_More {
 			return '';
 		}
 		list( $n, $names ) = self::global_uses( $id, true, $page );
-		return ' El widget global «' . self::clip( (string) get_the_title( $id ), 60 ) . '» ' . ( $n ? 'se queda: lo ' . ( 1 === $n ? 'usa ' : 'usan ' ) . self::count_words( $n, 'página o plantilla', 'páginas o plantillas' ) . ' (' . ( $n > count( $names ) ? implode( ', ', $names ) . '…' : self::join( $names ) ) . '), publicada o con el cambio sin publicar.' : 'se va a la papelera: no lo usa ninguna otra página.' );
+		return ' El widget global «' . self::clip( (string) get_the_title( $id ), 60 ) . '» ' . ( $n ? 'se queda: lo ' . ( 1 === $n ? 'usa ' : 'usan ' ) . self::count_words( $n, 'página o plantilla', 'páginas o plantillas' ) . ' (' . ( $n > count( $names ) ? implode( ', ', $names ) . '…' : self::join( $names ) ) . '), contando lo que está puesto sin publicar.' : ( in_array( (string) get_post_status( $page ), array( 'publish', 'private' ), true ) && self::global_uses( $id )[0] ? 'se queda: esta página todavía lo tiene publicado.' : 'se va a la papelera: no lo usa ninguna otra página.' ) );
 	}
 
 	/** Lo que lleva dentro una caja que se quita o se copia: una fila por pieza, y lo delicado por su nombre. @return array{0:array[],1:string} */

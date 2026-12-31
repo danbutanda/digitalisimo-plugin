@@ -193,12 +193,10 @@ class K_DB extends Fake_DB {
 	public function get_col( $q ) { return array(); }
 	public function get_results( $q ) {
 		$out = array();
-		$but = strpos( $q[0], 'o.ID <>' ) ? (int) ( is_array( $q[1][0] ) ? $q[1][0][0] : $q[1][0] ) : -1; // También los autoguardados, por su página.
+		$all = false !== strpos( $q[0], 'p.post_parent' ); // La que cuenta también los autoguardados pide todas las filas.
 		foreach ( $GLOBALS['posts'] as $p ) {
-			if ( $but >= 0 && 'revision' === $p->post_type && false !== strpos( (string) ( $p->post_name ?? '' ), '-autosave' ) ) { $p = (object) array( 'ID' => $p->post_parent, 'post_title' => get_post( $p->post_parent )->post_title, 'post_type' => 'x', 'post_status' => 'x', 'raw' => $GLOBALS['meta'][ $p->ID ]['_elementor_data'] ?? '' ); }
-			if ( (int) $p->ID === $but ) continue;
 			foreach ( preg_grep( '/^%.*%$/', is_array( $q[1][0] ?? null ) ? $q[1][0] : (array) $q[1] ) as $n ) {
-				if ( 'revision' !== $p->post_type && 'trash' !== $p->post_status && false !== strpos( (string) ( $p->raw ?? $GLOBALS['meta'][ $p->ID ]['_elementor_data'] ?? '' ), trim( $n, '%' ) ) ) { $out[ $p->ID ] = (object) array( 'ID' => $p->ID, 'post_title' => $p->post_title ); }
+				if ( ( $all || 'revision' !== $p->post_type ) && 'trash' !== $p->post_status && false !== strpos( (string) ( $GLOBALS['meta'][ $p->ID ]['_elementor_data'] ?? '' ), trim( $n, '%' ) ) ) { $out[ $p->ID ] = (object) array( 'ID' => $p->ID, 'post_title' => $p->post_title, 'post_type' => $p->post_type, 'post_name' => $p->post_name ?? '', 'post_parent' => $p->post_parent ?? 0, 'post_status' => $p->post_status ); }
 			}
 		}
 		return array_values( $out );
@@ -285,11 +283,15 @@ foreach ( array( 'agregar otra pieza' => array( 'action' => 'add', 'widget_type'
 $r = $raw( array( 'action' => 'configure', 'post_id' => $gid, 'element_id' => $one, 'settings' => array( 'title' => 'Otro texto' ) ) );
 check( ! is_wp_error( $r ), 'K9: configurarla, sí: ' . k_msg( $r ) );
 $raw( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) );
-$g5   = k_page( 'De donde sale', array( $B( 'cl00001', 'container', array( $H( 'hl00001', 'Saludo' ) ) ) ) );
+$g5   = k_page( 'De donde sale', array( $B( 'cl00001', 'container', array( $H( 'hl00001', 'Saludo' ) ) ) ), 'draft' );
 $g6   = k_page( 'Donde está pendiente', array( $B( 'cl00002', 'container', array( $H( 'hl00002', 'Otra' ) ) ) ) );
 $made = $raw( array( 'action' => 'save_global', 'post_id' => $g5, 'element_id' => 'hl00001' ) );
 $card = $T::card_filter( null, $T::NAME, array( 'action' => 'undo', 'change_id' => $made['change_id'] ) );
 check( $card && false !== strpos( $card['text'], 'se va a la papelera' ), 'K9: deshacer un global dice que se va a la papelera: ' . t_json( $card ) );
+$GLOBALS['posts'][ $g5 ]->post_status = 'publish'; // Si la página ya lo publicó, deshacer no lo quita de lo publicado.
+$card = $T::card_filter( null, $T::NAME, array( 'action' => 'undo', 'change_id' => $made['change_id'] ) );
+check( $card && false !== strpos( $card['text'], 'todavía lo tiene publicado' ), 'K9: y si esta página ya lo publicó, que se queda: ' . t_json( $card ) );
+$GLOBALS['posts'][ $g5 ]->post_status = 'draft';
 $pend = k_page( 'x', array( $B( 'cl00002', 'container', array( $W( 'gl00001', 'digitalisimo-global', array(), array( 'templateID' => $made['global_id'] ) ) ) ) ), 'inherit', 'revision' );
 foreach ( array( 'post_parent' => $g6, 'post_name' => $g6 . '-autosave-v1', 'post_author' => 99 ) as $k => $v ) $GLOBALS['posts'][ $pend ]->$k = $v;
 $card = $T::card_filter( null, $T::NAME, array( 'action' => 'undo', 'change_id' => $made['change_id'] ) );
