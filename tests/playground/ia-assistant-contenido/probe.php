@@ -558,3 +558,34 @@ foreach ( $free as $id ) {
 k_check( $q0 < 120, 'R: la lista recorre el contenido una vez (' . $q0 . ' consultas)' );
 $r = k_run( $N, array( 'action' => 'edit', 'menu' => 'Con WhatsApp', 'item' => 'WhatsApp', 'settings' => array( 'description' => 'password: [clave oculta]' ) ) );
 k_check( $no( $r, 'la clave de verdad se pierde' ), 'R: lo tapado no se guarda: ' . k_json( $r ) );
+
+/* ================= Pendientes menores (2026-12-31) ================= */
+// «Sin usar», página siguiente: lo que se empezó a usar después no se nombra.
+$few = array( 'action' => 'list', 'unused' => true, 'limit' => 2 );
+k_run( $M, $few );
+$two = $ids( k_run( $M, $few + array( 'page' => 2 ) ) );
+if ( count( $two ) ) {
+	$late = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Tarde', 'post_content' => '<img src="' . wp_get_attachment_url( $two[0] ) . '" alt="">' ) );
+	Digitalisimo_AI_Content_Uses::forget();
+	$r = k_run( $M, $few + array( 'page' => 2 ) );
+	k_check( ! in_array( $two[0], $ids( $r ), true ) && false !== strpos( (string) ( $r['nota'] ?? '' ), 'Dejé fuera uno' ), 'P: lo que se empezó a usar después de la primera página no se da por «sin usar»: ' . k_json( $r ) );
+	wp_delete_post( $late, true );
+}
+k_check( count( $two ) > 0, 'P: hay una segunda página que comprobar' );
+// Lo que queda sin texto, y deshacer algo que regresa código, por la tarjeta de verdad.
+$vid  = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Video', 'post_content' => '<p>Mira cómo afilamos.</p>' ) );
+$card = Digitalisimo_AI_Content_Edit::card( array( 'action' => 'update', 'post_id' => $vid, 'set' => array( 'content' => '<!-- wp:video --><figure class="wp-block-video"><video controls src="https://playground.test/taller.mp4"></video></figure><!-- /wp:video -->' ) ) );
+k_check( false !== strpos( (string) ( $card['text'] ?? '' ), 'sólo con el video o audio «taller.mp4»' ) && false === strpos( $card['text'], 'SIN contenido' ), 'P: una página que se queda con un video no está sin contenido: ' . k_json( $card ) );
+$js = "<p>Hola</p>\n<script>window.contador=1;</script>";
+wp_update_post( wp_slash( array( 'ID' => $vid, 'post_content' => $js ) ) );
+$r  = k_run( $E, array( 'action' => 'update', 'post_id' => $vid, 'set' => array( 'content' => '<p>Hola a todos</p>' ) ) );
+$u  = k_run( $E, array( 'action' => 'undo', 'change_id' => $r['change_id'] ?? '' ), false );
+k_check( ! empty( $u['needs_confirmation'] ) && false !== strpos( (string) $u['text'], 'vuelve el código' ) && false === strpos( get_post( $vid )->post_content, 'script' ), 'P: deshacer que regresa un programa pide el segundo paso y lo dice: ' . k_json( $u ) );
+$u  = k_run( $E, array( 'action' => 'undo', 'change_id' => $r['change_id'] ?? '' ) );
+k_check( $ok( $u ) && $js === get_post( $vid )->post_content, 'P: y con él queda idéntico: ' . k_json( $u ) );
+// Un correo entre «<» y «>» no es código, con las dos personas.
+foreach ( array( $admin, $autor ) as $who ) {
+	wp_set_current_user( $who );
+	k_check( ! Digitalisimo_AI_Assistant_Tools::string_needs_review( 'Escribe a <ana@tienda.test>' ) && Digitalisimo_AI_Assistant_Tools::string_needs_review( 'Escribe a <ana@tienda.test onclick=x()>' ), 'P: un correo entre signos no es código; con un onclick, sí (' . $who . ')' );
+}
+wp_set_current_user( $admin );
