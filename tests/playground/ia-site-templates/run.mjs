@@ -312,7 +312,7 @@ let browser = null;
 async function open() {
 	const dir = fs.mkdtempSync( path.join( os.tmpdir(), 'digi-tpl-chrome-' ) );
 	// Sin salir a internet: las tipografías de fuera, si no contestan, dejan la página a medio cargar.
-	const process_ = spawn( chrome, [ '--headless=new', '--no-sandbox', '--disable-gpu', '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1', `--user-data-dir=${ dir }`, '--remote-debugging-port=0', 'about:blank' ], { stdio: [ 'ignore', 'ignore', 'pipe' ] } );
+	const process_ = spawn( chrome, [ '--headless=new', '--no-sandbox', '--disable-gpu', '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1', `--user-data-dir=${ dir }`, '--remote-debugging-port=0', 'about:blank' ], { stdio: [ 'ignore', 'ignore', 'pipe' ], env: { ...process.env, ...( os.tmpdir().length > 60 ? { TMPDIR: '/tmp' } : {} ) } } ); // Su socket no admite rutas largas.
 	const address = await new Promise( ( done, fail ) => { let text = ''; process_.on( 'exit', ( code ) => fail( new Error( `Chrome se cerró (${ code }): ${ text.slice( -600 ) }` ) ) ); process_.on( 'error', fail ); process_.stderr.on( 'data', ( d ) => { text += d; const m = text.match( /ws:\/\/\S+/ ); if ( m ) { done( m[ 0 ] ); } } ); } );
 	const socket = new WebSocket( address );
 	await new Promise( ( done ) => { socket.onopen = done; } );
