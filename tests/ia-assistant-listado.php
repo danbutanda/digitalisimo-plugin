@@ -84,6 +84,8 @@
  *       cuatro diseños × (piel limpia / con restos de otra piel / cambiada en el editor) × diez peticiones normales
  *       (120 combinaciones): la tarjeta coincide con los ajustes finales de la piel en uso y deshacer deja el árbol
  *       idéntico. 13 comprobaciones de L22 fallan con el código de ed1c549c.
+ * L24   Sin HTML libre: con dos piezas de id repetido borraba el código ajeno y contestaba «ok»; se niega, también al
+ *       deshacer, y un deshacer que no quedó no se marca como deshecho. Fallan con 86c2f99d.
  * Falla con el código de main fe8fe31b (IA Tools 1.0.110): la herramienta no existe. Uso: php tests/ia-assistant-listado.php
  */
 namespace Elementor {
@@ -100,7 +102,7 @@ namespace Elementor {
 		public function __construct( $id, $main ) { $this->id = (int) $id; $this->main = (int) $main; }
 		public function get_main_id() { return $this->main; }
 		public function get_elements_data() { $data = json_decode( (string) ( $GLOBALS['meta'][ $this->id ]['_elementor_data'] ?? '[]' ), true ); return is_array( $data ) ? $data : array(); }
-		public function save( $data ) { $GLOBALS['meta'][ $this->id ]['_elementor_data'] = json_encode( $data['elements'] ); $GLOBALS['saves'][] = $this->id; return true; }
+		public function save( $data ) { $GLOBALS['meta'][ $this->id ]['_elementor_data'] = json_encode( isset( $GLOBALS['wash_save'] ) ? call_user_func( $GLOBALS['wash_save'], $data['elements'] ) : $data['elements'] ); $GLOBALS['saves'][] = $this->id; return true; }
 		public function get_wp_preview_url() { return 'https://sitio.test/?page_id=' . $this->main . '&preview_id=' . $this->main . '&preview_nonce=abc123&preview=true'; }
 		public function get_edit_url() { return 'https://sitio.test/wp-admin/post.php?post=' . $this->main . '&action=elementor'; }
 	}
@@ -2028,6 +2030,36 @@ namespace {
 	$r = $mcp( array( 'action' => 'add', 'term' => 'Repostería' ) );
 	check( is_wp_error( $r ) && 500 === ( $r->get_error_data()['status'] ?? 0 ) && false !== strpos( $err( $r ), 'revísala' ), 'L23: si no se sabe cómo quedó, no se da por hecho ni por no hecho: ' . $err( $r ) );
 	unset( $GLOBALS['crash_save'] );
+	/* L24: guardar limpia la página entera a quien no tiene HTML libre: si algo ajeno se perdería, no se guarda. */
+	check( ! current_user_can( 'unfiltered_html' ), 'L24: esta persona no tiene HTML libre' );
+	$w    = function ( $id, $type, array $set ) { return array( 'id' => $id, 'elType' => 'widget', 'widgetType' => $type, 'settings' => $set, 'elements' => array() ); };
+	$one  = array( $w( 'dup0001', 'html', array( 'html' => '<script>uno()</script>' ) ) );
+	$two  = array_merge( $one, array( $w( 'dup0001', 'html', array( 'html' => '<script>dos()</script>' ) ) ) );
+	$CHG  = $CLASS::CHANGES;
+	$done = function ( $id ) use ( $CLASS ) { return ! empty( $CLASS::get( $id )['undone'] ); };
+	l_reset( $portada, $two );
+	$ev = t_ask( $NAME, array( 'action' => 'add', 'post_id' => $portada, 'term' => 'Repostería' ), 'pon lo último' );
+	check( l_refused( $ev, $portada, $two ), 'L24: con dos piezas de id repetido y su código, ni tarjeta ni cambio: ' . t_json( t_card( $ev ) ) );
+	$r = $mcp( array( 'action' => 'add', 'term' => 'Repostería' ) );
+	check( is_wp_error( $r ) && 422 === $r->get_error_data()['status'] && false !== strpos( $err( $r ), 'HTML libre' ) && $two === l_staged( $portada ), 'L24: por el MCP tampoco, y dice por qué: ' . $err( $r ) );
+	l_reset( $portada, $one );
+	$r = $mcp( array( 'action' => 'add', 'term' => 'Repostería' ) );
+	check( ! is_wp_error( $r ), 'L24: sin ids repetidos lo ajeno se conserva, y sí: ' . $err( $r ) );
+	// Lo que vuelve al deshacer lo puso otra persona y a ésta se le guardaría distinto.
+	$put = function ( $id, array $more ) use ( $CHG ) { foreach ( $GLOBALS['options'][ $CHG ] as &$row ) if ( $row['id'] === $id ) $row = array_merge( $row, $more ); unset( $row ); };
+	$put( $r['change_id'], array( 'previous' => $w( 'btn0001', 'button', array( 'link' => array( 'url' => 'https://a.test/?a=1&b=2' ), 'custom_css' => '.a > b{x:"&"}' ) ) ) );
+	$mid = l_staged( $portada );
+	$u   = $mcp( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) );
+	check( is_wp_error( $u ) && 422 === $u->get_error_data()['status'] && $mid === l_staged( $portada ) && ! $done( $r['change_id'] ), 'L24: deshacer se niega sin tocar nada, y no queda como deshecho: ' . $err( $u ) );
+	$ev  = t_ask( $NAME, array( 'action' => 'undo', 'change_id' => $r['change_id'] ), 'deshazlo' );
+	check( ! t_card( $ev ) && $mid === l_staged( $portada ), 'L24: ni propone la tarjeta' );
+	// Si a pesar de todo el sitio guardó otra cosa, no se dice que volvió.
+	$put( $r['change_id'], array( 'previous' => $w( 'btn0001', 'button', array( 'text' => 'Ver' ) ) ) );
+	$GLOBALS['wash_save'] = function ( array $els ) { return array_values( array_filter( $els, function ( $el ) { return 'btn0001' !== $el['id']; } ) ); };
+	$u = $mcp( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) );
+	check( is_wp_error( $u ) && 500 === $u->get_error_data()['status'] && false !== strpos( $err( $u ), 'No se deshizo bien' ) && ! $done( $r['change_id'] ), 'L24: un deshacer que no quedó no se da por hecho: ' . $err( $u ) );
+	unset( $GLOBALS['wash_save'] );
+
 	l_kit( $FACTORY );
 	l_reset( $portada, $tree );
 

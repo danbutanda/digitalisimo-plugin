@@ -1,6 +1,7 @@
 <?php
 defined( 'ABSPATH' ) || exit;
 require_once __DIR__ . '/class-digitalisimo-ai-fixed-cards.php';
+require_once __DIR__ . '/class-digitalisimo-ai-page-widgets.php';
 
 /**
  * Una sección que se actualiza sola con lo último publicado, desde el Asistente y el MCP. Una página armada copiando a
@@ -618,6 +619,11 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 				$missing += get_post_meta( (int) $id, '_thumbnail_id', true ) ? 0 : 1;
 			}
 		}
+		$after = self::placed( $tree, $place, $section );
+		$dirty = self::dirty( $after, self::ids_of( $section ), $tree );
+		if ( $dirty ) {
+			return $dirty;
+		}
 		return self::sealed(
 			array(
 				'post'     => $post,
@@ -640,6 +646,35 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 			),
 			$input
 		);
+	}
+
+	/** El diseño con la sección puesta: en lugar de la que reemplaza, o en su lugar entre las demás. */
+	private static function placed( array $tree, array $place, array $section ) {
+		if ( '' !== $place['replace'] ) {
+			return Digitalisimo_AI_Fixed_Cards::swap( $tree, array( $place['replace'] => array( $section ) ) );
+		}
+		array_splice( $tree, min( (int) $place['index'], count( $tree ) ), 0, array( $section ) );
+		return $tree;
+	}
+
+	/** Todos los identificadores de una pieza y de lo que lleva dentro. @return string[] */
+	private static function ids_of( array $el ) {
+		$out = array( (string) ( $el['id'] ?? '' ) );
+		foreach ( array_filter( (array) ( $el['elements'] ?? array() ), 'is_array' ) as $kid ) {
+			$out = array_merge( $out, self::ids_of( $kid ) );
+		}
+		return $out;
+	}
+
+	/**
+	 * Guardar limpia la página ENTERA a quien no tiene HTML libre. keeping() regresa lo que no se toca, menos lo que no sabe de
+	 * quién es (dos piezas con el mismo identificador): si algo se perdería, no se guarda (Page_Widgets::scrubbed()).
+	 *
+	 * @return WP_Error|null
+	 */
+	private static function dirty( array $after, array $mine, array $before ) {
+		$why = Digitalisimo_AI_Page_Widgets::scrub_note( $after, $mine, $before );
+		return '' !== $why ? self::error( 'sanitized', $why, 422 ) : null;
 	}
 
 	/** `undo` también comprueba sus claves: con una mal nombrada (`change`) deshacía lo último en vez del cambio pedido. */
@@ -995,9 +1030,11 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 				return self::error( 'gone', 'La sección que iba a cambiar ya no está en ' . self::where( $post ) . '. No cambié nada.', 422 );
 			}
 			$plan['previous'] = $at['node'];
-			$tree             = Digitalisimo_AI_Fixed_Cards::swap( $tree, array( $plan['replace'] => array( $section ) ) );
-		} else {
-			array_splice( $tree, min( (int) $plan['index'], count( $tree ) ), 0, array( $section ) );
+		}
+		$tree  = self::placed( $tree, $plan, $section );
+		$dirty = self::dirty( $tree, self::ids_of( $section ), $loaded['tree'] );
+		if ( $dirty ) {
+			return $dirty;
 		}
 		// La copia para deshacer, ANTES de escribir.
 		$id    = self::add( array( 'post' => (int) $post->ID, 'section' => (string) $section['id'], 'previous' => $plan['previous'], 'where' => self::where( $post ), 'label' => self::label( $plan ) ) );
@@ -1103,8 +1140,9 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 			return $loaded;
 		}
 		if ( isset( $entry['items'] ) ) {
-			$plan = self::undo_check_convert( $entry, $post, $loaded['tree'] );
-			return is_wp_error( $plan ) ? $plan : $plan + array( 'read' => self::print_of( $loaded['tree'] ) );
+			$plan  = self::undo_check_convert( $entry, $post, $loaded['tree'] );
+			$dirty = is_wp_error( $plan ) ? $plan : self::dirty_back( $loaded['tree'], $plan['map'] );
+			return $dirty ? $dirty : $plan + array( 'read' => self::print_of( $loaded['tree'] ) );
 		}
 		$at = Digitalisimo_AI_Fixed_Cards::locate( $loaded['tree'], (string) ( $entry['section'] ?? '' ) );
 		if ( null === $at ) {
@@ -1116,7 +1154,22 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 		if ( 1 !== Digitalisimo_AI_Fixed_Cards::count_id( $loaded['tree'], (string) $entry['section'] ) ) {
 			return self::error( 'same_id', self::SAME_ID, 422 );
 		}
+		$dirty = self::dirty_back( $loaded['tree'], array( (string) $entry['section'] => is_array( $entry['previous'] ?? null ) ? array( $entry['previous'] ) : array() ) );
+		if ( $dirty ) {
+			return $dirty;
+		}
 		return array( 'post' => $post, 'previous' => is_array( $entry['previous'] ?? null ) ? $entry['previous'] : null, 'label' => (string) ( $entry['label'] ?? '' ), 'retouched' => self::retouched( $entry['look'] ?? null, $at['node'] ) ? array( 'la sección' ) : array(), 'read' => self::print_of( $loaded['tree'] ) );
+	}
+
+	/** ¿A esta persona se le guardaría distinto lo que vuelve (o lo de al lado) al deshacer? @return WP_Error|null */
+	private static function dirty_back( array $tree, array $map ) {
+		$mine = array();
+		foreach ( $map as $back ) {
+			foreach ( array_filter( (array) $back, 'is_array' ) as $el ) {
+				$mine = array_merge( $mine, self::ids_of( $el ) );
+			}
+		}
+		return self::dirty( Digitalisimo_AI_Fixed_Cards::swap( $tree, $map ), $mine, $tree );
 	}
 
 	protected static function apply_undo( array $plan ) {
@@ -1144,10 +1197,29 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 				return self::error( 'gone', 'Esa sección ya no está en ' . self::where( $post ) . ' (o su identificador se repite): no deshice nada.', 422 );
 			}
 		}
-		$tree = Digitalisimo_AI_Fixed_Cards::swap( $tree, $map );
+		$dirty = self::dirty_back( $tree, $map );
+		if ( $dirty ) {
+			return $dirty;
+		}
+		$tree  = Digitalisimo_AI_Fixed_Cards::swap( $tree, $map );
 		$saved = self::save( $loaded['doc'], $tree );
 		if ( is_wp_error( $saved ) ) {
 			return $saved;
+		}
+		// Sólo queda como deshecho si de verdad volvió: lo de antes está, la sección no, y a esta persona no se le guardó otra cosa.
+		$now  = method_exists( $saved, 'get_elements_data' ) ? (array) $saved->get_elements_data() : array();
+		$back = array();
+		foreach ( $map as $id => $els ) {
+			foreach ( array_filter( (array) $els, 'is_array' ) as $el ) {
+				$back[ (string) $el['id'] ] = true;
+			}
+			$back += array( (string) $id => false );
+		}
+		foreach ( $back as $id => $there ) {
+			$back[ $id ] = $there !== ( null !== Digitalisimo_AI_Fixed_Cards::locate( $now, (string) $id ) );
+		}
+		if ( array_filter( $back ) || Digitalisimo_AI_Page_Widgets::came_out_different( $tree, $now ) ) {
+			return new WP_Error( self::ERR . 'not_undone', 'No se deshizo bien: al guardar, el sitio dejó algo distinto de como estaba en ' . self::where( $post ) . '. Revísala en el editor (en su historial está la versión anterior). La copia para deshacer sigue guardada.', array( 'status' => 500 ) );
 		}
 		$live = in_array( (string) ( $post->post_status ?? '' ), array( 'publish', 'private' ), true );
 		$out  = array(
@@ -2347,6 +2419,10 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 				$why[] = ( '' !== $row['titulo'] ? self::quoted( $row['titulo'] ) : 'una sección sin título' ) . ': ' . $row['motivo'];
 			}
 			return self::error( 'no_terms', 'No cambié nada en ' . self::where( $post ) . ': ' . implode( ' · ', $why ) . ' Si alguna muestra publicaciones y la persona la quiere como lista, repite con sections: [{section, term}] (term "*": todo el sitio); si no lo sabes, pregunta.', 404 );
+		}
+		$dirty = self::dirty( $new, array_merge( array(), ...array_map( function ( $item ) { return self::ids_of( $item['section'] ); }, $items ) ), $tree );
+		if ( $dirty ) {
+			return $dirty;
 		}
 		return self::sealed( array( 'post' => $post, 'convert' => $items, 'skipped' => $skipped, 'tree' => $new, 'read' => self::print_of( $tree ) ), $input );
 	}

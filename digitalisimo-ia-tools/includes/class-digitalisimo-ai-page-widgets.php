@@ -2,6 +2,7 @@
 defined( 'ABSPATH' ) || exit;
 
 require_once __DIR__ . '/class-digitalisimo-ai-widget-schema.php';
+require_once __DIR__ . '/class-digitalisimo-ai-classic-content.php';
 require_once __DIR__ . '/class-digitalisimo-ai-page-more.php';
 require_once __DIR__ . '/class-digitalisimo-ai-popup-rules.php';
 
@@ -2710,6 +2711,16 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			return 'Tu usuario no tiene permiso de HTML libre, y guardar esta página desde él borraría código de otras piezas (' . self::join( array_slice( $lost['code'], 0, 4 ) ) . '). No cambié nada. Pídeselo a un administrador del sitio.';
 		}
 		return $lost['other'] ? 'Tu usuario no tiene permiso de HTML libre, y guardar esta página desde él cambiaría direcciones, CSS u otros datos de otras piezas (' . self::join( array_slice( $lost['other'], 0, 4 ) ) . '). No cambié nada. Pídeselo a un administrador del sitio.' : '';
+	}
+
+	/** Lo mismo, para las otras herramientas que guardan el diseño entero con keeping(): '' o por qué no. */
+	public static function scrub_note( array $after, array $mine, array $before ) {
+		return self::scrubbed( $after, $mine, $before );
+	}
+
+	/** Después de guardar: ¿a esta persona se le guardó otra cosa que `$after`? Con HTML libre no se limpia nada. */
+	public static function came_out_different( array $after, array $saved ) {
+		return ! current_user_can( 'unfiltered_html' ) && (bool) array_filter( Digitalisimo_AI_Classic_Content::lost( $after, $saved ) );
 	}
 
 	/** Una pieza sin las claves vivas que tenga puestas, para el registro de deshacer: [ la copia, cómo se llaman ]. */
