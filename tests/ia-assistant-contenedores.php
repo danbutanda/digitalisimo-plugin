@@ -108,6 +108,14 @@ foreach ( array(
 	list( , $done ) = $chat( array( 'action' => 'undo' ) );
 	check( 'ok' === ( $done['status'] ?? '' ) && $old === k_raw( $q ), "K2: $what: deshacer regresa también los anchos de las otras: " . t_json( $done ) . k_raw( $q ) );
 }
+/* El ancho tiene un tope distinto por pantalla (`device_args`): 98 en escritorio, 100 en tableta y celular. */
+$was = k_raw( $q );
+$r   = $raw( array( 'action' => 'configure', 'post_id' => $q, 'element_id' => 'col0001', 'settings' => array( '_inline_size' => 70, '_inline_size_tablet' => 100 ) ) );
+$one = k_find( k_tree( $q ), 'col0001' )['settings'];
+check( ! is_wp_error( $r ) && 70 === $one['_inline_size'] && 100 === $one['_inline_size_tablet'], 'K2: una columna a todo lo ancho en tableta: ' . k_msg( $r ) );
+$GLOBALS['meta'][ $q ]['_elementor_data'] = $was;
+$r = $raw( array( 'action' => 'configure', 'post_id' => $q, 'element_id' => 'col0001', 'settings' => array( '_inline_size' => 100 ) ) );
+check( is_wp_error( $r ) && false !== strpos( k_msg( $r ), 'el máximo es 98' ) && $was === k_raw( $q ), 'K2: en escritorio el tope sigue siendo 98: ' . k_msg( $r ) );
 $r = $raw( array( 'action' => 'remove', 'post_id' => $q, 'element_id' => 'col0002' ) );
 $GLOBALS['meta'][ $q ]['_elementor_data'] = str_replace( '"_column_size":100,"_inline_size":null},"elements":[{"id":"tis0001"', '"_column_size":100,"_inline_size":77},"elements":[{"id":"tis0001"', k_raw( $q ) );
 $z = $raw( array( 'action' => 'undo', 'change_id' => $r['change_id'] ?? '' ) );

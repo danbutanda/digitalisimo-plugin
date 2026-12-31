@@ -109,7 +109,7 @@ namespace {
 			$this->boxes = array(
 				'container' => new Digi_PW_Widget( 'container', 'Contenedor', $base + array( 'flex_direction' => $c( 'flex_direction', 'choose', 'layout', array( 'label' => 'Dirección', 'options' => array( 'row' => array( 'title' => 'Fila' ), 'column' => array( 'title' => 'Columna' ) ), 'is_responsive' => true, 'section' => 'section_layout' ) ), 'custom_css' => $c( 'custom_css', 'code', 'advanced', array( 'label' => 'CSS propio', 'language' => 'css' ) ) ) ),
 				'section'   => new Digi_PW_Widget( 'section', 'Sección', $base + array( 'structure' => $c( 'structure', 'structure', 'layout', array( 'section' => 'section_layout' ) ) ) ),
-				'column'    => new Digi_PW_Widget( 'column', 'Columna', $base + array( '_inline_size' => $c( '_inline_size', 'number', 'layout', array( 'label' => 'Ancho (%)', 'is_responsive' => true, 'section' => 'section_layout' ) ), '_column_size' => $c( '_column_size', 'select', 'layout' ) ) ),
+				'column'    => new Digi_PW_Widget( 'column', 'Columna', $base + array( '_inline_size' => $c( '_inline_size', 'number', 'layout', array( 'label' => 'Ancho (%)', 'is_responsive' => true, 'section' => 'section_layout', 'min' => 2, 'max' => 98, 'device_args' => array( 'tablet' => array( 'max' => 100 ), 'mobile' => array( 'placeholder' => 100, 'max' => 100 ) ) ) ), '_column_size' => $c( '_column_size', 'select', 'layout' ) ) ),
 			);
 		}
 		public function create_element_instance( array $data ) { return new Digi_PW_Element( $data ); }

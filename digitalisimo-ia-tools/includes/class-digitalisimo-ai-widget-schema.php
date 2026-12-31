@@ -154,7 +154,9 @@ final class Digitalisimo_AI_Widget_Schema {
 					continue;
 				}
 				$one = array( 'name' => $name ) + $control;
-				unset( $one['default'], $one['is_responsive'] );
+				unset( $one['default'], $one['is_responsive'], $one['device_args'] );
+				// Lo propio de esa pantalla: una columna llega a 98 % en escritorio y a 100 % en tableta y celular.
+				$one = array_merge( $one, (array) ( $control['device_args'][ $device ] ?? array() ) );
 				if ( array_key_exists( $device . '_default', $control ) ) {
 					$one['default'] = $control[ $device . '_default' ];
 				}
