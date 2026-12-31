@@ -644,4 +644,15 @@ $err = wp_get_ability( $AB )->check_permissions( array( 'action' => 'privacy_req
 check( is_wp_error( $err ) && $ERR . 'pending' === $err->get_error_code() && $T::not_applied( $err ) && 'request-pending' === $status( $made['request_id'] ), 'H13: la solicitud pendiente, por el MCP, es un error de plan: ni aviso ni código' );
 check( 'm•••@ejemplo.test' === Digitalisimo_AI_Admin_Site_Tools::masked( 'maria.lopez@ejemplo.test' ) && '•••' === Digitalisimo_AI_Admin_Site_Tools::masked( 'sin-arroba' ), 'H13: del correo sólo queda la primera letra y el dominio' );
 
+/* ---------------- H14: «cuenta N» si otra persona se llama justo así ---------------- */
+$kept = $GLOBALS['users'];
+if ( ! function_exists( 'is_user_member_of_blog' ) ) { function is_user_member_of_blog( $id = 0, $blog = 0 ) { return isset( $GLOBALS['users'][ (int) $id ] ); } }
+if ( ! function_exists( 'get_user_by' ) ) { function get_user_by( $by, $id ) { $u = $GLOBALS['users'][ (int) $id ] ?? null; return $u ? (object) array( 'ID' => (int) $id, 'display_name' => $u['name'], 'user_login' => $u['login'] ?? '', 'user_email' => '' ) : false; } }
+$ev   = t_ask( $NAME, array( 'action' => 'export', 'content' => 'entradas', 'author' => 'cuenta 1' ) );
+check( false !== strpos( (string) ( $data()['enlace'] ?? '' ), 'post_author=1&' ), 'H14: «cuenta 1» es la persona 1: ' . t_json( t_sent() ) );
+$GLOBALS['users'][31] = array_merge( $GLOBALS['users'][1], array( 'name' => 'Cuenta 1', 'login' => 'otra' ) );
+$ev   = t_ask( $NAME, array( 'action' => 'export', 'content' => 'entradas', 'author' => 'cuenta 1' ) );
+check( 'error' === t_status( $ev ) && false !== strpos( t_error( $ev ), 'otra' ) && false !== strpos( t_error( $ev ), 'coinciden' ), 'H14: y si otra se llama así, se pregunta: ' . t_error( $ev ) );
+$GLOBALS['users'] = $kept;
+
 echo "Asistente IA, herramientas de WordPress: $checks comprobaciones correctas.\n";

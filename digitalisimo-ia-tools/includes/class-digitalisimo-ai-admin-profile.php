@@ -175,18 +175,16 @@ final class Digitalisimo_AI_Admin_Profile extends Digitalisimo_AI_Admin_Tool {
 			return in_array( $key, $own, true ) ? $me : self::forbidden( 'Tu usuario sólo puede ver y cambiar su propio perfil.' );
 		}
 		$number = Digitalisimo_AI_Users::by_number( $text );
-		if ( $number && is_object( get_user_by( 'id', $number ) ) && self::is_member( $number ) ) {
-			return $number;
-		}
+		$number = $number && is_object( get_user_by( 'id', $number ) ) && self::is_member( $number ) ? $number : 0;
 		$found = get_users( array( 'number' => 100, 'search' => '*' . $text . '*', 'search_columns' => array( 'user_login', 'user_email', 'user_nicename', 'display_name' ) ) );
-		$pool  = $found ? $found : get_users( array( 'number' => 200, 'orderby' => 'display_name' ) );
+		$pool  = $found || $number ? array_merge( (array) $found, $number ? array( get_user_by( 'id', $number ) ) : array() ) : get_users( array( 'number' => 200, 'orderby' => 'display_name' ) );
 		$names = array();
 		$shown = array();
 		foreach ( (array) $pool as $user ) {
 			if ( ! is_object( $user ) || ! self::is_member( (int) $user->ID ) ) {
 				continue;
 			}
-			$names[ (int) $user->ID ] = array( (string) ( $user->display_name ?? '' ), (string) ( $user->user_login ?? '' ), (string) ( $user->user_nicename ?? '' ), (string) ( $user->user_email ?? '' ) );
+			$names[ (int) $user->ID ] = array( (string) ( $user->display_name ?? '' ), (string) ( $user->user_login ?? '' ), (string) ( $user->user_nicename ?? '' ), (string) ( $user->user_email ?? '' ), $number === (int) $user->ID ? $text : '' ); // Si otra persona se llama justo así, se pregunta.
 			$shown[ (int) $user->ID ] = '«' . self::foreign( (string) ( $user->display_name ?? '' ), 60, $user ) . '» (su usuario es ' . self::clip( self::handle( $user ) ) . ')';
 		}
 		$hit = self::pick( $text, $names, 'a nadie en tu sitio', $shown );

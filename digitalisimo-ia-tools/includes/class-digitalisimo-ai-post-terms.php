@@ -956,14 +956,12 @@ final class Digitalisimo_AI_Post_Terms {
 		$number = class_exists( 'Digitalisimo_AI_Users' ) ? Digitalisimo_AI_Users::by_number( $name ) : 0;
 		if ( $number && ( $others || (int) get_current_user_id() === $number ) ) {
 			$named = array_values( array_filter( (array) get_users( array_merge( $args, array( 'include' => array( $number ) ) ) ), function ( $user ) use ( $number ) { return is_object( $user ) && (int) $user->ID === $number; } ) );
-			if ( $named ) {
-				return $named;
-			}
 		}
+		$named = $named ?? array();
 		$key   = self::norm( $name );
 		$tight = str_replace( ' ', '', $key );
-		$pick  = function ( $users ) use ( $key, $tight, $emails ) {
-			$exact = array();
+		$pick  = function ( $users ) use ( $key, $tight, $emails, $named ) {
+			$exact = array_column( $named, null, 'ID' ); // Si otra persona se llama justo «cuenta 12», son dos: se pregunta.
 			$like  = array();
 			foreach ( (array) $users as $user ) {
 				if ( ! is_object( $user ) ) {

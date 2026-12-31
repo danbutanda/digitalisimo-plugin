@@ -245,6 +245,19 @@ check( false !== strpos( $detail, 'jperez' ) && false !== strpos( $detail, 'jper
 $say( array( $call( array( 'action' => 'update', 'post' => $title, 'author' => 'jperez2' ) ) ) );
 $card = $of( $events( $route( 'rest_message', $req( array( 'message' => 'el de usuario jperez2' ) ) ) ), 'confirm' );
 check( 1 === count( $card ) && 0 === strpos( $card[0]['action']['text'], 'Voy a poner a Juan Pérez como autor' ), 'X5: con el usuario exacto, la tarjeta: ' . ( $card[0]['action']['text'] ?? '' ) );
+// «cuenta N», como se nombra ante el modelo a quien tiene un correo por usuario: si otra persona se llama justo así, pregunta.
+require_once dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai-users.php';
+if ( ! function_exists( 'get_userdata' ) ) { function get_userdata( $id ) { $u = $GLOBALS['users'][ (int) $id ] ?? null; return $u ? (object) array( 'ID' => (int) $id, 'display_name' => $u['name'], 'user_login' => $u['login'] ?? '', 'user_email' => $u['email'] ?? '', 'roles' => array() ) : false; } }
+$kept_users = $GLOBALS['users'];
+$pid5       = max( array_keys( $kept_users ) );
+$say( array( $call( array( 'action' => 'update', 'post' => $title, 'author' => 'cuenta ' . $pid5 ) ) ) );
+$card = $of( $events( $route( 'rest_message', $req( array( 'message' => 'esa cuenta' ) ) ) ), 'confirm' );
+check( 1 === count( $card ) && false !== strpos( $card[0]['action']['text'], $kept_users[ $pid5 ]['name'] ), 'X5: «cuenta N» es esa persona: ' . json_encode( $card, JSON_UNESCAPED_UNICODE ) );
+$GLOBALS['users'][ $pid5 + 1 ] = array( 'name' => 'Cuenta ' . $pid5, 'login' => 'homonima' ) + $kept_users[ $pid5 ];
+$say( array( $call( array( 'action' => 'update', 'post' => $title, 'author' => 'cuenta ' . $pid5 ) ) ) );
+$ev = $events( $route( 'rest_message', $req( array( 'message' => 'esa cuenta' ) ) ) );
+check( ! $of( $ev, 'confirm' ) && false !== strpos( (string) ( $of( $ev, 'tool' )[0]['message']['detail'] ?? '' ), 'homonima' ), 'X5: y si otra se llama así, dice las dos y pregunta: ' . json_encode( $of( $ev, 'tool' ), JSON_UNESCAPED_UNICODE ) );
+$GLOBALS['users'] = $kept_users;
 // Un título que coincide con varias entradas también pregunta.
 wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'draft', 'post_title' => 'Arranca la liga infantil', 'post_author' => 1 ) );
 $say( array( $call( array( 'action' => 'update', 'post' => 'arranca la liga infantil', 'terms' => array( array( 'taxonomy' => 'categoría', 'names' => array( 'Deporte Local' ) ) ) ) ) ) );

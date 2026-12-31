@@ -339,10 +339,12 @@ final class Digitalisimo_AI_Admin_Site_Tools extends Digitalisimo_AI_Admin_Tool 
 				$byid[ (int) $user->ID ]  = $user;
 			}
 		}
+		// «cuenta 12» es la persona 12; si otra se llama justo así, se pregunta.
 		$number = Digitalisimo_AI_Users::by_number( $text );
 		$named  = $number && is_user_member_of_blog( $number ) ? get_user_by( 'id', $number ) : null;
 		if ( $named ) {
-			return $named;
+			$names[ $number ] = array( (string) $named->display_name, (string) $named->user_login, $text );
+			$byid[ $number ]  = $named;
 		}
 		$shown = array_map( function ( $user ) { return '«' . self::foreign( $user->display_name, 60, $user ) . '» (su usuario es ' . Digitalisimo_AI_Users::handle( $user ) . ')'; }, $byid );
 		$id    = self::pick( $text, $names, 'a ninguna persona de tu sitio', $shown );

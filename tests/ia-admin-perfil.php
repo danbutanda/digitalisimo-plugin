@@ -636,6 +636,17 @@ $ev = t_ask( $NAME, array( 'action' => 'update', 'user' => 'cuenta 22', 'set' =>
 check( ! t_card( $ev ) && false !== strpos( t_error( $ev ), 'se pierde el de verdad' ), 'P18: la biografía leída tapada no se guarda tapada encima de la de verdad: ' . t_error( $ev ) );
 $GLOBALS['users'] = unserialize( $before );
 
+/* ---------------- P19: «cuenta N» si otra persona se llama justo así ---------------- */
+$before = serialize( $GLOBALS['users'] );
+$GLOBALS['users'][22] = array_merge( $GLOBALS['users'][2], array( 'name' => 'Juana', 'login' => 'juana.perez@correo.test', 'email' => 'juana.perez@correo.test' ) );
+$GLOBALS['users'][23] = array_merge( $GLOBALS['users'][2], array( 'name' => 'Cuenta 22', 'login' => 'pedro', 'email' => 'pedro@correo.test' ) );
+$ev = t_ask( $NAME, array( 'action' => 'app_password_create', 'user' => 'cuenta 22', 'name' => 'Prueba' ) );
+check( ! t_card( $ev ) && false !== strpos( t_error( $ev ), 'pedro' ) && false !== strpos( t_error( $ev ), 'Juana' ), 'P19: dos personas a las que les queda «cuenta 22»: se pregunta: ' . t_error( $ev ) );
+$GLOBALS['users'][23]['name'] = 'Cuenta 221';
+$ev = t_ask( $NAME, array( 'action' => 'app_password_create', 'user' => 'cuenta 22', 'name' => 'Prueba' ) );
+check( t_card( $ev ) && false !== strpos( t_card( $ev )['text'], 'juana.perez@correo.test' ), 'P19: si sólo se parece, es la 22: ' . t_error( $ev ) );
+$GLOBALS['users'] = unserialize( $before );
+
 if ( ! empty( $GLOBALS['fallas'] ) ) {
 	echo 'FALLARON ' . $GLOBALS['fallas'] . " comprobaciones.\n";
 	exit( 1 );
