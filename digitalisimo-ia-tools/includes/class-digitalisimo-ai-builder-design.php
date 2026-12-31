@@ -291,6 +291,9 @@ final class Digitalisimo_AI_Builder_Design extends Digitalisimo_AI_Builder_Tool 
 		$rows   = array();
 		foreach ( $kit ? self::LISTS : array() as $list ) {
 			if ( array_key_exists( $list, $wanted ) ) {
+				if ( 'repeater' !== (string) ( $controls[ $list ]['type'] ?? '' ) ) {
+					return self::error( 'rows', 'Esta versión del constructor guarda los colores y las letras globales de otra forma: cámbialos en su editor. No cambié nada.', 409 );
+				}
 				$merged = self::merge_rows( $list, $wanted[ $list ], (array) ( $had[ $list ] ?? array() ) );
 				if ( is_wp_error( $merged ) ) {
 					return $merged;

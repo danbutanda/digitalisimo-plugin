@@ -27,6 +27,7 @@ final class Digitalisimo_AI_Widget_Schema {
 	const TYPE_ALIASES = array(
 		'nested-elements-repeater'        => 'repeater',
 		'form-fields-repeater'            => 'repeater',
+		'global-style-repeater'           => 'repeater', // Los colores y las letras globales del sitio.
 		'hover_animation_contact_buttons' => 'hover_animation',
 		'animation_slides_content'        => 'animation',
 		'animation_menu_dropdown'         => 'animation',
