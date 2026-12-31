@@ -411,7 +411,7 @@ $tree = function ( $t ) { return json_encode( array( array( 'id' => 'a', 'elType
 $page = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Con pendiente' ) );
 $PG   = 'Digitalisimo_AI_Pending_Guard';
 $CT   = 'Digitalisimo_AI_Change_Tool';
-d_def( 'wp_get_post_autosave', function () { return false; } );
+d_def( 'wp_get_post_autosave', function ( $id, $u = 0 ) { foreach ( $GLOBALS['posts'] as $p ) if ( (int) ( $p->post_parent ?? 0 ) === (int) $id && false !== strpos( (string) ( $p->post_name ?? '' ), '-autosave' ) && ( ! $u || (int) $p->post_author === (int) $u ) ) return $p; return false; } );
 d_def( 'wp_delete_post_revision', function ( $id ) { $d = Digitalisimo_AI_Pending_Guard::keep( null, get_post( $id ) ); if ( null !== $d ) return $d; unset( $GLOBALS['posts'][ $id ] ); return true; } );
 foreach ( array( 'sólo ajustes: sigue pendiente' => array( 'Uno', 'autosave', false ), 'otro diseño: al historial, con aviso' => array( 'Rediseño', 'revision-v1', true ), 'justo eso: se borra' => array( 'CONFIRMADO', null, false ) ) as $what => $case ) {
 	$GLOBALS['meta'][ $page ]['_elementor_data'] = $tree( 'Uno' );
@@ -431,7 +431,55 @@ foreach ( array( 'sólo ajustes: sigue pendiente' => array( 'Uno', 'autosave', f
 	check( null === $case[1] ? null === $left : $left && false !== strpos( $left->post_name, $case[1] ), "D14: $what: " . t_json( $left ) );
 	check( $case[2] === (bool) $PG::told( $page ), "D14: $what: el aviso" );
 	$GLOBALS['umeta'] = array();
+	unset( $GLOBALS['posts'][ $auto ] );
 }
+/* Sin huella: lo que dejó un editor. El de otra persona no se pierde; el propio se borra como siempre. Y no se avisa si lo guardado ya lo trae. */
+$two = function ( array $texts ) { return json_encode( array_map( function ( $k, $v ) { return array( 'id' => $k, 'elType' => 'container', 'settings' => array( 't' => $v ), 'elements' => array() ); }, array_keys( $texts ), $texts ) ); };
+foreach ( array(
+	'el de otra persona, sin huella, con otro diseño: al historial, con aviso' => array( 7, false, array( 'a' => 'Rediseño' ), 'revision-v1', true ),
+	'el de otra persona, sin huella, y sólo ajustes: sigue pendiente' => array( 7, false, array( 'a' => 'Uno' ), 'autosave', false ),
+	'el propio sin huella: se borra como siempre' => array( $me, false, array( 'a' => 'Rediseño' ), null, false ),
+	'lo guardado ya trae lo confirmado y algo más: al historial, sin aviso' => array( $me, true, array( 'a' => 'CONFIRMADO', 'b' => 'Más' ), 'revision-v1', false ),
+) as $what => $case ) {
+	$GLOBALS['meta'][ $page ]['_elementor_data'] = $two( array( 'a' => 'Uno' ) );
+	$auto = wp_insert_post( array( 'post_type' => 'revision', 'post_status' => 'inherit', 'post_title' => 'x' ) );
+	foreach ( array( 'post_parent' => $page, 'post_name' => $page . '-autosave-v1', 'post_author' => $case[0] ) as $k => $v ) $GLOBALS['posts'][ $auto ]->$k = $v;
+	$GLOBALS['meta'][ $auto ] = array( '_elementor_data' => $two( array( 'a' => 'CONFIRMADO' ) ) );
+	if ( $case[1] ) $GLOBALS['meta'][ $auto ][ $CT::BASE_META ] = array( 'base' => $CT::design_of( $page ), 'suyo' => $CT::design_of( $auto ) );
+	$doc = new Digi_PW_Document( $page );
+	$with( function () use ( $PG, $doc, $auto, $page, $two, $case ) {
+		$PG::before( $doc, array( 'settings' => array( 'post_status' => 'publish' ), 'elements' => array() ) );
+		wp_delete_post_revision( $auto );
+		$GLOBALS['meta'][ $page ]['_elementor_data'] = $two( $case[2] );
+		$PG::after( $doc );
+	} );
+	$left = $GLOBALS['posts'][ $auto ] ?? null;
+	check( null === $case[3] ? null === $left : $left && false !== strpos( $left->post_name, $case[3] ), "D14: $what: " . t_json( $left ) );
+	$note = $GLOBALS['umeta'][ $case[0] ][ $PG::NOTE ] ?? array();
+	check( $case[4] === isset( $note[ $page ] ), "D14: $what: el aviso" );
+	$GLOBALS['umeta'] = array();
+	unset( $GLOBALS['posts'][ $auto ] );
+}
+/* Lo que otra herramienta suma o deja pendiente queda con su huella; si no escribió nada, o se sumó a algo sin huella, no se inventa. */
+$GLOBALS['meta'][ $page ]['_elementor_data'] = $two( array( 'a' => 'Uno' ) );
+$GLOBALS['posts'][ $page ]->post_modified_gmt = '2026-01-01 00:00:05';
+$with( function () use ( $CT, $page, $two, $me ) {
+	$put = function ( $when, $text, $mark ) use ( $page, $two, $me, $CT ) {
+		$auto = wp_insert_post( array( 'post_type' => 'revision', 'post_status' => 'inherit', 'post_title' => 'x' ) );
+		foreach ( array( 'post_parent' => $page, 'post_name' => $page . '-autosave-v1', 'post_author' => get_current_user_id(), 'post_modified_gmt' => $when ) as $k => $v ) $GLOBALS['posts'][ $auto ]->$k = $v;
+		$GLOBALS['meta'][ $auto ] = array( '_elementor_data' => $two( array( 'a' => $text ) ) );
+		if ( $mark ) $GLOBALS['meta'][ $auto ][ $CT::BASE_META ] = array( 'base' => $CT::design_of( $page ), 'suyo' => $CT::design_of( $auto ) );
+		return $auto;
+	};
+	foreach ( array( 'se suma a lo confirmado' => array( '2026-01-01 00:00:09', true, true, true ), 'se suma a algo sin huella' => array( '2026-01-01 00:00:09', false, true, false ), 'no escribió: uno viejo sin huella no se marca' => array( '2026-01-01 00:00:01', false, false, false ), 'lo escribe sobre la página' => array( '2026-01-01 00:00:01', false, true, true ) ) as $what => $c ) {
+		$auto = $put( $c[0], 'CONFIRMADO', $c[1] );
+		$was  = $CT::before_draft( $page );
+		if ( $c[2] ) $GLOBALS['meta'][ $auto ]['_elementor_data'] = $two( array( 'a' => 'CONFIRMADO', 'b' => 'Lista' ) );
+		$CT::after_draft( $page, $was );
+		check( ( $c[3] ? $CT::design_of( $page ) : '' ) === $CT::base_of( $auto ), "D14: otra herramienta, $what" );
+		unset( $GLOBALS['posts'][ $auto ] );
+	}
+} );
 foreach ( glob( $GLOBALS['d_up'] . '/*' ) as $f ) unlink( $f );
 rmdir( $GLOBALS['d_up'] );
 @unlink( sys_get_temp_dir() . '/digi-fuera-' . getmypid() . '.woff' );

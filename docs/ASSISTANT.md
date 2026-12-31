@@ -1806,6 +1806,13 @@ pedido, `estilo`, para que el texto fijo de cada petición no crezca:
   diseño sobre el que se hizo, se queda pendiente (y se le pasan los ajustes nuevos, para que publicarlo no los regrese); si la
   página quedó con otro, pasa al historial y se le avisa a su dueño, en su escritorio y al leer la página. `update-page-settings`
   dice además que lo demás sigue sin publicar. Las fechas no se tocan.
+  - *Lo que dejan otras herramientas* (`dynamic-list`, `manage-elements`, `build-composition`) lleva la misma huella
+    (`before_draft()` y `after_draft()`): antes, sumarse a lo confirmado la invalidaba y «Actualizar» borraba todo. Si no
+    escribieron nada, o se sumaron a algo sin huella, no se marca. `dynamic-list` se suma mientras el constructor ve lo
+    pendiente; cuando ya no lo ve, se niega y dice por qué.
+  - *Lo que otra persona dejó en su editor*, sin huella nuestra, tampoco se borra: al historial, con aviso. El autoguardado
+    propio sin huella se borra como siempre, porque es el del editor desde el que se guarda.
+  - No se avisa cuando lo que quedó en la página ya trae todo lo que estaba pendiente (`brings()`); al historial va igual.
 - **`builder-design`** escribe con `Document::save()` y después deja la meta exactamente como el plan: el constructor recalcula lo
   suyo (`viewport_md` y `viewport_lg`) y nada más puede cambiar. Los cuatro colores y letras del sistema se cambian, no se quitan.
   Lo que alguien dejó a medias en los ajustes generales del editor pasa al historial, con casilla.

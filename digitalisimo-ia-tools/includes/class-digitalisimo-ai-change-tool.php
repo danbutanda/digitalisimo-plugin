@@ -356,6 +356,52 @@ abstract class Digitalisimo_AI_Change_Tool {
 		return '' !== $base && self::design_of( $post_id ) === $base && self::design_of( $auto->ID ) !== $base ? (int) $auto->ID : 0;
 	}
 
+	/** El autoguardado de esta persona, si se hizo sobre otro diseño de la página, pasa a ser una revisión más. */
+	protected static function shelve_old_design( $post_id ) {
+		self::reread_post( $post_id );
+		$auto = self::own_autosave( $post_id );
+		if ( ! $auto || ! self::is_outdated( $auto->ID, $post_id ) || ! isset( $GLOBALS['wpdb'] ) ) {
+			return false;
+		}
+		$GLOBALS['wpdb']->update( $GLOBALS['wpdb']->posts, array( 'post_name' => (int) $post_id . '-revision-v1' ), array( 'ID' => (int) $auto->ID ) ); // phpcs:ignore WordPress.DB
+		self::reread_post( $post_id );
+		clean_post_cache( (int) $auto->ID );
+		return true;
+	}
+
+	/**
+	 * Antes de que otra herramienta guarde con el constructor en el autoguardado de esta persona: lo hecho sobre un diseño que
+	 * la página ya no tiene pasa al historial (WordPress reutiliza el mismo autoguardado y lo borraría). Devuelve, para
+	 * `after_draft()`, sobre qué diseño queda lo que se va a guardar ('' si no se sabe, porque se suma a algo sin huella, o si
+	 * la página no está publicada) y qué había antes en el autoguardado.
+	 *
+	 * @return array{0:string,1:string}
+	 */
+	public static function before_draft( $post_id ) {
+		$page = $post_id && function_exists( 'get_metadata' ) ? get_post( (int) $post_id ) : null;
+		if ( ! $page || ! in_array( (string) $page->post_status, array( 'publish', 'private' ), true ) ) {
+			return array( '', '' );
+		}
+		$auto = self::own_autosave( $post_id );
+		if ( $auto && (string) $auto->post_modified_gmt > (string) $page->post_modified_gmt ) {
+			return array( self::base_of( $auto->ID ), self::design_of( $auto->ID ) );
+		}
+		$had = $auto && ! self::shelve_old_design( $post_id ) ? self::design_of( $auto->ID ) : '';
+		return array( self::design_of( $post_id ), $had );
+	}
+
+	/**
+	 * Lo que esa herramienta acaba de dejar pendiente, con su huella: así se reconoce y no se pierde (Digitalisimo_AI_Pending_Guard).
+	 * Si no escribió nada (el autoguardado sigue igual), tampoco se marca: podría ser uno viejo hecho sobre otro diseño.
+	 */
+	public static function after_draft( $post_id, array $was ) {
+		$auto = '' !== $was[0] ? self::own_autosave( $post_id ) : null;
+		$mine = $auto && function_exists( 'update_metadata' ) ? self::design_of( $auto->ID ) : '';
+		if ( '' !== $mine && $mine !== $was[1] ) {
+			update_metadata( 'post', (int) $auto->ID, self::BASE_META, array( 'base' => $was[0], 'suyo' => $mine ) );
+		}
+	}
+
 	/**
 	 * ¿Tiene esta persona cambios suyos del constructor sin publicar en esa página? (su autoguardado, más nuevo que la
 	 * página y con otro diseño). Lo que se escriba directo en la página se perdería al publicarlos.

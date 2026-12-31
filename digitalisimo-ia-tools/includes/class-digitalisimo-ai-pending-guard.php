@@ -9,11 +9,13 @@ defined( 'ABSPATH' ) || exit;
  * guarda ni siquiera vio (los hizo otra persona, o después de abrir el editor). El núcleo del constructor no se toca:
  *
  * - Al borrar (`pre_delete_post`), si ese autoguardado lleva cambios confirmados (BASE_META vale y su diseño no es el de su
- *   base), no se borra todavía.
+ *   base), no se borra todavía. Tampoco el de OTRA persona sin huella (lo que dejó su editor): quien guarda no lo vio. El
+ *   propio sin huella se borra como siempre: es el del editor desde el que se está guardando.
  * - Al terminar de guardar (`elementor/document/after_save`) se decide por el DISEÑO, nunca por fechas:
  *   · la página quedó con ese mismo diseño (se publicó justo eso): se borra, como siempre;
  *   · la página sigue con el diseño sobre el que se hizo (sólo cambiaron ajustes): se queda pendiente, igual que estaba;
- *   · la página quedó con otro diseño: pasa al historial como una revisión más y se le avisa a su dueño.
+ *   · la página quedó con otro diseño: pasa al historial como una revisión más y se le avisa a su dueño, salvo que lo
+ *     guardado ya traiga todo lo suyo (abrió el editor con sus cambios, agregó algo más y publicó).
  * - Un guardado que sólo toca los ajustes deja la página más nueva y el constructor ya no ve lo pendiente de otras
  *   herramientas suyas: antes de que pase se anota sobre qué diseño se hizo, para reconocerlo (`hidden_pending()`).
  *
@@ -24,12 +26,16 @@ final class Digitalisimo_AI_Pending_Guard {
 	const NOTE = 'digitalisimo_ai_archivado';
 	const SETTINGS = '_elementor_page_settings';
 	const DAYS = 14;
-	const TEXT = 'Tenías cambios confirmados sin publicar en %s y alguien la guardó desde el editor con otro diseño. No se perdieron: siguen en el historial de la página (en el editor, «Historial» → «Revisiones»), y se pueden recuperar.';
+	const TEXT = 'Tenías cambios sin publicar en %s y alguien la guardó desde el editor con otro diseño. No se perdieron: siguen en el historial de la página (en el editor, «Historial» → «Revisiones»), y se pueden recuperar.';
 
-	/** @var array<int,int[]> Página => autoguardados que no se borraron en el guardado en curso. */
+	/** @var array<int,array<int,string>> Página => autoguardados que no se borraron en el guardado en curso => el diseño sobre el que se hicieron. */
 	private static $kept = array();
 	/** @var array<int,array> Las páginas que se están guardando (una puede guardar otra en medio) => sus ajustes de antes. */
 	private static $saving = array();
+	/** @var array<int,string> Las mismas páginas => la huella del diseño que tenían. */
+	private static $designs = array();
+	/** @var array<int,array> Y sus piezas (rows()). */
+	private static $rows = array();
 	/** @var bool Ya se decidió y ahora sí se borra. */
 	private static $dropping = false;
 	/** @var bool */
@@ -59,6 +65,11 @@ final class Digitalisimo_AI_Pending_Guard {
 		}
 		self::$kept[ (int) $post->ID ]   = array();
 		self::$saving[ (int) $post->ID ] = self::settings_of( $post->ID );
+		if ( isset( $data['elements'] ) && function_exists( 'wp_get_post_autosave' ) && ! wp_get_post_autosave( (int) $post->ID ) ) {
+			return; // Nadie tiene nada pendiente: no hay nada que comparar.
+		}
+		self::$designs[ (int) $post->ID ] = Digitalisimo_AI_Change_Tool::design_of( $post->ID );
+		self::$rows[ (int) $post->ID ]    = self::rows( $post->ID );
 		if ( isset( $data['elements'] ) || ! in_array( (string) $post->post_status, array( 'publish', 'private' ), true ) ) {
 			return;
 		}
@@ -80,10 +91,14 @@ final class Digitalisimo_AI_Pending_Guard {
 			return $delete;
 		}
 		$base = Digitalisimo_AI_Change_Tool::base_of( $post->ID );
-		if ( '' === $base || Digitalisimo_AI_Change_Tool::design_of( $post->ID ) === $base ) {
+		$page = (int) $post->post_parent;
+		if ( '' === $base && (int) $post->post_author !== (int) get_current_user_id() ) {
+			$base = self::$designs[ $page ] ?? ''; // Sin huella no se sabe sobre qué se hizo: cuenta si es distinto de lo que había.
+		}
+		if ( '' === $base || in_array( Digitalisimo_AI_Change_Tool::design_of( $post->ID ), array( '', $base ), true ) ) {
 			return $delete;
 		}
-		self::$kept[ (int) $post->post_parent ][] = (int) $post->ID;
+		self::$kept[ $page ][ (int) $post->ID ] = $base;
 		return false;
 	}
 
@@ -95,20 +110,54 @@ final class Digitalisimo_AI_Pending_Guard {
 		}
 		$had  = self::$saving[ $id ];
 		$kept = self::$kept[ $id ] ?? array();
-		unset( self::$kept[ $id ], self::$saving[ $id ] );
+		$rows = self::$rows[ $id ] ?? array();
+		unset( self::$kept[ $id ], self::$saving[ $id ], self::$designs[ $id ], self::$rows[ $id ] );
 		$now = $kept ? Digitalisimo_AI_Change_Tool::design_of( $id ) : '';
-		foreach ( array_unique( $kept ) as $auto ) {
-			$base = Digitalisimo_AI_Change_Tool::base_of( $auto );
+		foreach ( $kept as $auto => $base ) {
 			if ( Digitalisimo_AI_Change_Tool::design_of( $auto ) === $now ) {
 				self::$dropping = true;
 				wp_delete_post_revision( $auto );
 				self::$dropping = false;
 			} elseif ( $base !== $now ) {
-				self::archive( $id, $auto );
+				self::archive( $id, $auto, ! self::brings( $id, $auto, $rows ) );
 			} else {
 				self::sync( $id, $auto, $had );
 			}
 		}
+	}
+
+	/** Las piezas de un diseño, cada una con lo suyo (sin las de dentro): `id` => huella. */
+	private static function rows( $id ) {
+		$out  = array();
+		$raw  = get_metadata( 'post', (int) $id, '_elementor_data', true );
+		$tree = is_string( $raw ) ? json_decode( $raw, true ) : $raw;
+		$walk = function ( $list ) use ( &$walk, &$out ) {
+			foreach ( is_array( $list ) ? $list : array() as $row ) {
+				if ( ! is_array( $row ) ) {
+					continue;
+				}
+				$inside = $row['elements'] ?? array();
+				$key    = (string) ( $row['id'] ?? count( $out ) );
+				unset( $row['elements'], $row['isInner'] );
+				if ( isset( $row['settings'] ) && is_array( $row['settings'] ) ) {
+					ksort( $row['settings'] );
+				}
+				ksort( $row );
+				$out[ $key ] = md5( (string) wp_json_encode( $row ) );
+				$walk( $inside );
+			}
+		};
+		$walk( $tree );
+		return $out;
+	}
+
+	/** ¿La página ya quedó con todo lo que cambiaba ese autoguardado? Lo que puso o cambió está igual, y lo que quitó no está. Ante la duda (sólo movió algo), no. */
+	private static function brings( $id, $auto, array $before ) {
+		$mine = self::rows( $auto );
+		$now  = self::rows( $id );
+		$put  = array_diff_assoc( $mine, $before );
+		$out  = array_diff_key( $before, $mine );
+		return ( $put || $out ) && ! array_diff_assoc( $put, $now ) && ! array_intersect_key( $out, $now );
 	}
 
 	private static function settings_of( $id ) {
@@ -138,14 +187,17 @@ final class Digitalisimo_AI_Pending_Guard {
 		}
 	}
 
-	/** Un autoguardado pasa a ser una revisión más de la página, y queda anotado para avisarle a su dueño. */
-	private static function archive( $post_id, $auto ) {
+	/** Un autoguardado pasa a ser una revisión más de la página, y (con `$tell`) queda anotado para avisarle a su dueño. */
+	private static function archive( $post_id, $auto, $tell = true ) {
 		$row = get_post( $auto );
 		if ( ! $row || ! isset( $GLOBALS['wpdb'] ) ) {
 			return;
 		}
 		$GLOBALS['wpdb']->update( $GLOBALS['wpdb']->posts, array( 'post_name' => (int) $post_id . '-revision-v1' ), array( 'ID' => (int) $auto ) ); // phpcs:ignore WordPress.DB
 		clean_post_cache( (int) $auto );
+		if ( ! $tell ) {
+			return;
+		}
 		$user               = (int) $row->post_author;
 		$notes              = self::notes( $user );
 		$notes[ (int) $post_id ] = array( time(), (int) $auto );

@@ -186,7 +186,14 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 				if ( empty( $in['dry_run'] ) && current_user_can( 'edit_post', (int) ( $in['post_id'] ?? 0 ) ) && self::hidden_pending( $in['post_id'] ?? 0 ) ) {
 					return self::error( 'pending', self::HIDDEN . ' Para no perderlos no cambié nada: publícalos primero (elementor/publish-document) o haz este cambio con digitalisimo-ia/page-widgets, que los conserva.', 409 );
 				}
-				return call_user_func_array( $inner, $params );
+				if ( ! empty( $in['dry_run'] ) || ! current_user_can( 'edit_post', (int) ( $in['post_id'] ?? 0 ) ) ) {
+					return call_user_func_array( $inner, $params );
+				}
+				// Lo que deje pendiente queda tan reconocible (y tan cuidado al guardar la página) como lo de aquí.
+				$was    = self::before_draft( (int) $in['post_id'] );
+				$result = call_user_func_array( $inner, $params );
+				self::after_draft( (int) $in['post_id'], $was );
+				return $result;
 			};
 			return $args;
 		}
@@ -251,19 +258,6 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 	}
 
 	const HIDDEN = 'Tus cambios confirmados en esta página siguen sin publicar: después cambió otra cosa suya (el título, la contraseña, el autor…) y el constructor ya no los muestra.';
-
-	/** El autoguardado de esta persona, si se hizo sobre otro diseño de la página, pasa a ser una revisión más. */
-	private static function shelve_old_design( $post_id ) {
-		self::reread_post( $post_id );
-		$auto = self::own_autosave( $post_id );
-		if ( ! $auto || ! self::is_outdated( $auto->ID, $post_id ) || ! isset( $GLOBALS['wpdb'] ) ) {
-			return false;
-		}
-		$GLOBALS['wpdb']->update( $GLOBALS['wpdb']->posts, array( 'post_name' => (int) $post_id . '-revision-v1' ), array( 'ID' => (int) $auto->ID ) ); // phpcs:ignore WordPress.DB
-		self::reread_post( $post_id );
-		clean_post_cache( (int) $auto->ID );
-		return true;
-	}
 
 	/** Un borrador que creó esta conversación se arma sin tarjeta, como con las herramientas del constructor. */
 	public static function draft_editors( $names ) {

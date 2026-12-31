@@ -188,5 +188,22 @@ function digi_pw_design( WP_REST_Request $r ) {
 		Digitalisimo_AI_Pending_Guard::notice();
 		return array( 'ok' => $ok, 'aviso' => $told, 'escritorio' => ob_get_clean(), 'publica' => get_post_meta( $post, '_elementor_data', true ), 'revisiones' => array_map( function ( $p ) { return array( $p->ID, $p->post_name, (int) $p->post_author, strlen( (string) get_metadata( 'post', $p->ID, '_elementor_data', true ) ), substr_count( (string) get_metadata( 'post', $p->ID, '_elementor_data', true ), 'CONFIRMADO' ) ); }, $autos ) );
 	}
+	if ( 'editor_ajeno' === $step ) {
+		// Otra persona dejó cambios en su editor (su autoguardado, sin huella nuestra) y ésta guarda la página con otro diseño.
+		$post  = (int) $r->get_param( 'post' );
+		$who   = get_user_by( 'login', 'otra_admin' )->ID;
+		$docs  = \Elementor\Plugin::$instance->documents;
+		$swap  = function ( $to ) use ( $post ) { return json_decode( str_replace( 'CONFIRMADO', $to, (string) get_post_meta( $post, '_elementor_data', true ) ), true ); };
+		$count = function ( $like ) use ( $post, $who ) { wp_cache_flush(); return count( array_filter( get_posts( array( 'post_type' => 'revision', 'post_parent' => $post, 'post_status' => 'inherit', 'posts_per_page' => -1, 'author' => $who ) ), function ( $p ) use ( $like ) { return false !== strpos( $p->post_name, $like ) && false !== strpos( (string) get_metadata( 'post', $p->ID, '_elementor_data', true ), 'DE SU EDITOR' ); } ) ); };
+		wp_set_current_user( $who );
+		$docs->get( $post, false )->get_autosave( 0, true )->save( array( 'elements' => $swap( 'DE SU EDITOR' ), 'settings' => array( 'post_status' => 'autosave' ) ) );
+		$had = $count( '-autosave' );
+		wp_set_current_user( 1 );
+		$ok = $docs->get( $post, false )->save( array( 'elements' => $swap( 'DE QUIEN PUBLICA' ), 'settings' => array( 'post_status' => 'publish' ) ) );
+		wp_set_current_user( $who );
+		$told = Digitalisimo_AI_Pending_Guard::told( $post );
+		wp_set_current_user( 1 );
+		return array( 'antes' => $had, 'ok' => $ok, 'guardado' => $count( '-revision-v1' ), 'aviso' => $told );
+	}
 	return digi_pw_design_state();
 }
