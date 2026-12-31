@@ -77,8 +77,8 @@ final class Digitalisimo_AI_Assistant_Tools {
 	);
 	/** Amplio: lo que viaja al proveedor, al historial, al detalle y a la bitácora (como `Secrets` del MCP de Woo). */
 	const SECRET_KEYS  = '/((^|[_-])pass(word|wd|phrase)?($|[_-])|password|passwd|secret|token|signature|hmac|salt|bearer|cookie|authorization|credentials?|private[_-]?key|api[_-]?key|apikey|(^|[_-])auth($|[_-])|^nonce$|[_-]key$|^key$)/i';
-	/** Excepciones públicas del patrón amplio. */
-	const PUBLIC_KEYS  = '/^(meta_key|max_tokens|(prompt|completion|input|output|total)_tokens|publishable_key|public_key|site_key|recaptcha_site_key|primary_key|sort_key|order_key|cache_key|tokens_count)$/i';
+	/** Excepciones públicas del patrón amplio (también ajustes de un widget: qué condición de visibilidad, de dónde sale la clave o su etiqueta). */
+	const PUBLIC_KEYS  = '/^(meta_key|max_tokens|(prompt|completion|input|output|total)_tokens|publishable_key|public_key|site_key|recaptcha_site_key|primary_key|sort_key|order_key|cache_key|tokens_count|rule_key|ep_condition_key|order_meta_key|[a-z_]+_(key|token|credentials)_source|password_(label|placeholder))$/i';
 	/**
 	 * Lo que la tarjeta oculta: todo dato cuyo nombre lleva token, signature, secret, pass, key, firma o clave, y lo demás
 	 * que es credencial (segunda revisión del 2026-12-03, D-0070: «banxico_token», «identity_token» y «api_signature»
@@ -86,7 +86,7 @@ final class Digitalisimo_AI_Assistant_Tools {
 	 */
 	const CARD_SECRETS = '/(token|signature|secret|pass|key|firma|clave|bearer|authorization|cookie|credential|hmac|^(nonce|auth|salt)$|[_-](nonce|auth|salt)$)/i';
 	/** Nombres con esas palabras que no son secretos: palabras clave de Google, claves públicas y textos («passage»). */
-	const CARD_PUBLIC = '/(keyword|palabras?[_-]?clave|passage|^(meta_key|max_tokens|(prompt|completion|input|output|total)_tokens|publishable_key|public_key|site_key|recaptcha_site_key|primary_key|sort_key|tokens_count)$)/i';
+	const CARD_PUBLIC = '/(keyword|palabras?[_-]?clave|passage|^(meta_key|max_tokens|(prompt|completion|input|output|total)_tokens|publishable_key|public_key|site_key|recaptcha_site_key|primary_key|sort_key|tokens_count|rule_key|ep_condition_key|order_meta_key|[a-z_]+_(key|token|credentials)_source|password_(label|placeholder))$)/i';
 	const MAX_TOOLS    = 128;
 	/** Espacios de nombres cuyas lecturas anotadas corren sin confirmar (WooCommerce: sus Abilities del núcleo de la tienda). */
 	const TRUSTED      = array( 'digitalisimo-', 'elementor/', 'core/', 'mcp-adapter/', 'woocommerce/' );

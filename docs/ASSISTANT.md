@@ -1651,8 +1651,29 @@ poner ni configurar. Diseño (esta sección se escribió antes de programar; lo 
     emparejan por nombre; si cambia la cantidad y no se sabe cuál es cuál, se rechaza con los `_id` que hay, para mandarla
     bien a la segunda. Las listas que un widget heredado guardó sin `_id` salen con uno fijo (`with_list_ids()`), que se
     guarda al cambiarlas.
-  - **Claves**: las vivas no van al registro de deshacer (deshacer deja la de ahora y lo dice) y la dirección de un webhook
-    se da sin su secreto. Quitar a dónde llegan los mensajes de un formulario lleva casilla.
+  - **Claves**: las vivas no van al registro de deshacer y la dirección de un webhook se da sin su secreto. Quitar a dónde
+    llegan los mensajes de un formulario lleva casilla.
+- **Tercera revisión** (2026-12-30, también con WordPress 7.2 real):
+  - **Qué es una clave** (`Widget_Schema::is_secret()`): sólo un campo de texto cuyo nombre TERMINA como la clave de un
+    servicio. Antes bastaba con que lo pareciera: al quitar y deshacer se vaciaban las condiciones de visibilidad
+    (`rule_key`, `ep_condition_key`) y lo que era sólo para socios quedaba a la vista. El ensayo recorre los controles de
+    todos los widgets registrados y lista los que cuentan: nueve de formularios y el de PayPal. Tampoco los tapa ya el filtro
+    general del Asistente (`PUBLIC_KEYS`, `CARD_PUBLIC`): no podía leer la condición y la tarjeta avisaba de contraseñas.
+    Si una clave de verdad no va a volver, lo dicen la tarjeta de quitar y la de deshacer, antes del sí.
+  - **Publicar lo confirmado**: `publish-document` archivaba lo pendiente si la página era más nueva, y basta cambiar el
+    título, la contraseña o el autor para que lo sea. Ahora cada autoguardado lleva la huella del diseño del que salió
+    (`_digitalisimo_ai_base`) y sólo se archiva si el DISEÑO cambió desde entonces; sin huella, se publica como siempre.
+    `classic-content` compara igual, por contenido y no por el texto guardado.
+  - **Códigos cortos**: los reconoce la expresión del propio WordPress (`get_shortcode_regex()`), también en
+    `classic-content`; uno sin registrar sólo cuenta si lleva guion bajo, atributos o cierre («[COVID-19]» no). Los datos
+    automáticos del constructor (un título, una fecha) ya no piden casilla; los de otro complemento, sí.
+  - **Sin permiso de HTML libre** ya no se niega por un «<» suelto o un `&amp;` que se ven igual; el aviso distingue si se
+    borraría código o cambiaría el CSS de otra pieza.
+  - **A dónde se mandan datos**: `link_to`, `…_visibility_to` o el color de un aviso ya no piden casilla (`NOT_DATA`). Una
+    condición de visibilidad se nombra en la tarjeta y, si esconde la pieza, se dice eso y no que «sale vacía».
+  - **Sin corregir**: sin permiso de HTML libre, guardar puede reescribir otra pieza de una forma que se ve igual (`&` por
+    `&amp;`, el orden de los atributos) y sólo se avisa; un texto entre corchetes con un signo igual («[Promo 2x1 = gratis]»)
+    pide casilla de más; y una clave quitada no vuelve nunca al deshacer.
 - **Sin tocar Elements**: todo está en IA Tools (`class-digitalisimo-ai-page-widgets.php` y
   `class-digitalisimo-ai-widget-schema.php`); el núcleo vendorizado se usa por sus funciones públicas.
 - **Fuera de esta tanda**: los 22 widgets atómicos siguen por las herramientas del constructor; contenedores y
@@ -1679,7 +1700,7 @@ Migración (`Legacy_Adapter`). De los que el editor ofrece en su panel pasan 247
 antes de unir los grupos de contenido y de administración; 66, los que dependían de un arreglo entre ellos, se repitieron
 después de unir el de contenido (44) o los dos (25).
 
-Pruebas: `tests/ia-assistant-widgets-pagina.php` (W1–W31, con un constructor simulado en
+Pruebas: `tests/ia-assistant-widgets-pagina.php` (W1–W33, con un constructor simulado en
 `tests/ia-assistant-agent/elementor-widgets.php`; el nombre `ia-assistant-widgets.php` ya era de las barras laterales
 del tema) y, con WordPress, el constructor y WooCommerce de verdad, `tests/playground/ia-page-widgets.sh`.
 

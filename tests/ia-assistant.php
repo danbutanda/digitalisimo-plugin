@@ -721,6 +721,10 @@ $row = array_fill_keys( $secret_keys, 'valor-secreto-123' ) + array( 'meta_key' 
 $masked = Digitalisimo_AI_Assistant_Tools::mask( $row );
 $leaks = array_filter( $secret_keys, function ( $k ) use ( $masked ) { return '••••' !== $masked[ $k ]; } );
 check( array() === $leaks, 'R2-M1: mask() oculta todas las claves sensibles de la revisión: ' . implode( ', ', $leaks ) );
+foreach ( array( 'rule_key' => 'authentication', 'ep_condition_key' => 'user_role', 'mailchimp_api_key_source' => 'custom', 'password_label' => 'Contraseña' ) as $opt_key => $opt_value ) {
+	$one = array( 'settings' => array( 'lista' => array( array( $opt_key => $opt_value ) ) ) );
+	check( $one === Digitalisimo_AI_Assistant_Tools::mask( $one ) && 0 === (int) Digitalisimo_AI_Assistant_Tools::card_stats( $one, 'digitalisimo-ia/page-widgets' )['hidden'], "R2-M1: «{$opt_key}» es una opción de un widget, no una clave: el Asistente la lee y la tarjeta no avisa de contraseñas" );
+}
 check( 'color' === $masked['meta_key'] && 9 === $masked['max_tokens'] && 'pk_1' === $masked['publishable_key'] && 3 === $masked['author'] && 'texto' === $masked['passage'], 'R2-M1: lo público sigue a la vista' );
 check( false === strpos( Digitalisimo_AI_Assistant_Tools::summary( $row, 5000 ), 'valor-secreto-123' ) && false === strpos( Digitalisimo_AI_Assistant_Tools::as_data( 'x', array( 'status' => 'ok', 'data' => $masked ) ), 'valor-secreto-123' ), 'R2-M1: ni la bitácora ni lo que va al modelo llevan esos valores' );
 // Desde la segunda revisión del 2026-12-03 (D-0070: ningún secreto a la vista) la tarjeta también oculta toda clave

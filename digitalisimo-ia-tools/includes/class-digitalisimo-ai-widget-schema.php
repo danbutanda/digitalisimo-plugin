@@ -1319,7 +1319,7 @@ final class Digitalisimo_AI_Widget_Schema {
 				continue;
 			}
 			$type = (string) ( $controls[ $key ]['type'] ?? '' );
-			$data = (bool) preg_match( self::DATA_KEYS, $key );
+			$data = 'color' !== $type && preg_match( self::DATA_KEYS, $key ) && ! ( 'select' === $type && preg_match( self::NOT_DATA, $key ) );
 			// Quitar a dónde llegan los mensajes de un formulario también es delicado: dejarían de llegar.
 			if ( $data && self::taken_out( $old, $value ) ) {
 				$out[ $key ] = 'lost';
@@ -1343,6 +1343,8 @@ final class Digitalisimo_AI_Widget_Schema {
 
 	/** A dónde se mandan datos: correos, avisos a otros servicios, a dónde se lleva a la persona. */
 	const DATA_KEYS = '/(webhook|redirect|(^|_)e?mails?($|_)|(^|_)(to|cc|bcc)(_2)?$|submit_actions)/i';
+	/** Listas que terminan en «to» y no mandan nada: a qué enlaza una foto, respecto a qué se mueve o a quién se muestra. */
+	const NOT_DATA = '/(^|_)(link|relative|visibility|conditions)_to$/i';
 
 	/** ¿Se vacía, o pierde algo de lo que tenía? (una lista de acciones, los correos separados por comas) */
 	private static function taken_out( $old, $new ) {

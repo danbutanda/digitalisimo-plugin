@@ -1693,7 +1693,9 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			add_filter( 'pre_wp_mail', '__return_false', PHP_INT_MAX );
 			$element->print_element();
 			$html = (string) ob_get_clean();
-			$says = self::is_blank( $html ) ? self::own_words( $node ) : '';
+			// ¿No sale porque sus condiciones la esconden de un visitante sin sesión? Entonces no le falta nada.
+			$kept = self::is_blank( $html ) && false === apply_filters( 'elementor/frontend/widget/should_render', true, $element );
+			$says = ! $kept && self::is_blank( $html ) ? self::own_words( $node ) : '';
 		} catch ( \Throwable $e ) {
 			while ( ob_get_level() > $level ) {
 				ob_end_clean();
@@ -1704,6 +1706,9 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 				$plugin->documents->restore_document();
 			}
 			$back();
+		}
+		if ( $kept ) {
+			return 'Con sus condiciones de visualización, ahora mismo no la vería un visitante sin iniciar sesión.';
 		}
 		if ( self::is_blank( $html ) ) {
 			return 'Con estos ajustes sale vacío (nada que se vea): le falta contenido o depende de la página donde se muestra.' . ( '' !== $says ? ' El widget le dice a quien lo edita: «' . $says . '».' : '' );
@@ -3203,9 +3208,19 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		$id   = function ( $item, $i ) use ( $type ) {
 			return 'gallery' === $type ? (string) ( ! empty( $item['id'] ) ? $item['id'] : ( $item['url'] ?? $i ) ) : (string) ( $item['_id'] ?? '#' . $i );
 		};
-		$name = function ( $item, $i ) {
+		$fields = 'repeater' === $type ? Digitalisimo_AI_Widget_Schema::fields( $plan['controls'][ $key ] ) : array();
+		$name   = function ( $item, $i ) use ( $fields ) {
 			$text = is_array( $item ) ? Digitalisimo_AI_Widget_Schema::item_name( $item ) : '';
 			$text = '' === $text && is_array( $item ) && ! empty( $item['url'] ) ? basename( (string) $item['url'] ) : $text;
+			// Sin nombre propio (una condición de visibilidad): lo que se eligió en ella.
+			foreach ( '' === $text && is_array( $item ) ? $fields : array() as $f => $field ) {
+				$value = $item[ $f ] ?? null;
+				$words = is_scalar( $value ) && 'select' === (string) ( $field['type'] ?? '' ) ? trim( wp_strip_all_tags( (string) ( Digitalisimo_AI_Widget_Schema::options( $field )[ (string) $value ] ?? '' ) ) ) : '';
+				if ( '' !== $words ) {
+					$text = $words;
+					break;
+				}
+			}
 			return '' !== $text ? '«' . self::clip( $text, 50 ) . '»' : 'el número ' . ( $i + 1 );
 		};
 		// Una foto puede estar dos veces en la misma galería: cada una cuenta.
@@ -3219,7 +3234,6 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			$b[ $nth( $b, $id( $item, $i ) ) ] = array( $item, $name( $item, $i ) );
 		}
 		$out    = array( 'removed' => array_values( array_column( array_diff_key( $a, $b ), 1 ) ), 'added' => array(), 'changed' => array(), 'order' => false, 'names' => array_values( array_column( $b, 1 ) ) );
-		$fields = 'repeater' === $type ? Digitalisimo_AI_Widget_Schema::fields( $plan['controls'][ $key ] ) : array();
 		foreach ( array_diff_key( $b, $a ) as $k => $row ) {
 			$extra = array();
 			foreach ( 'repeater' === $type ? $row[0] : array() as $f => $v ) {

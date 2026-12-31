@@ -310,7 +310,7 @@ if ( modes.includes( 'chat' ) ) {
 	const gone = await answer( club.post, await ask( club.post, { action: 'remove', post_id: club.post, element_id: 'cha0001' } ) );
 	const again = await answer( club.post, await ask( club.post, { action: 'undo', change_id: gone.resultado?.datos?.change_id || '' } ) );
 	const now = await api( '/chat', { paso: 'socios', post: club.post } );
-	expect( put.ok?.ok && ! was.visitante && was.socio && ! now.visitante && now.socio && same( again.arbol, was.arbol ), 'una pieza sólo para socios sigue siéndolo tras quitarla y deshacer', [ put.error, was.visitante, was.socio, now.visitante, now.socio ] );
+	expect( put.ok?.ok && ! /contraseñas|se mandan datos/.test( JSON.stringify( put.ok ) ) && ! was.visitante && was.socio && ! now.visitante && now.socio && same( again.arbol, was.arbol ), 'una pieza sólo para socios sigue siéndolo tras quitarla y deshacer', [ put.error || put.ok, was.visitante, was.socio, now.visitante, now.socio ] );
 	// Confirmado, y después cambia la contraseña o el título: publicar publica lo confirmado.
 	const flow = await api( '/chat', { paso: 'pagina' } );
 	await sleep( 1500 );

@@ -1125,6 +1125,10 @@ check( ! is_wp_error( $z ) && $old === w_raw( $so ) && empty( $z['avisos'] ), 'W
 $r   = $raw( $conf( $so, 'so00001', array( 'rules' => array( array( '_id' => 'r1', 'rule_key' => 'post_type' ) ) ) ) );
 $raw( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) );
 check( $old === w_raw( $so ), 'W32: también al cambiarla y deshacer' );
+$cond = Digitalisimo_AI_Page_Widgets::card( $conf( $so, 'so00001', array( 'rules' => array( array( '_id' => 'r1', 'rule_key' => 'authentication' ), array( '_id' => 'r2', 'rule_key' => 'post_type' ) ) ) ) );
+check( is_array( $cond ) && false !== strpos( json_encode( $cond, JSON_UNESCAPED_UNICODE ), 'Tipo' ), 'W32: la tarjeta dice qué condición se agrega: ' . json_encode( $cond, JSON_UNESCAPED_UNICODE ) );
+foreach ( array( 'digitalisimo_visibility_to' => 'select', 'ep_display_conditions_to' => 'select', 'link_to' => 'select', 'relative_to' => 'select', 'slack_webhook_color' => 'color' ) as $k => $t ) check( array() === $S::sensitive( array( $k ), array( $k => 'file' ), array( $k => array( 'type' => $t ) ) ), "W32: $k ($t) no dice a dónde se mandan datos" );
+foreach ( array( 'email_to' => 'text', 'email_reply_to' => 'select', 'submit_actions' => 'select2', 'redirect_to' => 'text', 'redirect_after_login' => 'switcher', 'send_to' => 'select' ) as $k => $t ) check( array( $k => 'data' ) === $S::sensitive( array( $k ), array( $k => 'algo' ), array( $k => array( 'type' => $t ) ) ), "W32: $k ($t) sí" );
 $g   = $run( array( 'action' => 'get', 'post_id' => $so, 'element_id' => 'so00001', 'control' => 'rules' ) );
 check( false !== strpos( json_encode( $g['controles'][0]['value'] ), 'authentication' ), 'W32: y se lee sin tapar' );
 
