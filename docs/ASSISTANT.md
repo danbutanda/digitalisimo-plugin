@@ -1691,8 +1691,8 @@ poner ni configurar. Diseño (esta sección se escribió antes de programar; lo 
     Y si en la página hay una dirección con «&» en cualquier pieza, esa persona no puede cambiarla desde aquí.
   - El editor del constructor tampoco enseña lo confirmado si después cambió el título o la contraseña (ya era así): se
     publica con `publish-document` o desde el Asistente.
-  - `update-page-settings`, como el botón «Actualizar» del editor, guarda directo en la página, y el constructor
-    (`ajax_before_save_settings()`) borra al hacerlo un autoguardado de la página, con lo que tuviera sin publicar. Ya era así.
+  - (Corregido el 2026-12-30: guardar la página, desde el editor o con `update-page-settings`, ya no borra lo confirmado sin
+    publicar; ver «El diseño general».)
   - Un texto entre corchetes con un signo igual («[Promo 2x1 = gratis]») pide casilla de más, y uno sin registrar con
     guiones («[no-registrado]») no la pide.
   - Una clave quitada no vuelve al deshacer; una con otro nombre (`api_key_custom`) no se reconoce; y la dirección nueva de un
@@ -1700,9 +1700,9 @@ poner ni configurar. Diseño (esta sección se escribió antes de programar; lo 
 
 - **Sin tocar Elements**: todo está en IA Tools (`class-digitalisimo-ai-page-widgets.php` y
   `class-digitalisimo-ai-widget-schema.php`); el núcleo vendorizado se usa por sus funciones públicas.
-- **Fuera de esta tanda**: los 22 widgets atómicos siguen por las herramientas del constructor; contenedores y
-  secciones como piezas (se crean sólo como envoltorio de un widget); insertar un widget global existente en otra
-  página; el grupo `seo` a pedido (liberaría otros 21 000 caracteres en todos los sitios).
+- **Fuera de esta tanda**: los 22 widgets atómicos siguen por las herramientas del constructor; el grupo `seo` a pedido
+  (liberaría otros 21 000 caracteres en todos los sitios). Los contenedores, las secciones y los widgets globales llegaron el
+  2026-12-30 («El diseño general»).
 
 **Barrido real** (2026-12-29, y 55 repetidos el 30; WordPress 7.2, el constructor y WooCommerce 11.2.1, página con
 contenedores): de 554 widgets registrados, 23 son atómicos y 4 no son piezas; se probaron los 527 restantes, cada uno de punta a punta (esquema entero,
@@ -1716,8 +1716,8 @@ agregar, deshacer idéntico, un ajuste de cada tipo de control, duplicar, mover,
 | La herramienta hace todo bien, pero no se vieron en el ensayo, y lo avisa: tres piden encender un módulo de la Tienda; uno, un atributo de muestras; la galería de WordPress, sin aclarar | 5 |
 | Dejan un aviso de PHP con la depuración encendida | 2 |
 
-Lo que falta de esos dos: `author-box` y su heredado leen `author_avatar.id` sin comprobar que exista
-(`modules/theme-elements/widgets/author-box.php`, en Elements). Además, `digitalisimo-post-content` y
+Esos dos (`author-box` y su heredado leían `author_avatar.id` sin comprobar que existiera) se corrigieron el 2026-12-30 en
+`modules/theme-elements/widgets/author-box.php`. Además, `digitalisimo-post-content` y
 `digitalisimo-woo-product-content` en una página corriente salen vacíos y la herramienta no lo avisa. Los avisos de estilos
 repetidos de los heredados eran una sola causa y se corrigieron en DIGITALÍSIMO Migración (`Legacy_Adapter::all_names()`),
 también en la página pública. De los que el editor ofrece en su panel pasan 247 de 252. Los 527 se barrieron
@@ -1781,6 +1781,60 @@ pedido, `estilo`, para que el texto fijo de cada petición no crezca:
   no se borra; si algo falla se restaura; ningún 4xx después de escribir.
 - **Guardar los ajustes de una página o del sitio nunca borra lo que otra persona tenía pendiente** (`Digitalisimo_AI_Pending_Guard`).
 - En un sitio que ya existe no se cambian colores ni tipografías por gusto: sólo lo que la persona pida.
+
+**Así quedó** (lo que cambió respecto al diseño, y lo que conviene saber):
+
+- **`page-widgets`, pendientes y piezas nuevas.**
+  - *Dos guardados en el mismo instante*: el editor no usa nuestro candado. La huella del diseño se toma antes de leer el árbol, y
+    justo antes de escribir se vuelve a leer y se compara: si cambió, no se escribe (`stale`). En el autoguardado se anota esa
+    huella, nunca la de después de escribir (`mark_base()`).
+  - *Otro complemento que falla en cada guardado*: antes de escribir se aparta el diseño que se va a sobrescribir
+    (`_digitalisimo_ai_aside`, en el propio autoguardado) y, si volver a guardar tampoco puede, se devuelve directo a la base
+    (`put_back()`). Si ni así, lo apartado se queda ahí.
+  - *Contenedores, secciones y columnas* (`BOXES`): `widget_type` `container`, `section` o `column`, con los controles que
+    registra cada uno y por pantalla. Un contenedor va al nivel de la página o dentro de otro; una sección, al nivel de la página
+    o una sola vez dentro de una columna; una columna, sólo en una sección. Cuando una sección gana o pierde una columna todas
+    quedan del mismo ancho, como en el editor: la tarjeta lo dice y deshacer regresa los anchos de antes. La única columna de una
+    sección no se quita. De prueba se pinta sólo la caja, nunca lo de dentro.
+  - *Widgets globales*: `list` con `what: globals`, `add` con `global_id`, `save_global` y `unlink`. Una copia no se configura
+    sola: el error dice cómo cambiarla en todas las páginas o sólo ahí. Deshacer `save_global` manda su plantilla a la papelera
+    sólo si ninguna página la usa.
+  - *Versiones de una página*: `list` con `what: revisions` y `restore`. El diseño queda como cambio sin publicar; los ajustes de
+    la página no cambian; el autoguardado de otra persona no se recupera desde aquí.
+- **Lo confirmado sin publicar** (`Digitalisimo_AI_Pending_Guard`): al guardar una página, el constructor borraba su autoguardado
+  más nuevo, fuera de quien fuera. Ahora se decide por el diseño, ya guardado: si es el mismo, se borra; si la página sigue con el
+  diseño sobre el que se hizo, se queda pendiente (y se le pasan los ajustes nuevos, para que publicarlo no los regrese); si la
+  página quedó con otro, pasa al historial y se le avisa a su dueño, en su escritorio y al leer la página. `update-page-settings`
+  dice además que lo demás sigue sin publicar. Las fechas no se tocan.
+- **`builder-design`** escribe con `Document::save()` y después deja la meta exactamente como el plan: el constructor recalcula lo
+  suyo (`viewport_md` y `viewport_lg`) y nada más puede cambiar. Los cuatro colores y letras del sistema se cambian, no se quitan.
+  Lo que alguien dejó a medias en los ajustes generales del editor pasa al historial, con casilla.
+- **Variables, clases y estilos de fábrica** (`Digitalisimo_AI_Builder_Globals`): sus herramientas guardan antes una copia. Quitar una
+  clase que alguna página usa no se puede deshacer, porque el constructor la quita también de esas páginas: se dice antes. Deshacer
+  una creación se niega si alguna página ya usa ese estilo.
+- **`builder-code`**: el código sale entero en «Ver detalles». Lo que no corre aquí se rechaza: PHP, un programa sin su etiqueta o una
+  etiqueta sin cerrar. La acción se llama `switch` y no `status`, porque la bitácora del MCP toma ese nombre por una lectura.
+- **`builder-assets`**: el conjunto de íconos se revisa y se copia archivo por archivo, sin la demostración ni los programas que trae el
+  .zip. Los de Fontastic se suben en su pantalla. Una .otf hay que convertirla: el constructor no la usa. Las fuentes de verdad
+  (`.woff2`, `.woff`, `.ttf`) ya se pueden soltar en el chat, sólo quien administra el sitio.
+- **Contexto**: las tres herramientas pesan 4 900 caracteres y viajan a pedido. Con ellas, las herramientas y las instrucciones solas
+  pasaban del tope del código y los mensajes ya no se achicaban lo suficiente. Ahora lo que se pasan se les descuenta a los
+  mensajes, y un resultado viejo que ya no lleva datos tampoco lleva el aviso de que lo es. C6, con todos los grupos: 6 300 tokens.
+
+**Queda fuera, y por qué**:
+
+- Crear plantillas, sus condiciones y las ventanas emergentes: es la mitad A. En el código propio, `where` pone todo el sitio o
+  páginas por su número; una condición más fina se conserva y se dice, pero se cambia en su pantalla.
+- Fuentes de Adobe y las claves de otros servicios: son cuentas de la persona. Descargar archivos de una dirección: no hay forma de
+  garantizar que no apunte a la red de dentro del servidor.
+- Cambiar de kit, importarlo o exportarlo, y los ajustes técnicos del constructor (experimentos, cómo imprime el CSS): no son diseño y
+  pueden romper el sitio entero; van en su pantalla.
+- Los contenedores del editor nuevo (`e-flexbox`, `e-div-block`) siguen por `build-composition` y `manage-elements`.
+- Guardar un contenedor con lo suyo como plantilla (sólo un widget puede ser global): mitad A.
+
+Pruebas: `tests/ia-assistant-contenedores.php` (K1–K8) y `tests/ia-assistant-diseno.php` (D1–D14), sin WordPress y validando el
+esquema como WordPress; y, con WordPress y el constructor de verdad, por el chat completo, por el MCP y viendo la página pública,
+`tests/playground/ia-elements-diseno.sh`.
 
 ## Administración de WordPress (2026-12-27)
 
