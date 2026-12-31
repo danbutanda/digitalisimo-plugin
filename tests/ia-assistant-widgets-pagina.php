@@ -42,7 +42,7 @@
  *   W27 cada contenido con su pestaña; W28 sin claves vivas en el registro; W29 quitar el destino de un formulario;
  *   W30 los ajustes de versiones anteriores y lo que otra persona cambió, dichos;
  *   W31 las listas guardadas sin _id, y un error con qué lograrlo a la segunda;
- *   W32 qué cuenta como la clave de un servicio (una condición de visibilidad, no); W33 publicar lo confirmado; W34 lo confirmado que el constructor no ve; W35 «se ve igual» por tipo de control; W36 más claves.
+ *   W32 qué cuenta como la clave de un servicio (una condición de visibilidad, no); W33 publicar lo confirmado; W34 lo confirmado que el constructor no ve; W35 «se ve igual» por tipo de control; W36 más claves; W37 qué dato dinámico admite un ajuste que no lo dice.
  * Falla con el código de main 3ea26843 (IA Tools 1.0.113): la herramienta no existe. Uso: php tests/ia-assistant-widgets-pagina.php
  */
 $tool = 'page-widgets';
@@ -1205,5 +1205,8 @@ $hide->setAccessible( true );
 $names = array();
 $got   = $hide->invokeArgs( null, array( array( 'wp' => array( 'title' => 'Hola', 'api_key' => 'clave-wp-555555' ) ), array( 'wp' => array( 'type' => 'wp_widget' ) ), &$names ) );
 check( 'Hola' === $got['wp']['title'] && $T::GONE === $got['wp']['api_key'] && array( '«api key»' ) === $names, 'W36: la clave de un widget de WordPress no va al registro de deshacer, y se nombra: ' . json_encode( array( $got, $names ) ) );
+
+/* ---------------- W37: qué dato dinámico admite un ajuste que sólo dice que acepta ---------------- */
+foreach ( array( 'url' => 'url', 'media' => 'image', 'color' => 'color', 'text' => 'text' ) as $type => $cat ) check( array( $cat ) === $S::dynamic( array( 'type' => $type, 'dynamic' => array( 'active' => true ) ) ), "W37: un ajuste de tipo $type admite $cat: el enlace de un botón puede abrir una ventana emergente" );
 
 echo "OK: $checks comprobaciones\n";

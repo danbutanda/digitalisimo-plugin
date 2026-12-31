@@ -53,7 +53,7 @@ cp "$D/setup.php" "$D/probe.php" "$OUT/probe/"
 head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$OUT/probe/token.txt"
 host="127.0.0.1:$PORT"
 cat > "$OUT/blueprint.json" <<JSON
-{"preferredVersions":{"php":"${PHP:-8.3}","wp":"${WP:-${PLAYGROUND_WP:-latest}}"},"steps":[{"step":"defineWpConfigConsts","method":"rewrite-wp-config","consts":{"WP_ENVIRONMENT_TYPE":"local","AUTOMATIC_UPDATER_DISABLED":true,"WP_AUTO_UPDATE_CORE":false,"WP_HTTP_BLOCK_EXTERNAL":true,"WP_ACCESSIBLE_HOSTS":"127.0.0.1,localhost,playground.test","WP_DEBUG":true,"WP_DEBUG_DISPLAY":false,"WP_DEBUG_LOG":"/digi-tpl/debug.log"}},
+{"preferredVersions":{"php":"${PHP:-8.3}","wp":"${WP:-${PLAYGROUND_WP:-latest}}"},"steps":[{"step":"defineWpConfigConsts","method":"rewrite-wp-config","consts":{"WP_ENVIRONMENT_TYPE":"local","AUTOMATIC_UPDATER_DISABLED":true,"WP_AUTO_UPDATE_CORE":false,"DISABLE_WP_CRON":true,"WP_HTTP_BLOCK_EXTERNAL":true,"WP_ACCESSIBLE_HOSTS":"127.0.0.1,localhost,playground.test","WP_DEBUG":true,"WP_DEBUG_DISPLAY":false,"WP_DEBUG_LOG":"/digi-tpl/debug.log"}},
 {"step":"runPHP","code":"<?php require '/digi-tpl/setup.php';"}]}
 JSON
 if fuser -n tcp "$PORT" >/dev/null 2>&1; then echo "El puerto $PORT está ocupado; usa PORT=…"; exit 1; fi

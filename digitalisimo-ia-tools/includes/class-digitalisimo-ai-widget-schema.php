@@ -255,7 +255,19 @@ final class Digitalisimo_AI_Widget_Schema {
 			return array();
 		}
 		$cats = array_values( array_filter( array_map( 'strval', (array) ( $dyn['categories'] ?? array() ) ), 'strlen' ) );
-		return $cats ? $cats : array( 'text' );
+		return $cats ? $cats : self::usual_tags( (string) ( $control['type'] ?? '' ) );
+	}
+
+	/**
+	 * Lo que admite un tipo de control cuando el widget sólo dice que acepta datos dinámicos: lo declara el propio control
+	 * del constructor (un enlace, direcciones y acciones, como abrir una ventana emergente; una foto, imágenes).
+	 */
+	private static function usual_tags( $type ) {
+		$plugin = class_exists( '\Elementor\Plugin' ) ? \Elementor\Plugin::$instance : null;
+		$one    = $plugin && isset( $plugin->controls_manager ) && is_object( $plugin->controls_manager ) && method_exists( $plugin->controls_manager, 'get_control' ) ? $plugin->controls_manager->get_control( $type ) : null;
+		$dyn    = is_object( $one ) && method_exists( $one, 'get_settings' ) ? $one->get_settings( 'dynamic' ) : null;
+		$cats   = array_values( array_filter( array_map( 'strval', (array) ( is_array( $dyn ) ? ( $dyn['categories'] ?? array() ) : array() ) ), 'strlen' ) );
+		return $cats ? $cats : ( array( 'url' => array( 'url' ), 'media' => array( 'image' ), 'gallery' => array( 'gallery' ), 'color' => array( 'color' ) )[ $type ] ?? array( 'text' ) );
 	}
 
 	/** ¿Admite un color o una tipografía global del sitio? `color`, `typography` o ''. */

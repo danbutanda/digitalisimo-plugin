@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 const [ , , port, host, out ] = process.argv;
 const token = fs.readFileSync( `${ out }/probe/token.txt`, 'utf8' ).trim();
 const base = `http://127.0.0.1:${ port }`;
@@ -302,15 +302,62 @@ part( 'permisos', async () => {
 } );
 
 const chrome = process.env.CHROME_PATH;
-const profiles = [];
-/** La página como la ve un visitante con navegador, tras unos segundos. */
-function browse( query, { gesture = '', width = 1280, profile = null, wait = 9000 } = {} ) {
-	const dir = profile || fs.mkdtempSync( path.join( os.tmpdir(), 'digi-tpl-chrome-' ) );
-	profiles.push( dir );
-	const url = `http://${ host }/${ query }${ gesture ? ( query ? '&' : '?' ) + 'digi_gesto=' + gesture : '' }`;
-	return execFileSync( chrome, [ '--headless=new', '--no-sandbox', '--disable-gpu', '--hide-scrollbars', `--user-data-dir=${ dir }`, `--window-size=${ width },900`, `--virtual-time-budget=${ wait }`, '--dump-dom', url ], { encoding: 'utf8', stdio: [ 'ignore', 'pipe', 'ignore' ], timeout: 240000, maxBuffer: 1 << 26 } );
+const wait = ( ms ) => new Promise( ( done ) => setTimeout( done, ms ) );
+let browser = null;
+/** Un Chrome para todo el ensayo, por su protocolo; cada visitante va en su propio contexto (sin nada guardado). */
+async function open() {
+	const dir = fs.mkdtempSync( path.join( os.tmpdir(), 'digi-tpl-chrome-' ) );
+	// Sin salir a internet: las tipografías de fuera, si no contestan, dejan la página a medio cargar.
+	const process_ = spawn( chrome, [ '--headless=new', '--no-sandbox', '--disable-gpu', '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1', `--user-data-dir=${ dir }`, '--remote-debugging-port=0', 'about:blank' ], { stdio: [ 'ignore', 'ignore', 'pipe' ] } );
+	const address = await new Promise( ( done ) => { let text = ''; process_.stderr.on( 'data', ( d ) => { text += d; const m = text.match( /ws:\/\/\S+/ ); if ( m ) { done( m[ 0 ] ); } } ); } );
+	const socket = new WebSocket( address );
+	await new Promise( ( done ) => { socket.onopen = done; } );
+	const waiting = {};
+	let n = 0;
+	socket.onmessage = ( e ) => { const m = JSON.parse( e.data ); if ( m.id ) { waiting[ m.id ]( m ); } };
+	const send = ( method, params = {}, sessionId ) => new Promise( ( done ) => { waiting[ ++n ] = ( m ) => done( m.result || m ); socket.send( JSON.stringify( { id: n, method, params, ...( sessionId ? { sessionId } : {} ) } ) ); } );
+	return { send, visitor: async () => ( await send( 'Target.createBrowserContext' ) ).browserContextId, close: () => { socket.close(); process_.kill(); return dir; } };
 }
-const opened = ( html ) => /elementor-popup-modal[^>]*style="[^"]*display:\s*(flex|block)/.test( html ) || /id="elementor-popup-modal-\d+"/.test( html.replace( /<style[\s\S]*?<\/style>/g, '' ).replace( /<script[\s\S]*?<\/script>/g, '' ) );
+/** ¿Sale una ventana en esa página? `gesture`: lo que hace el visitante cuando ya cargó; `stay`: cuánto se queda. */
+async function popped( query, { gesture = '', width = 1280, who = null, stay = 5000 } = {} ) {
+	const { send } = browser;
+	const { targetId } = await send( 'Target.createTarget', { url: 'about:blank', browserContextId: who || await browser.visitor() } );
+	const { sessionId } = await send( 'Target.attachToTarget', { targetId, flatten: true } );
+	const look = async ( expression ) => ( await send( 'Runtime.evaluate', { expression, returnByValue: true }, sessionId ) ).result?.value;
+	await send( 'Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId );
+	await send( 'Page.navigate', { url: `http://${ host }/${ query }` }, sessionId );
+	let ready = false;
+	for ( let i = 0; i < 180 && ! ready; i++ ) {
+		await wait( 500 );
+		ready = await look( `location.href.includes( '${ host }' ) && document.readyState === 'complete' && typeof elementorProFrontend === 'object'` );
+	}
+	expect( ready, `navegador: ${ query || 'la portada' } carga completa` );
+	await wait( 1500 );
+	const mouse = ( type, x, y ) => send( 'Input.dispatchMouseEvent', { type, x, y, button: 'mouseMoved' === type ? 'none' : 'left', clickCount: 1 }, sessionId );
+	const click = async ( x, y ) => { await mouse( 'mousePressed', x, y ); await mouse( 'mouseReleased', x, y ); };
+	if ( 'bajar' === gesture ) {
+		await look( 'document.body.style.minHeight = "6000px"; window.scrollTo( 0, 5000 )' );
+	} else if ( 'clic' === gesture ) {
+		// Sobre un texto de la página, no fuera de ella.
+		const [ x, y ] = JSON.parse( await look( '( ( r ) => JSON.stringify( [ r.x + 5, r.y + r.height / 2 ] ) )( document.querySelector( "main, .elementor h2" ).getBoundingClientRect() )' ) );
+		await click( x, y );
+	} else if ( 'salir' === gesture ) {
+		await mouse( 'mouseMoved', 400, 300 );
+		// Lo que manda el navegador cuando el cursor sale por arriba.
+		await look( 'document.documentElement.dispatchEvent( new MouseEvent( "mouseout", { bubbles: true, clientY: -5, relatedTarget: null } ) )' );
+	} else if ( 'boton' === gesture ) {
+		const [ x, y ] = JSON.parse( await look( '( ( e ) => { if ( ! e ) { return "[0,0]"; } e.scrollIntoView( { block: "center" } ); const r = e.getBoundingClientRect(); return JSON.stringify( [ r.x + r.width / 2, r.y + r.height / 2 ] ); } )( document.querySelector( "#abre a, a#abre, .abre a, a.abre" ) )' ) );
+		await click( x, y );
+	}
+	let out = false;
+	for ( let i = 0; i < stay / 250 && ! out; i++ ) {
+		await wait( 250 );
+		out = await look( '( ( e ) => Boolean( e && e.offsetHeight && e.textContent.includes( "VENTANA DE AVISO" ) ) )( document.querySelector( ".elementor-popup-modal" ) )' );
+	}
+	await wait( 500 );
+	await send( 'Target.closeTarget', { targetId } );
+	return out;
+}
 
 part( 'ventana', async () => {
 	const pop = await ask( { action: 'create', type: 'popup', title: 'Aviso', conditions: [ 'include/singular/page/Contacto' ], triggers: { page_load: { delay: 2 } } }, { dice: 'hazme una ventana emergente de aviso' } );
@@ -344,42 +391,43 @@ part( 'ventana', async () => {
 		const done = await yes( await ask( { action: 'settings', template_id: id, triggers: { page_load: false, scrolling: false, click: false, inactivity: false, exit_intent: false, ...triggers }, rules: { times: false, devices: false, schedule: false, logged_in: false, sources: false, page_views: false, ...rules }, ...( settings ? { settings } : {} ) } ) );
 		expect( done.resultado?.estado === 'ok', `ventana: queda ${ JSON.stringify( [ triggers, rules ] ) }`, done );
 	};
-	const seen = ( query, want, what, more ) => { const html = browse( query, more ); expect( opened( html ) === want, `navegador: ${ what }`, html.length ); };
-	const me = fs.mkdtempSync( path.join( os.tmpdir(), 'digi-tpl-chrome-' ) );
+	browser = await open();
+	const seen = async ( query, want, what, more ) => { const got = await popped( query, more ); expect( got === want, `navegador: ${ what }`, got ); };
+	const me = await browser.visitor();
 	await set( { page_load: { delay: 1 } }, { times: { times: 1 } } );
-	seen( CONTACT, true, 'sale al abrir la página donde va', { profile: me } );
-	seen( CONTACT, false, 'a la misma persona, una sola vez', { profile: me } );
-	seen( HOME, false, 'no sale en otra página' );
+	await seen( CONTACT, true, 'sale al abrir la página donde va', { who: me } );
+	await seen( CONTACT, false, 'a la misma persona, una sola vez', { who: me } );
+	await seen( HOME, false, 'no sale en otra página' );
 	await set( { page_load: { delay: 60 } }, {} );
-	seen( CONTACT, false, 'a los 9 segundos no sale la de 60' );
+	await seen( CONTACT, false, 'a los pocos segundos no sale la de 60' );
 	await set( { scrolling: { offset: 30 } }, {} );
-	seen( CONTACT, false, 'sin bajar no sale' );
-	seen( CONTACT, true, 'sale al bajar', { gesture: 'bajar' } );
+	await seen( CONTACT, false, 'sin bajar no sale' );
+	await seen( CONTACT, true, 'sale al bajar', { gesture: 'bajar' } );
 	await set( { click: { times: 1 } }, {} );
-	seen( CONTACT, false, 'sin clic no sale' );
-	seen( CONTACT, true, 'sale al hacer clic', { gesture: 'clic' } );
+	await seen( CONTACT, false, 'sin clic no sale' );
+	await seen( CONTACT, true, 'sale al hacer clic', { gesture: 'clic' } );
 	await set( { exit_intent: true }, {} );
-	seen( CONTACT, false, 'sin irse no sale' );
-	seen( CONTACT, true, 'sale cuando va a salir', { gesture: 'salir' } );
+	await seen( CONTACT, false, 'sin irse no sale' );
+	await seen( CONTACT, true, 'sale cuando va a salir', { gesture: 'salir' } );
 	await set( { inactivity: { time: 3 } }, {} );
-	seen( CONTACT, true, 'sale tras un rato sin actividad' );
+	await seen( CONTACT, true, 'sale tras un rato sin actividad' );
 	await set( { page_load: { delay: 0 } }, { devices: { devices: [ 'mobile' ] } } );
-	seen( CONTACT, false, 'sólo en celular: en computadora no', { width: 1280 } );
-	seen( CONTACT, true, 'sólo en celular: en celular sí', { width: 500 } );
+	await seen( CONTACT, false, 'sólo en celular: en computadora no', { width: 1280 } );
+	await seen( CONTACT, true, 'sólo en celular: en celular sí', { width: 500 } );
 	await set( { page_load: true }, { schedule: { start_date: '2035-01-01 08:00' } } );
-	seen( CONTACT, false, 'antes de su fecha no sale' );
+	await seen( CONTACT, false, 'antes de su fecha no sale' );
 	await set( { page_load: true }, { schedule: { start_date: '2026-01-01 08:00', end_date: '2036-01-01 08:00' } } );
-	seen( CONTACT, true, 'dentro de sus fechas sí' );
+	await seen( CONTACT, true, 'dentro de sus fechas sí' );
 	await set( {}, { schedule: false }, { open_selector: '.abre' } );
-	seen( CONTACT, false, 'sin disparador no sale sola' );
+	await seen( CONTACT, false, 'sin disparador no sale sola' );
 	const btn = await yes( await ask( { action: 'add', post_id: P.contacto, widget_type: 'button', settings: { text: 'Ver aviso', _css_classes: 'abre' }, place: { at: 'end' } }, { name: 'digitalisimo-ia-page-widgets' } ) );
 	await yes( await ask( { post_id: P.contacto }, { name: 'digitalisimo-publish-document' } ) );
 	expect( btn.resultado?.estado === 'ok', 'botón puesto', btn );
-	seen( CONTACT, true, 'sale con el botón que la abre', { gesture: 'boton' } );
+	await seen( CONTACT, true, 'sale con el botón que la abre', { gesture: 'boton' } );
 	const link = await yes( await ask( { action: 'add', post_id: P.inicio, widget_type: 'button', settings: { text: 'Aviso', _element_id: 'abre', __dynamic__: { link: { name: 'popup', settings: { action: 'open', popup: String( id ) } } } }, place: { at: 'end' } }, { name: 'digitalisimo-ia-page-widgets' } ) );
 	await yes( await ask( { post_id: P.inicio }, { name: 'digitalisimo-publish-document' } ) );
 	expect( link.resultado?.estado === 'ok', 'enlace puesto', link );
-	seen( HOME, true, 'y desde un enlace en una página donde no sale sola', { gesture: 'boton' } );
+	await seen( HOME, true, 'y desde un enlace en una página donde no sale sola', { gesture: 'boton' } );
 	const uses = ( await mcp( { action: 'get', template_id: id } ) ).ok;
 	expect( uses.se_usa_en?.some( ( u ) => u.includes( 'Inicio' ) ), 'get dice desde dónde se abre', uses );
 	const off = await ask( { action: 'turn_off', template_id: id } );
@@ -414,6 +462,26 @@ part( 'contenido', async () => {
 	expect( pub.resultado?.estado === 'ok', 'se apaga otra vez', pub );
 } );
 
+part( 'tienda', async () => {
+	if ( ! P.producto ) {
+		console.log( '  sin WooCommerce (WOO=1): no se probaron las plantillas de la tienda' );
+		return;
+	}
+	const PRODUCT = `?p=${ P.producto }&post_type=product`, SHOP = `?page_id=${ P.tienda }`;
+	const make = async ( type, title, text, conditions ) => {
+		const made = await ask( { action: 'create', type, title, conditions } );
+		expect( made.resultado?.estado === 'ok', `tienda: se crea ${ type }`, made );
+		await ask( { action: 'add', post_id: made.resultado.datos.post_id, widget_type: 'heading', settings: { title: text } }, { name: 'digitalisimo-ia-page-widgets', conversacion: made.conversacion } );
+		return made.resultado.datos.post_id;
+	};
+	const ficha = await make( 'product', 'Ficha', 'PLANTILLA DE FICHA', [ 'include/product' ] );
+	await round( 'encender la ficha de producto', { action: 'turn_on', template_id: ficha }, { ack: true, card: [ /todas las fichas de producto/ ], public: async ( when ) => { await shows( PRODUCT, 'PLANTILLA DE FICHA', when === 'hecho', `ficha, ${ when }` ); await shows( SHOP, 'PLANTILLA DE FICHA', false, `ficha, ${ when }` ); await shows( NEWS, 'PLANTILLA DE FICHA', false, `ficha, ${ when }` ); } } );
+	const lista = await make( 'product-archive', 'Catálogo', 'PLANTILLA DE CATALOGO', [ 'include/product_archive' ] );
+	await round( 'encender el catálogo', { action: 'turn_on', template_id: lista }, { card: [ /los listados de productos/ ], public: async ( when ) => { await shows( SHOP, 'PLANTILLA DE CATALOGO', when === 'hecho', `catálogo, ${ when }` ); await shows( PRODUCT, 'PLANTILLA DE CATALOGO', false, `catálogo, ${ when }` ); await shows( CAT, 'PLANTILLA DE CATALOGO', false, `catálogo, ${ when }` ); } } );
+	await yes( await ask( { action: 'conditions', template_id: P.campana, conditions: [ 'include/woocommerce' ] } ) );
+	await round( 'una cabecera sólo para la tienda', { action: 'turn_on', template_id: P.campana }, { card: [ /toda la tienda/ ], public: async ( when ) => { for ( const where of [ PRODUCT, SHOP ] ) { await shows( where, 'CABECERA CAMPANA', when === 'hecho', `tienda, ${ when }` ); } await shows( CONTACT, 'CABECERA CAMPANA', false, `tienda, ${ when }` ); } } );
+} );
+
 const R0 = ( await photo() ).rastro;
 for ( const [ name, run ] of parts ) {
 	if ( only && ! only.test( name ) ) {
@@ -429,7 +497,9 @@ for ( const [ name, run ] of parts ) {
 	}
 	console.log( `${ name }: ${ bad.length === had ? 'bien' : bad.length - had + ' fallan' } (${ Math.round( ( Date.now() - start ) / 1000 ) } s)` );
 }
-for ( const dir of profiles ) {
+if ( browser ) {
+	const dir = browser.close();
+	await wait( 1500 );
 	fs.rmSync( dir, { recursive: true, force: true } );
 }
 const last = await photo();

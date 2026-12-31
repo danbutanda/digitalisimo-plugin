@@ -9,7 +9,6 @@
  *   peso        lo que pesa la definición de cada herramienta que ve el modelo
  *   foto        todo lo que hay guardado de las plantillas y del registro de condiciones, para comparar antes y después
  *   hacer       lo que otra persona haría entretanto (`que`)
- * En la página pública, ?digi_gesto= hace por el visitante lo que un arnés sin manos no puede (bajar, clic, salir).
  */
 defined( 'ABSPATH' ) || exit;
 @ini_set( 'memory_limit', '1024M' ); // phpcs:ignore
@@ -36,19 +35,6 @@ set_error_handler( function ( $no, $text, $file = '', $line = 0 ) { // phpcs:ign
 
 /** Deja rastro cada vez que corre: antes del sí no debe correr nunca. */
 add_shortcode( 'digi_tpl_rastro', function () { update_option( 'digi_tpl_rastro', 1 + (int) get_option( 'digi_tpl_rastro', 0 ), false ); return 'corrió'; } );
-
-add_action( 'wp_footer', function () {
-	$what = isset( $_GET['digi_gesto'] ) ? sanitize_key( $_GET['digi_gesto'] ) : ''; // phpcs:ignore
-	$js   = array(
-		'bajar' => 'document.body.style.minHeight="6000px";window.scrollTo(0,5000);window.dispatchEvent(new Event("scroll"));',
-		'clic'  => 'document.body.dispatchEvent(new MouseEvent("click",{bubbles:true}));',
-		'salir' => 'document.documentElement.dispatchEvent(new MouseEvent("mouseleave",{bubbles:true,clientY:-5}));',
-		'boton' => 'document.querySelector("#abre a, a#abre, .abre a, .abre")?.click();',
-	);
-	if ( isset( $js[ $what ] ) ) {
-		echo '<script>setTimeout(function(){' . $js[ $what ] . '},1500);</script>'; // phpcs:ignore
-	}
-}, 999 );
 
 add_action( 'rest_api_init', function () {
 	register_rest_route( 'digi-tpl/v1', '/paso', array(
@@ -112,6 +98,14 @@ function digi_tpl_prepare() {
 	$out['guion']     = digi_tpl_doc( 'footer', 'Pie con guion', array( digi_tpl_box( array( $text( 'PIE CON GUION' ), digi_tpl_w( 'html', array( 'html' => '<script>window.medir=1</script>' ) ), digi_tpl_w( 'shortcode', array( 'shortcode' => '[digi_tpl_rastro]' ) ) ) ) ), 'draft', array( 'include/singular/page' ) );
 	foreach ( array( 'autora' => 'author', 'editora' => 'editor' ) as $login => $role ) {
 		wp_insert_user( array( 'user_login' => $login, 'user_pass' => wp_generate_password(), 'user_email' => $login . '@ejemplo.test', 'display_name' => ucfirst( $login ), 'role' => $role ) );
+	}
+	if ( class_exists( 'WooCommerce', false ) ) {
+		WC_Install::create_pages();
+		$one = new WC_Product_Simple();
+		$one->set_name( 'Martillo' );
+		$one->set_regular_price( '100' );
+		$out['producto'] = $one->save();
+		$out['tienda']   = wc_get_page_id( 'shop' );
 	}
 	delete_option( 'digi_tpl_rastro' );
 	return $out;
