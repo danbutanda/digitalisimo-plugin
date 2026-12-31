@@ -316,13 +316,13 @@ if ( modes.includes( 'chat' ) ) {
 	await sleep( 1500 );
 	await answer( flow.post, await ask( flow.post, { action: 'configure', post_id: flow.post, element_id: 'cha0001', settings: { title: 'CONFIRMADO' } } ) );
 	await sleep( 1500 );
-	const pass = await mcp( flow.post, 'digitalisimo-ia/post-manage', { action: 'password', post: String( flow.post ), password: 'abc' } );
+	const pass = await mcp( flow.post, 'digitalisimo-ia/post-manage', { action: 'password', post: String( flow.post ), post_id: flow.post, password: 'abc' } );
 	const named = await api( '/chat', { paso: 'editar', post: flow.post, titulo: 'Otro título' } );
 	// El constructor ya no lo ve (la página quedó más nueva): esta herramienta sí, se dice, y nadie escribe encima.
 	const look = await mcp( flow.post, 'digitalisimo-ia/page-widgets', { action: 'get', post_id: flow.post, element_id: 'cha0001', control: 'title' } );
 	expect( ! pass.error && ! named.error && /CONFIRMADO/.test( JSON.stringify( look.ok ) ), 'tras cambiar la contraseña y el título, lo confirmado sigue pendiente y la herramienta lo ve', [ pass.error, look ] );
 	const shape = await mcp( flow.post, 'elementor/get-page-structure', { post_id: flow.post } );
-	const over = await mcp( flow.post, 'elementor/manage-elements', { post_id: flow.post, operations: [ { operation: 'delete', element_id: 'chb0001' } ] } );
+	const over = await mcp( flow.post, 'elementor/manage-elements', { post_id: flow.post, operations: [ { action: 'delete', element_id: 'chb0001' } ] } );
 	expect( /siguen sin publicar/.test( shape.ok?.pending_note || '' ) && /siguen sin publicar/.test( over.error || '' ), 'y las herramientas del constructor lo dicen y no escriben encima', [ shape.error || shape.ok?.pending_note, over ] );
 	const plus = await mcp( flow.post, 'digitalisimo-ia/page-widgets', { action: 'configure', post_id: flow.post, element_id: 'chb0001', settings: { title: 'Y ESTO' } } );
 	expect( plus.ok?.ok && find( plus.arbol, 'cha0001' ).settings.title === 'CONFIRMADO' && find( plus.arbol, 'chb0001' ).settings.title === 'Y ESTO', 'otro cambio se suma a lo confirmado', plus.error || plus.ok );
