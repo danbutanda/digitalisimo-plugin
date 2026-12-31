@@ -1776,7 +1776,7 @@ pedido, `estilo`, para que el texto fijo de cada petición no crezca:
   se ejecuta ni se pinta antes del sí. Una clave de un servicio dentro del código no se enseña ni se guarda en el registro.
 - **Archivos**: sólo de la biblioteca de medios de este sitio o del chat, nunca de una dirección que alguien escriba. Una fuente se
   acepta por sus primeros bytes y su tabla de contenido, no por su nombre; un conjunto de íconos se revisa entrada por entrada
-  (sin rutas hacia arriba, sin enlaces, sin nada que no sea fuente, CSS, SVG, JSON o texto) antes de abrirlo en su carpeta.
+  (sin rutas hacia arriba, sin enlaces, sin programas) y se copian sólo su ficha, su CSS y la fuente (nunca .svg ni .eot).
 - Al confirmar: candado por documento, caché limpia, relectura y comparación con el plan; la copia para deshacer se guarda antes y
   no se borra; si algo falla se restaura; ningún 4xx después de escribir.
 - **Guardar los ajustes de una página o del sitio nunca borra lo que otra persona tenía pendiente** (`Digitalisimo_AI_Pending_Guard`).
@@ -1828,6 +1828,29 @@ pedido, `estilo`, para que el texto fijo de cada petición no crezca:
   pasaban del tope del código y los mensajes ya no se achicaban lo suficiente. Ahora lo que se pasan se les descuenta a los
   mensajes, y un resultado viejo que ya no lleva datos tampoco lleva el aviso de que lo es. C6, con todos los grupos: 6 300 tokens.
 
+**Lo que cerró la revisión** (2026-12-31):
+
+- *Quien administra sin `unfiltered_html`* (una red, `DISALLOW_UNFILTERED_HTML`). WordPress y Elements le limpian el código y el CSS
+  **al escribir la meta, aunque se escriba igual que estaba**. Por eso `builder-code` sólo escribe las metas que cambian (apagar y
+  quitar sí puede; crear, cambiar, encender o regresar código, no), y `builder-design` pregunta antes cómo quedaría TODO lo que va a
+  escribir y lo que tendría que poder regresar (`washed()`, `scrubbed()`): si algo que ya estaba cambiaría, se niega sin escribir.
+  Toda escritura se prueba también con esa persona.
+- *Descartar en el editor es descartar*: si quien guarda es la dueña de lo pendiente, con el diseño, y el editor se lo estaba
+  mostrando, lo que no quedó pasa al historial; antes seguía pendiente y la siguiente publicación lo revivía.
+- *Quién lo usa*: un color o una letra global también se busca en los ajustes de cada página, y lo que sigue el propio diseño general
+  (botones, títulos, enlaces) se dice aparte y pide casilla al quitarlo. Una variable se busca también en las clases y en los
+  estilos de fábrica, con las páginas de esas clases. La tarjeta de una variable dice el valor nuevo.
+- *CSS que no parece CSS*: el nombre de una letra admite letras, números, espacios, comas, puntos y guiones; un texto que su control mete
+  en una regla, y los selectores del diseño general, no llevan llaves, punto y coma, «<» ni barras invertidas.
+- *Conjuntos de íconos*: el CSS se lee entero, regla por regla (`css_problem()`), y sólo puede declarar su propia fuente y pintar clases con
+  su prefijo; una barra invertida, sólo en `content`.
+- *La tarjeta no calla*: un código nuevo de más de 60 000 letras no se admite, y de uno que ya estaba se ven el principio, el final y cuánto
+  falta; dos páginas que se llaman igual llevan su número; quitar una caja lista sus piezas y nombra formularios, código y widgets
+  globales; un `onerror` se dice como programa; deshacer una fuente o un widget global avisa igual que quitarlos.
+- *La plantilla de un widget global es una sola pieza*: ahí sólo vale `configure`. Deshacer `save_global` no se lleva la plantilla si otra
+  página ya la tiene puesta, aunque no la haya publicado.
+- Un cambio de código que se cortó a la mitad conserva su copia y se puede deshacer; la tarjeta lo dice.
+
 **Queda fuera, y por qué**:
 
 - Crear plantillas, sus condiciones y las ventanas emergentes: es la mitad A. En el código propio, `where` pone todo el sitio o
@@ -1839,7 +1862,7 @@ pedido, `estilo`, para que el texto fijo de cada petición no crezca:
 - Los contenedores del editor nuevo (`e-flexbox`, `e-div-block`) siguen por `build-composition` y `manage-elements`.
 - Guardar un contenedor con lo suyo como plantilla (sólo un widget puede ser global): mitad A.
 
-Pruebas: `tests/ia-assistant-contenedores.php` (K1–K8) y `tests/ia-assistant-diseno.php` (D1–D14), sin WordPress y validando el
+Pruebas: `tests/ia-assistant-contenedores.php` (K1–K10) y `tests/ia-assistant-diseno.php` (D1–D18), sin WordPress y validando el
 esquema como WordPress; y, con WordPress y el constructor de verdad, por el chat completo, por el MCP y viendo la página pública,
 `tests/playground/ia-elements-diseno.sh`.
 

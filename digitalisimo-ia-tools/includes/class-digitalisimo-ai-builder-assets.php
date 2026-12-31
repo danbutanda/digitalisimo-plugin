@@ -111,7 +111,8 @@ final class Digitalisimo_AI_Builder_Assets extends Digitalisimo_AI_Builder_Tool 
 	}
 
 	private static function font_uses( $family ) {
-		return self::uses( array( ':' . wp_json_encode( (string) $family ), ':' . wp_json_encode( (string) $family, JSON_UNESCAPED_UNICODE ) ) );
+		// En las piezas va en JSON; en los ajustes de una página, como los guarda WordPress (serializado).
+		return self::uses( array( ':' . wp_json_encode( (string) $family ), ':' . wp_json_encode( (string) $family, JSON_UNESCAPED_UNICODE ), 'font_family";s:' . strlen( (string) $family ) . ':"' . $family . '"' ), array( '_elementor_data', '_elementor_page_settings' ) );
 	}
 
 	private static function font_in_kit( $family ) {
@@ -401,9 +402,9 @@ final class Digitalisimo_AI_Builder_Assets extends Digitalisimo_AI_Builder_Tool 
 			$font  = false;
 			foreach ( $here as $name => $i ) {
 				if ( ! preg_match( $found['keep'], $name ) || preg_match( '/[^A-Za-z0-9_.\/ -]/', $name ) ) {
-					continue; // Demostraciones, instrucciones y lo que no hace falta: no se copia.
+					continue; // Demostraciones, instrucciones, .svg y .eot (basta la fuente) y lo que no hace falta: no se copia.
 				}
-				$why = self::inside_problem( $name, (string) $zip->getFromIndex( $i ) );
+				$why = self::inside_problem( $name, (string) $zip->getFromIndex( $i ), $found );
 				if ( '' !== $why ) {
 					return $bad( '«' . self::clip( basename( $name ), 40 ) . '» ' . $why );
 				}
@@ -413,7 +414,7 @@ final class Digitalisimo_AI_Builder_Assets extends Digitalisimo_AI_Builder_Tool 
 			if ( ! $font ) {
 				return $bad( 'no trae su fuente' );
 			}
-			return array( 'kind' => $found['kind'], 'name' => $found['name'], 'prefix' => $found['prefix'], 'count' => count( $found['icons'] ), 'files' => $files, 'hash' => (string) hash_file( 'sha256', $file['path'] ) );
+			return array( 'kind' => $found['kind'], 'name' => $found['name'], 'prefix' => $found['prefix'], 'count' => count( $found['icons'] ), 'families' => $found['families'], 'selector' => $found['selector'] ?? '', 'files' => $files, 'hash' => (string) hash_file( 'sha256', $file['path'] ) );
 		} finally {
 			$zip->close();
 		}
@@ -425,17 +426,72 @@ final class Digitalisimo_AI_Builder_Assets extends Digitalisimo_AI_Builder_Tool 
 		$data = $json( 'config.json' );
 		if ( is_array( $data ) && ! empty( $data['glyphs'] ) && is_array( $data['glyphs'] ) ) {
 			$name = $text( $data['name'] ?? '' );
-			return array( 'kind' => 'fontello', 'name' => $name, 'prefix' => $text( $data['css_prefix_text'] ?? '' ), 'icons' => array_map( function ( $g ) { return is_array( $g ) ? ( $g['css'] ?? null ) : null; }, array_values( $data['glyphs'] ) ), 'need' => array( 'config.json', 'css/' . $name . '.css' ), 'keep' => '#^(config\.json|css/[^/]+\.css|font/[^/]+\.(woff2?|ttf|otf|svg|eot))$#i' );
+			return array( 'kind' => 'fontello', 'name' => $name, 'prefix' => $text( $data['css_prefix_text'] ?? '' ), 'icons' => array_map( function ( $g ) { return is_array( $g ) ? ( $g['css'] ?? null ) : null; }, array_values( $data['glyphs'] ) ), 'need' => array( 'config.json', 'css/' . $name . '.css' ), 'keep' => '#^(config\.json|css/' . preg_quote( $name, '#' ) . '\.css|font/[^/]+\.(woff2?|ttf|otf))$#i', 'families' => array( $name ) );
 		}
 		$data = $json( 'selection.json' );
 		if ( is_array( $data ) && ! empty( $data['icons'] ) && is_array( $data['icons'] ) ) {
-			return array( 'kind' => 'icomoon', 'name' => $text( $data['metadata']['name'] ?? '' ), 'prefix' => $text( $data['preferences']['fontPref']['prefix'] ?? '' ), 'selector' => $text( $data['preferences']['fontPref']['classSelector'] ?? '' ), 'icons' => array_map( function ( $g ) { return is_array( $g ) ? ( $g['properties']['name'] ?? null ) : null; }, array_values( $data['icons'] ) ), 'need' => array( 'selection.json', 'style.css' ), 'keep' => '#^(selection\.json|style\.css|fonts/[^/]+\.(woff2?|ttf|otf|svg|eot))$#i' );
+			return array( 'kind' => 'icomoon', 'name' => $text( $data['metadata']['name'] ?? '' ), 'prefix' => $text( $data['preferences']['fontPref']['prefix'] ?? '' ), 'selector' => $text( $data['preferences']['fontPref']['classSelector'] ?? '' ), 'icons' => array_map( function ( $g ) { return is_array( $g ) ? ( $g['properties']['name'] ?? null ) : null; }, array_values( $data['icons'] ) ), 'need' => array( 'selection.json', 'style.css' ), 'keep' => '#^(selection\.json|style\.css|fonts/[^/]+\.(woff2?|ttf|otf))$#i', 'families' => array( $text( $data['metadata']['name'] ?? '' ), $text( $data['preferences']['fontPref']['metadata']['fontFamily'] ?? '' ) ) );
 		}
 		return null;
 	}
 
+	/**
+	 * El CSS de un conjunto sólo declara su fuente y pinta sus íconos. Se lee entero, regla por regla, y se rechaza todo lo que
+	 * no sea eso: buscar lo prohibido no basta, porque el CSS admite escribir lo mismo de muchas formas (`@\69mport`).
+	 *
+	 * @param array $set `prefix`, `selector` y `families` de su ficha.
+	 */
+	private static function css_problem( $body, array $set ) {
+		$no   = 'su CSS lleva algo más que la fuente y sus íconos';
+		// Los comentarios, sin confundirlos con lo que va entre comillas.
+		$css  = (string) preg_replace_callback( '#"(?:[^"\\\\\n\r\f]|\\\\.)*"|\'(?:[^\'\\\\\n\r\f]|\\\\.)*\'|/\*.*?\*/|["\']#s', function ( $m ) { return '/' === $m[0][0] ? ' ' : ( 1 === strlen( $m[0] ) ? '<' : $m[0] ); }, $body ); // Unas comillas sin cerrar esconderían reglas: se rechazan.
+		// El dibujo de cada ícono: content:"\e800". Lo único que lleva barra invertida.
+		$css  = (string) preg_replace( '#\bcontent\s*:\s*(["\'])(?:\\\\[0-9a-f]{1,6}\s?|[^"\'\\\\{};<>\n]){0,8}\1#iu', 'content:none', $css );
+		if ( '' === trim( $css ) || false !== strpos( $css, '\\' ) || false !== strpos( $css, '/*' ) || preg_match( '/[<\x00]/', $css ) ) {
+			return $no;
+		}
+		$pre  = preg_quote( $set['prefix'], '#' );
+		$own  = '' !== (string) ( $set['selector'] ?? '' ) ? '|\.' . preg_quote( ltrim( $set['selector'], '.' ), '#' ) : '';
+		$one  = '#^i?(?:\[class(?:\^=(["\'])' . $pre . '\1|\*=(["\'])\s' . $pre . '\2)\]' . $own . '|\.' . $pre . '[A-Za-z0-9_-]+)(?:\s+\.path\d+)?(?:::?(?:before|after))?$#';
+		$at   = 0;
+		$css  = trim( $css );
+		$fams = array_filter( array_map( array( __CLASS__, 'norm' ), (array) ( $set['families'] ?? array() ) ), 'strlen' );
+		while ( $at < strlen( $css ) ) {
+			if ( ! preg_match( '/\G\s*([^{}]+)\{([^{}]*)\}\s*/A', $css, $m, 0, $at ) ) {
+				return $no;
+			}
+			$at  += strlen( $m[0] );
+			$face = '@font-face' === strtolower( trim( $m[1] ) );
+			foreach ( $face ? array() : explode( ',', $m[1] ) as $selector ) {
+				if ( ! preg_match( $one, trim( $selector ) ) ) {
+					return $no;
+				}
+			}
+			$rest = $m[2];
+			if ( $face ) {
+				if ( preg_match_all( '#url\(\s*(["\']?)([^"\'()]*)\1\s*\)#i', $rest, $urls ) ) {
+					foreach ( $urls[2] as $to ) {
+						if ( ! preg_match( '#^((\.\./)?fonts?/[A-Za-z0-9_. -]+([?\#][A-Za-z0-9_=&\#-]*)?|data:(application/(octet-stream|(x-)?font-[a-z0-9]+)|font/[a-z0-9]+)[;,][A-Za-z0-9+/=;,-]*)$#i', $to ) ) {
+							return 'su CSS trae archivos de otro lado';
+						}
+					}
+				}
+				$rest = (string) preg_replace( '#url\(\s*(["\']?)([^"\'()]*)\1\s*\)|\bformat\(\s*["\']?[a-z0-9 -]+["\']?\s*\)#i', '', $rest );
+				// Con el nombre de otra letra la cambiaría en todo el sitio.
+				if ( 1 !== substr_count( strtolower( $rest ), 'font-family' ) || ! preg_match( '/font-family\s*:\s*["\']?([^"\';]+)/i', $rest, $family ) || ! in_array( self::norm( $family[1] ), $fams, true ) ) {
+					return 'su fuente no se llama como el conjunto';
+				}
+			}
+			$rest = (string) preg_replace( '/\b(rgb|hsl)a?\([0-9.,%\s\/]+\)/i', '', $rest );
+			if ( preg_match( '/[(@]/', $rest ) || preg_match( '/(^|;)\s*(behavior|-moz-binding)\s*:/i', $rest ) ) {
+				return $no;
+			}
+		}
+		return '';
+	}
+
 	/** Un archivo de dentro del conjunto, por lo que es: '' o por qué no. */
-	private static function inside_problem( $name, $body ) {
+	private static function inside_problem( $name, $body, array $set = array() ) {
 		$ext = strtolower( (string) pathinfo( $name, PATHINFO_EXTENSION ) );
 		if ( in_array( $ext, array( 'woff', 'woff2', 'ttf', 'otf' ), true ) ) {
 			return self::font_problem( $body, strlen( $body ), $ext );
@@ -443,28 +499,11 @@ final class Digitalisimo_AI_Builder_Assets extends Digitalisimo_AI_Builder_Tool 
 		if ( preg_match( '/<\?(php|=)/i', $body ) ) {
 			return 'lleva un programa dentro';
 		}
-		if ( 'eot' === $ext ) {
-			return strlen( $body ) > 80 && strlen( $body ) === unpack( 'V', substr( $body, 0, 4 ) )[1] ? '' : 'no es una fuente .eot de verdad';
-		}
 		if ( 'json' === $ext ) {
 			return is_array( json_decode( $body, true ) ) ? '' : 'está dañado';
 		}
-		if ( 'svg' === $ext ) {
-			return ! preg_match( '/<svg\b/i', $body ) || preg_match( '/<\s*(script|foreignObject|iframe|image|use|a|animate|handler)\b|<\s*set\b|\son[a-z]+\s*=|javascript:|<!ENTITY|(xlink:)?href\s*=\s*["\']?(?!#)/i', $body ) ? 'lleva algo más que dibujos' : '';
-		}
 		if ( 'css' === $ext ) {
-			$plain = (string) preg_replace( '#/\*.*?\*/#s', '', $body );
-			if ( preg_match( '/@import|expression\s*\(|javascript:|behavior\s*:|<\/?[a-z]/i', $plain ) ) {
-				return 'carga o ejecuta algo de fuera';
-			}
-			if ( preg_match_all( '/url\(\s*["\']?([^"\')]+)/i', $plain, $m ) ) {
-				foreach ( $m[1] as $to ) {
-					if ( preg_match( '#^\s*([a-z][a-z0-9+.-]*:|//)#i', $to ) && ! preg_match( '#^\s*data:(application/(octet-stream|(x-)?font-[a-z0-9]+)|font/[a-z0-9]+)[;,]#i', $to ) ) {
-						return 'trae archivos de otro sitio';
-					}
-				}
-			}
-			return '';
+			return self::css_problem( $body, $set );
 		}
 		return 'no hace falta en un conjunto de íconos';
 	}
@@ -552,7 +591,7 @@ final class Digitalisimo_AI_Builder_Assets extends Digitalisimo_AI_Builder_Tool 
 		if ( class_exists( '\Elementor\Fonts' ) && method_exists( '\Elementor\Fonts', 'get_fonts' ) ) {
 			$known = array_keys( array_filter( (array) \Elementor\Fonts::get_fonts(), function ( $type ) { return 'custom' !== $type; } ) );
 		}
-		return array( 'action' => 'add_font', 'family' => $family, 'rows' => array_values( $rows ), 'over' => in_array( $family, $known, true ), 'uses' => self::font_uses( $family ) );
+		return array( 'action' => 'add_font', 'family' => $family, 'rows' => array_values( $rows ), 'over' => in_array( $family, $known, true ), 'uses' => self::font_uses( $family ), 'kit' => self::font_in_kit( $family ) );
 	}
 
 	private static function plan_variants( array $input ) {
@@ -666,7 +705,7 @@ final class Digitalisimo_AI_Builder_Assets extends Digitalisimo_AI_Builder_Tool 
 		}
 		self::refresh_lists( self::FONT );
 		self::update_entry( $change, array( 'pending' => 0, 'now' => self::hash( self::variants( $id ) ) ) );
-		return array( 'ok' => true, 'change_id' => $change ) + self::row( get_post( $id ) ) + array( 'nota' => 'Ya se puede elegir por su nombre en cualquier ajuste de tipografía; todavía no la usa nadie. Se puede deshacer con action undo y este change_id.' );
+		return array( 'ok' => true, 'change_id' => $change ) + self::row( get_post( $id ) ) + array( 'nota' => 'Ya se puede elegir por su nombre en cualquier ajuste de tipografía; ' . ( self::font_in_kit( $plan['family'] ) ? 'el diseño general de tu sitio ya la pide por ese nombre: se ve desde ahora' : ( $plan['uses']['count'] ? 'ya ' . self::uses_words( $plan['uses'], 'la' ) . ': se ve ahí desde ahora' : 'todavía no la usa nadie' ) ) . '. Se puede deshacer con action undo y este change_id.' );
 	}
 
 	private static function apply_remove( array $plan ) {
@@ -730,7 +769,7 @@ final class Digitalisimo_AI_Builder_Assets extends Digitalisimo_AI_Builder_Tool 
 			foreach ( $icons['files'] as $name => $i ) {
 				// Revisado en archive(), y otra vez aquí, lo mismo que se escribe: archivo por archivo, en la carpeta propia.
 				$body = (string) $zip->getFromIndex( $i );
-				if ( '' !== self::inside_problem( $name, $body ) || ! wp_mkdir_p( dirname( $dir . $name ) ) || strlen( $body ) !== file_put_contents( $dir . $name, $body ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions
+				if ( '' !== self::inside_problem( $name, $body, $icons ) || ! wp_mkdir_p( dirname( $dir . $name ) ) || strlen( $body ) !== file_put_contents( $dir . $name, $body ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions
 					return $fail();
 				}
 			}
@@ -821,7 +860,7 @@ final class Digitalisimo_AI_Builder_Assets extends Digitalisimo_AI_Builder_Tool 
 		if ( 'trash' === $post->post_status || (string) ( $entry['now'] ?? '' ) !== $now ) {
 			return $late;
 		}
-		return array( 'id' => (int) $post->ID, 'state' => $now, 'uses' => 'update_font' === $entry['kind'] ? null : ( $font ? self::font_uses( $post->post_title ) : self::icon_uses( self::config( $post->ID ) ) ) );
+		return array( 'id' => (int) $post->ID, 'state' => $now, 'kit' => $font && self::font_in_kit( $post->post_title ), 'uses' => 'update_font' === $entry['kind'] ? null : ( $font ? self::font_uses( $post->post_title ) : self::icon_uses( self::config( $post->ID ) ) ) );
 	}
 
 	protected static function apply_undo( array $plan ) {
@@ -878,7 +917,7 @@ final class Digitalisimo_AI_Builder_Assets extends Digitalisimo_AI_Builder_Tool 
 			return array( 'text' => 'Voy a agregar el conjunto de íconos «' . self::clip( $plan['title'], 60 ) . '» (' . $plan['icons']['count'] . ' íconos), del archivo «' . self::clip( $plan['file']['name'], 60 ) . '» de tu biblioteca. Se podrán elegir en cualquier pieza; no cambia nada de lo que ya está.', 'undo' => true );
 		}
 		if ( 'add_font' === $plan['action'] ) {
-			return array( 'text' => 'Voy a agregar la fuente «' . $plan['family'] . '» a tu sitio: ' . self::join( array_map( array( __CLASS__, 'variant_words' ), $plan['rows'] ) ) . '. ' . ( $plan['over'] ? 'Ojo: ya hay una fuente con ese nombre entre las que trae el constructor; se usará la tuya (' . self::uses_words( $plan['uses'], 'la' ) . '). ' : 'No cambia nada hasta que la elijas en alguna parte. ' ) . 'Usa sólo fuentes que tengas permiso de publicar.', 'undo' => true, 'details' => self::file_rows( $plan['rows'] ) );
+			return array( 'text' => 'Voy a agregar la fuente «' . $plan['family'] . '» a tu sitio: ' . self::join( array_map( array( __CLASS__, 'variant_words' ), $plan['rows'] ) ) . '. ' . ( $plan['over'] ? 'Ojo: ya hay una fuente con ese nombre entre las que trae el constructor; se usará la tuya (' . ( $plan['kit'] ? 'la usa el diseño general de todo tu sitio y ' : '' ) . self::uses_words( $plan['uses'], 'la' ) . '). ' : ( $plan['kit'] || $plan['uses']['count'] ? 'Tu sitio ya la pide por ese nombre (' . ( $plan['kit'] ? 'en el diseño general y ' : '' ) . self::uses_words( $plan['uses'], 'la' ) . '): se verá ahí en cuanto digas que sí. ' : 'No cambia nada hasta que la elijas en alguna parte. ' ) ) . 'Usa sólo fuentes que tengas permiso de publicar.', 'undo' => true, 'details' => self::file_rows( $plan['rows'] ) );
 		}
 		$gone  = array_map( array( __CLASS__, 'variant_words' ), $plan['gone'] );
 		$new   = array_map( array( __CLASS__, 'variant_words' ), $plan['new'] );
@@ -896,8 +935,9 @@ final class Digitalisimo_AI_Builder_Assets extends Digitalisimo_AI_Builder_Tool 
 		if ( 'update_font' === $entry['kind'] ) {
 			return array( 'text' => 'Voy a dejar ' . $what . ' como estaba antes de mi cambio.', 'undo' => false );
 		}
-		$used = (array) $plan['uses'];
-		return array( 'text' => 'Voy a quitar ' . $what . ', que agregué' . ( $used['count'] ? '. Ojo: ya ' . self::uses_words( $used, $font ? 'la' : 'lo' ) : '' ) . '.', 'undo' => false ) + ( $used['count'] ? array( 'ack' => true, 'ack_label' => 'Sí, quiero quitarlo aunque se use.' ) : array() );
+		$uses = (array) $plan['uses'];
+		$used = $uses['count'] || $plan['kit'];
+		return array( 'text' => 'Voy a quitar ' . $what . ', que agregué' . ( $used ? '. Ojo: ' . ( $plan['kit'] ? 'ya es parte del diseño general de todo tu sitio y ' : 'ya ' ) . self::uses_words( $uses, $font ? 'la' : 'lo' ) . '.' . ( $font ? ' Ahí se verá otra letra' : ' Ahí dejarán de verse esos íconos' ) : '' ) . '. Se va a la papelera.', 'undo' => false ) + ( $used ? array( 'ack' => true, 'ack_label' => 'Sí, quiero quitarlo aunque se use.' ) : array() );
 	}
 
 	/* ------------------------------------------------------------------ */

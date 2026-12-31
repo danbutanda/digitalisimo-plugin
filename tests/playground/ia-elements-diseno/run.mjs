@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 const [ , , port, host, out ] = process.argv;
 const token = fs.readFileSync( `${ out }/probe/token.txt`, 'utf8' ).trim();
-const modes = ( process.env.MODE || 'pendiente contenedores globales kit variables codigo archivos' ).split( /\s+/ );
+const modes = ( process.env.MODE || 'pendiente contenedores globales kit variables codigo archivos sinpermiso' ).split( /\s+/ );
 const sleep = ( ms ) => new Promise( ( done ) => setTimeout( done, ms ) );
 async function api( route, body ) {
 	const res = await fetch( `http://127.0.0.1:${ port }/?rest_route=${ encodeURIComponent( '/digi-pw/v1' + route ) }`, { method: 'POST', headers: { Host: host, 'X-Digi-PW': token, 'Content-Type': 'application/json' }, body: JSON.stringify( body ), signal: AbortSignal.timeout( 600000 ) } );
@@ -105,6 +105,17 @@ if ( modes.includes( 'pendiente' ) ) {
 	up = await probe( 'editor_ajeno', { post } );
 	expect( up.antes === 1 && up.ok && up.guardado === 1 && /No se perdieron/.test( up.aviso?.texto || '' ), 'lo que otra persona dejó sin publicar en su editor tampoco se pierde, y a ella se le avisa', up );
 	await sleep( 1200 );
+	const text = ( x ) => find( x.publica, 'dih0002' ).settings.title;
+	const old = text( await read() );
+	await mcp( 'digitalisimo-ia/page-widgets', { ...fix, settings: { title: 'POR DESCARTAR' } } );
+	await sleep( 1200 );
+	up = await probe( 'descarta', { post, antes: old } );
+	await sleep( 1200 );
+	await mcp( 'digitalisimo-ia/page-widgets', { action: 'configure', post_id: post, element_id: 'dih0001', settings: { title: 'Lo siguiente' } } );
+	await mcp( 'elementor/publish-document', { post_id: post } );
+	const end = await read();
+	expect( up.veia && up.ok && /Guardaste/.test( up.aviso?.texto || '' ) && text( end ) === old && find( end.publica, 'dih0001' ).settings.title === 'Lo siguiente', 'lo que la dueña regresó en el editor no revive con la siguiente publicación', [ up, text( end ), old ] );
+	await sleep( 1200 );
 }
 
 if ( modes.includes( 'contenedores' ) ) {
@@ -155,6 +166,20 @@ if ( modes.includes( 'globales' ) ) {
 	page = await visit( `http://${ host }/?page_id=${ other.post }` );
 	const first = await visit( `http://${ host }/?page_id=${ post }` );
 	expect( pub.ok && page.html.includes( 'Hola a todos' ) && first.html.includes( 'Hola a todos' ), 'publicado, cambia en las dos páginas', [ pub.error, page.codigo ] );
+	const root = ( await api( '/chat', { paso: 'ver', post: kept.global_id } ) ).arbol;
+	for ( const [ what, input ] of [ [ 'agregarle otra pieza', { action: 'add', widget_type: 'heading' } ], [ 'duplicar la suya', { action: 'duplicate', element_id: row?.element_id } ], [ 'quitarla', { action: 'remove', element_id: row?.element_id } ] ] ) {
+		const r = await ask( PW, { ...input, post_id: kept.global_id } );
+		expect( ! r.tarjeta && /widget global/.test( JSON.stringify( r.resultado ) ) && same( ( await api( '/chat', { paso: 'ver', post: kept.global_id } ) ).arbol, root ), `la plantilla de un global es una sola pieza: ${ what }, no`, said( r ) );
+	}
+	// Otra página lo tiene puesto y sin publicar: deshacerlo no se lo lleva.
+	const from = await api( '/chat', { paso: 'pagina' } ), to = await api( '/chat', { paso: 'pagina' } );
+	await sleep( 1200 );
+	const fresh = await mcp( 'digitalisimo-ia/page-widgets', { action: 'save_global', post_id: from.post, element_id: 'cha0001', title: 'Compartido' } );
+	await mcp( 'digitalisimo-ia/page-widgets', { action: 'add', post_id: to.post, global_id: fresh.ok?.global_id, place: { at: 'start' } } );
+	const back = await ask( PW, { action: 'undo', change_id: fresh.ok?.change_id }, { post: from.post } );
+	const done2 = await answer( back );
+	await mcp( 'elementor/publish-document', { post_id: to.post } );
+	expect( /se queda: lo usa/.test( back.tarjeta?.text || '' ) && done2.resultado?.estado === 'ok' && ( ( await visit( `http://${ host }/?page_id=${ to.post }` ) ).html.match( />\s*Uno\s*</g ) || [] ).length === 2, 'deshacer un global que otra página ya puso sin publicar lo deja, y lo dice', [ said( back ), done2.resultado ] );
 	await round( 'separar una copia', PW, { action: 'unlink', post_id: other.post, element_id: put?.element_id }, { post: other.post, read: oread, text: /ya no cambiará/, done: ( n ) => find( n.arbol, put.element_id ).widgetType === 'heading' && find( n.arbol, put.element_id ).settings.title === 'Hola a todos' } );
 }
 
@@ -177,6 +202,11 @@ if ( modes.includes( 'kit' ) ) {
 	await round( 'cambiar uno del sistema que nunca se guardó', DESIGN, { action: 'set', settings: { system_colors: [ { _id: 'primary', color: '#111111' } ] } }, { text: /además de las piezas que lo toman de fábrica/, done: ( n ) => /#111111/.test( kitOf( n ) ) } );
 	await round( 'agregar un color', DESIGN, { action: 'set', settings: { custom_colors: [ { title: 'Naranja', color: '#FF6600' } ] } }, { text: /se agrega el color «Naranja»/, done: ( n ) => /Naranja/.test( kitOf( n ) ) && /Verde marca/.test( kitOf( n ) ) } );
 	await round( 'quitar un color en uso (casilla)', DESIGN, { action: 'set', settings: { custom_colors: [ { _id: 'verde01', _remove: true } ] } }, { ack: true, text: /quedarán sin él/, done: ( n ) => ! /Verde marca/.test( kitOf( n ) ) } );
+	// Los botones de todo el sitio siguen a ese color.
+	const follow = await answer( await ask( DESIGN, { action: 'set', settings: { __globals__: { button_background_color: 'globals/colors?id=verde01' } } } ) );
+	const kitcard = await ask( DESIGN, { action: 'set', settings: { custom_colors: [ { _id: 'verde01', _remove: true } ] } } );
+	expect( kitcard.tarjeta?.ack && /lo usa el diseño general de todo tu sitio \(/.test( kitcard.tarjeta.text ), 'un color que siguen los botones de todo el sitio: se dice, con casilla', said( kitcard ) );
+	await answer( await ask( DESIGN, { action: 'undo', change_id: follow.resultado?.datos?.change_id || '' } ) );
 	await round( 'cambiar la letra de los textos, por pantalla', DESIGN, { action: 'set', settings: { system_typography: [ { _id: 'text', typography_font_family: 'Lato', typography_font_size_mobile: { size: 15, unit: 'px' } } ] } }, { text: /letra de .* a Lato/, done: ( n ) => /Lato/.test( kitOf( n ) ) } );
 	await round( 'botones, ancho y puntos de quiebre', DESIGN, { action: 'set', settings: { button_border_radius: { top: 8, right: 8, bottom: 8, left: 8, unit: 'px' }, container_width: { size: 1200, unit: 'px' }, viewport_mobile: 700 } }, { text: /Hasta qué ancho es celular/, done: ( n ) => /1200/.test( kitOf( n ) ) } );
 	await round( 'CSS de todo el sitio (casilla)', DESIGN, { action: 'set', settings: { custom_css: '.digi-x > a { color: red; background: url(https://otro.test/a.png) }' } }, { ack: true, text: /otro\.test/, done: ( n ) => /digi-x > a/.test( kitOf( n ) ), after: async () => {
@@ -188,7 +218,7 @@ if ( modes.includes( 'kit' ) ) {
 		expect( back.tarjeta?.ack && /Regresa código/.test( back.tarjeta.final ), 'deshacer algo que regresa CSS también pide casilla', said( back ) );
 		await answer( back );
 	} } );
-	for ( const [ what, settings, re ] of [ [ 'una clave que no existe', { boton_color: '#fff' }, /no existe aquí/ ], [ 'el nombre del sitio', { site_name: 'X' }, /site-settings/ ], [ 'puntos de quiebre al revés', { viewport_mobile: 1100 }, /menor a mayor/ ], [ 'un color del sistema que se quita', { system_colors: [ { _id: 'primary', _remove: true } ] }, /no se quitan/ ], [ 'CSS con etiquetas', { custom_css: '</style><script>x()</script>' }, /builder-code/ ], [ 'una fila que no existe', { custom_colors: [ { _id: 'nada', color: '#fff' } ] }, /verde01/ ] ] ) {
+	for ( const [ what, settings, re ] of [ [ 'una clave que no existe', { boton_color: '#fff' }, /no existe aquí/ ], [ 'el nombre del sitio', { site_name: 'X' }, /site-settings/ ], [ 'puntos de quiebre al revés', { viewport_mobile: 1100 }, /menor a mayor/ ], [ 'un color del sistema que se quita', { system_colors: [ { _id: 'primary', _remove: true } ] }, /no se quitan/ ], [ 'CSS con etiquetas', { custom_css: '</style><script>x()</script>' }, /builder-code/ ], [ 'una letra que cierra la regla', { system_typography: [ { _id: 'primary', typography_font_family: 'Lato";}body{display:none}.x{a:"' } ] }, /nombre de una letra/ ], [ 'un selector con reglas', { page_title_selector: 'h1{}body' }, /selector/ ], [ 'una fila que no existe', { custom_colors: [ { _id: 'nada', color: '#fff' } ] }, /verde01/ ] ] ) {
 		const was = await state();
 		const r = await ask( DESIGN, { action: 'set', settings } );
 		expect( ! r.tarjeta && re.test( JSON.stringify( r.resultado ) ) && same( await state(), was ), `${ what }: se rechaza antes de la tarjeta, diciendo por dónde`, said( r ) );
@@ -233,13 +263,21 @@ if ( modes.includes( 'variables' ) ) {
 		const s1 = await state();
 		const vid = Object.keys( JSON.parse( s1.variables ).data )[ 0 ];
 		const ch = await probeOf( 'digitalisimo-manage-global-variable', { operations: [ { action: 'update', id: vid, label: 'marca', value: '#000000' } ] } );
-		expect( /«marca»: no lo usa ninguna página/.test( ch.asked.tarjeta?.text || '' ), 'la tarjeta dice cuántas páginas la usan', said( ch.asked ) );
+		expect( /«marca»: de #0A7A3B a #000000 \(no lo usa ninguna página\)/i.test( ch.asked.tarjeta?.text || '' ), 'la tarjeta dice cuántas páginas la usan', said( ch.asked ) );
 		const back = await answer( await ask( DESIGN, { action: 'undo', change_id: ch.yes?.resultado?.datos?.change_id || '' } ) );
 		expect( back.resultado?.estado === 'ok' && same( JSON.parse( ( await state() ).variables ).data, JSON.parse( s1.variables ).data ), 'y se deshace', back.resultado );
 		const c1 = await probeOf( 'digitalisimo-manage-classes', { operations: [ { action: 'create', label: 'tarjeta', css: 'color: red; padding: 10px' } ] } );
 		expect( c1.yes?.resultado?.datos?.change_id, 'crear una clase', said( c1.yes || c1.asked ) );
 		const c2 = await probeOf( 'digitalisimo-manage-classes', { operations: [ { action: 'update', label: 'tarjeta', css: 'color: blue' } ] } );
 		expect( /«tarjeta»/.test( c2.asked.tarjeta?.text || '' ), 'cambiarla la nombra', said( c2.asked ) );
+		// Una variable dentro de una clase: se dice, y no se quita deshaciendo su creación.
+		const label = JSON.parse( s1.variables ).data[ vid ].label;
+		const c3 = await probeOf( 'digitalisimo-manage-classes', { operations: [ { action: 'create', label: 'conmarca', css: `color: var(--${ label })` } ] } );
+		const gone = await ask( 'digitalisimo-manage-global-variable', { operations: [ { action: 'delete', id: vid } ] } );
+		expect( /la clase «conmarca»/.test( gone.tarjeta?.text || '' ), 'quitar una variable que lleva una clase lo dice', [ said( gone ), said( c3.yes || c3.asked ) ] );
+		const held = await ask( DESIGN, { action: 'undo', change_id: made3?.change_id || '' } );
+		expect( ! held.tarjeta && /ya se usa|cambió eso mismo/.test( JSON.stringify( held.resultado ) ), 'y deshacer su creación se niega', said( held ) );
+		await answer( await ask( DESIGN, { action: 'undo', change_id: c3.yes?.resultado?.datos?.change_id || '' } ) );
 		const u2 = await answer( await ask( DESIGN, { action: 'undo', change_id: c2.yes?.resultado?.datos?.change_id || '' } ) );
 		const u1 = await answer( await ask( DESIGN, { action: 'undo', change_id: c1.yes?.resultado?.datos?.change_id || '' } ) );
 		expect( u2.resultado?.estado === 'ok' && u1.resultado?.estado === 'ok', 'deshacer el cambio y la creación', [ u2.resultado, u1.resultado ] );
@@ -271,6 +309,10 @@ if ( modes.includes( 'codigo' ) ) {
 		const r = await ask( CODE, input );
 		expect( ! r.tarjeta && re.test( JSON.stringify( r.resultado ) ) && same( await state(), was ), `${ what }: se rechaza sin escribir`, said( r ) );
 	}
+	const long = await ask( CODE, { action: 'create', title: 'Largo', code: `<script>/*${ 'a'.repeat( 61000 ) }*/ location="x"</script>` } );
+	expect( ! long.tarjeta && /no se podría ver entero/.test( JSON.stringify( long.resultado ) ), 'uno que no cabe en la tarjeta no se pone desde aquí', said( long ) );
+	const event = await ask( CODE, { action: 'create', title: 'Img', code: '<img src=x onerror=alert(1)>' } );
+	expect( event.tarjeta?.ack && /programa \(JavaScript\)/.test( event.tarjeta.final ), 'un onerror se dice como programa', said( event ) );
 	const key = '<script>init({"api_key":"sk_live_abcdefghijklmnop123456"});</script>';
 	const step = await mcp( 'digitalisimo-ia/builder-code', { action: 'create', title: 'Con clave', code: key, on: false } );
 	expect( step.ok?.needs_confirmation && ! ( await state() ).piezas.some( ( p ) => p[ 3 ] === 'Con clave' ), 'por el MCP va en dos pasos', step.ok || step.error );
@@ -290,6 +332,8 @@ if ( modes.includes( 'archivos' ) ) {
 		const use = await answer( await ask( DESIGN, { action: 'set', settings: { system_typography: [ { _id: 'primary', typography_font_family: 'Marca Propia' } ] } } ) );
 		const page = await css( made.url );
 		expect( use.resultado?.estado === 'ok' && /font-family:\s*'Marca Propia'/.test( page.text ) && /Marca-Bold\.woff/.test( page.text ), 'se usa en todo el sitio y la página pública la carga', [ use.resultado, page.page.codigo ] );
+		const undoFont = await ask( ASSETS, { action: 'undo', change_id: yes.resultado.datos.change_id } );
+		expect( undoFont.tarjeta?.ack && /diseño general de todo tu sitio/.test( undoFont.tarjeta.text ), 'deshacerla en uso, también', said( undoFont ) );
 		const del = await ask( ASSETS, { action: 'remove', id } );
 		expect( del.tarjeta?.ack && /diseño general de todo tu sitio/.test( del.tarjeta.text ), 'quitarla en uso pide casilla y dice dónde se usa', said( del ) );
 		await answer( await ask( DESIGN, { action: 'undo', change_id: use.resultado?.datos?.change_id || '' } ) );
@@ -300,16 +344,64 @@ if ( modes.includes( 'archivos' ) ) {
 		const got = await mcp( 'digitalisimo-ia/builder-assets', { action: 'get', id: yes.resultado.datos.id } );
 		expect( got.ok?.como_se_usa?.value === 'ferre-martillo' && got.ok.library === 'ferreteria', 'dice cómo se usa cada uno', got.ok || got.error );
 		const files = await probe( 'iconos' );
-		expect( files.da.length >= 3 && ! files.da.some( ( x ) => /html|txt|\.js$/.test( x ) ) , 'en su carpeta sólo hay fuente, estilos y su ficha (ni demostración ni programas)', files.da );
+		expect( files.da.length >= 3 && ! files.da.some( ( x ) => /html|txt|\.js$|\.svg|\.eot|animation/.test( x ) ) , 'en su carpeta sólo hay fuente, estilos y su ficha (ni demostración ni programas)', files.da );
 	} } );
 	const tmp = await probe( 'sobras' );
 	expect( tmp.da?.length === 0, 'no quedan carpetas temporales', tmp.da );
-	for ( const [ what, input, re ] of [ [ 'una fuente falsa', { action: 'add_font', family: 'F', files: [ { file: f.falsa } ] }, /no es una fuente/ ], [ 'una cortada', { action: 'add_font', family: 'F', files: [ { file: f.cortada } ] }, /no es una fuente/ ], [ 'una dirección', { action: 'add_font', family: 'F', files: [ { file: 'http://169.254.169.254/x.woff2' } ] }, /No descargo/ ], [ 'un nombre con comillas', { action: 'add_font', family: "x'; } body{", files: [ { file: f.woff } ] }, /family/ ], ...[ 'programa', 'escapa', 'importa', 'dibujo', 'nombre', 'disfraz' ].map( ( k ) => [ `un .zip con ${ k }`, { action: 'add_icons', file: f[ 'zip_' + k ] }, /no se puede usar/ ] ) ] ) {
+	for ( const [ what, input, re ] of [ [ 'una fuente falsa', { action: 'add_font', family: 'F', files: [ { file: f.falsa } ] }, /no es una fuente/ ], [ 'una cortada', { action: 'add_font', family: 'F', files: [ { file: f.cortada } ] }, /no es una fuente/ ], [ 'una dirección', { action: 'add_font', family: 'F', files: [ { file: 'http://169.254.169.254/x.woff2' } ] }, /No descargo/ ], [ 'un nombre con comillas', { action: 'add_font', family: "x'; } body{", files: [ { file: f.woff } ] }, /family/ ], ...[ 'programa', 'escapa', 'importa', 'todo el sitio', 'otro sitio', 'nombre', 'disfraz' ].map( ( k ) => [ `un .zip con ${ k }`, { action: 'add_icons', file: f[ 'zip_' + k ] }, /no se puede usar/ ] ) ] ) {
 		const was = await state();
 		const r = await ask( ASSETS, input );
 		expect( ! r.tarjeta && re.test( JSON.stringify( r.resultado ) ) && same( await state(), was ), `${ what }: se rechaza sin escribir`, said( r ) );
 	}
 }
+if ( modes.includes( 'sinpermiso' ) ) {
+	console.log( 'Quien administra sin permiso de HTML libre (una red, o DISALLOW_UNFILTERED_HTML)' );
+	const css0 = '.menu > li{color:red}';
+	const seed = await probe( 'siembra', { css: css0, post: made.pagina } );
+	const off = await probe( 'sin_html', { si: 1 } );
+	expect( off.puede === false && seed.codigo, 'el usuario no lo tiene' );
+	const pageRead = async () => ( await probe( 'pagina', { post: made.pagina } ) ).da;
+	const all = async () => [ await state(), await pageRead() ];
+	const refuse = async ( what, name, input, re = /permiso|no puede/i ) => {
+		const was = await all();
+		const r = await ask( name, input );
+		expect( ! r.tarjeta && re.test( JSON.stringify( r.resultado || r ) ) && same( await all(), was ), `${ what }: se niega antes de escribir y todo sigue idéntico`, said( r ) );
+	};
+	const id = seed.codigo;
+	const code0 = JSON.stringify( ( await state() ).piezas.find( ( p ) => p[ 0 ] === id )?.[ 4 ]._elementor_code );
+	expect( /digiEtiqueta/.test( ( await visit( made.url ) ).html ), 'el código que ya estaba corre' );
+	const cut = await answer( await ask( CODE, { action: 'switch', id, on: false } ) );
+	const row = ( await state() ).piezas.find( ( p ) => p[ 0 ] === id );
+	expect( cut.resultado?.estado === 'ok' && row[ 2 ] === 'draft' && JSON.stringify( row[ 4 ]._elementor_code ) === code0, 'apagarlo no toca el código', [ cut.resultado, row ] );
+	await refuse( 'encenderlo', CODE, { action: 'switch', id, on: true } );
+	await refuse( 'deshacer (volvería a correr)', CODE, { action: 'undo', change_id: cut.resultado?.datos?.change_id || '' } );
+	await refuse( 'crear código', CODE, { action: 'create', title: 'X', code: '<b>x</b>' } );
+	await round( 'quitarlo, apagado', CODE, { action: 'delete', id }, { done: ( s ) => ! s.piezas.some( ( p ) => p[ 0 ] === id ) } );
+	await refuse( 'un color, con CSS ya puesto', DESIGN, { action: 'set', settings: { button_background_color: '#445566' } } );
+	await refuse( 'ocultar el título de una página con CSS', DESIGN, { action: 'set', post_id: made.pagina, settings: { hide_title: 'yes' } } );
+	await refuse( 'poner CSS', DESIGN, { action: 'set', settings: { custom_css: 'a{color:red}' } } );
+	await probe( 'sin_html', { si: 0 } );
+	const again = await answer( await ask( CODE, { action: 'undo', change_id: cut.resultado?.datos?.change_id || '' } ) );
+	expect( again.resultado?.estado === 'ok' && /digiEtiqueta/.test( ( await visit( made.url ) ).html ), 'quien sí puede, lo vuelve a encender y corre', again.resultado );
+	await probe( 'siembra', { css: '', post: made.pagina } );
+	await probe( 'sin_html', { si: 1 } );
+	await round( 'un color, sin CSS puesto', DESIGN, { action: 'set', settings: { custom_colors: [ { _id: 'verde01', color: '#0B5E2C' } ] } }, { done: ( n ) => /#0B5E2C/.test( n.kit ) } );
+	await round( 'los ajustes de una página', DESIGN, { action: 'set', post_id: made.pagina, settings: { hide_title: 'yes' } }, { read: pageRead } );
+	await round( 'agregar una fuente', ASSETS, { action: 'add_font', family: 'Sin Permiso', files: [ { file: made.archivos.woff } ] }, { done: ( n ) => n.piezas.some( ( p ) => p[ 3 ] === 'Sin Permiso' ) } );
+	await round( 'agregar íconos', ASSETS, { action: 'add_icons', file: made.archivos.iconos }, { done: ( n ) => n.piezas.some( ( p ) => p[ 1 ] === 'elementor_icons' ) } );
+	await round( 'el mantenimiento', DESIGN, { action: 'maintenance', mode: 'maintenance', template: 'Volvemos pronto' }, { ack: true } );
+	const { post } = await api( '/chat', { paso: 'pagina' } );
+	const read = async () => { const x = await api( '/chat', { paso: 'ver', post } ); return { arbol: x.arbol, publica: x.publica }; };
+	const box = { post, read };
+	await round( 'poner un contenedor', PW, { action: 'add', post_id: post, widget_type: 'container', place: { after: 'chc0001' } }, box );
+	await round( 'configurarlo', PW, { action: 'configure', post_id: post, element_id: 'chc0001', settings: { min_height: { size: 300, unit: 'px' } } }, box );
+	await round( 'moverlo', PW, { action: 'move', post_id: post, element_id: 'chc0002', place: { inside: 'chc0001', at: 'end' } }, box );
+	await round( 'duplicarlo', PW, { action: 'duplicate', post_id: post, element_id: 'chc0001' }, box );
+	await round( 'quitarlo con lo suyo', PW, { action: 'remove', post_id: post, element_id: 'chc0001' }, { ...box, ack: true } );
+	await round( 'hacer global una pieza', PW, { action: 'save_global', post_id: post, element_id: 'cha0001', title: 'De quien no puede' }, box );
+	await probe( 'sin_html', { si: 0 } );
+}
+
 const php = await probe( 'errores' );
 expect( Array.isArray( php.da ) && php.da.length === 0, 'sin avisos ni errores de PHP nuestros', php.da );
 console.log( `diseño: ${ good } comprobaciones bien, ${ bad.length } fallan` );

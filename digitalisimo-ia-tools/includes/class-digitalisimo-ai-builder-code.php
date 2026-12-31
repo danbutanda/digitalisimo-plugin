@@ -10,7 +10,9 @@ require_once __DIR__ . '/class-digitalisimo-ai-builder-tool.php';
  *   orden o en qué páginas; `switch` lo enciende o lo apaga; `delete` lo manda a la papelera; `undo` regresa cualquiera.
  * - Todo lo que pone o regresa código que corre lleva casilla, con qué es, dónde corre y a qué otros sitios llama; por el MCP
  *   externo, segundo paso. Apagar o quitar, no: sólo dice qué deja de correr.
- * - `manage_options` (el permiso de su pantalla) y `unfiltered_html`: sin éste, WordPress le quitaría el código al guardarlo.
+ * - `manage_options` (el permiso de su pantalla) y, para escribirlo, encenderlo o regresarlo, `unfiltered_html`: sin éste,
+ *   WordPress le quitaría el código al guardarlo. Apagar y quitar no lo piden, y sólo se escriben las metas que cambian: la del
+ *   código pasa por esa limpieza aunque se escriba igual, y quedaba vacía.
  * - Nunca se ejecuta ni se pinta antes del sí. Una clave dentro del código se da tapada, y un código con una clave no se copia al
  *   registro: ese cambio no se puede deshacer, y se dice en la tarjeta. Para cambiar una parte sin ver el resto, `find` y `with`.
  * - Dónde se carga: `todo`, o páginas por su número. Las demás condiciones del constructor se conservan y se dicen, no se tocan.
@@ -36,7 +38,7 @@ final class Digitalisimo_AI_Builder_Code extends Digitalisimo_AI_Builder_Tool {
 	const PLACES    = array( 'head' => 'elementor_head', 'body_start' => 'elementor_body_start', 'body_end' => 'elementor_body_end' );
 	const SAID      = array( 'elementor_head' => 'al principio de cada página, antes de que se vea (cabeza)', 'elementor_body_start' => 'al empezar lo que se ve de la página', 'elementor_body_end' => 'al final de la página' );
 	const METAS     = array( '_elementor_location', '_elementor_priority', '_elementor_code', '_elementor_extra_options', '_elementor_conditions' );
-	const MAX_CODE  = 200000;
+	const MAX_CODE  = self::CODE_MAX;
 	const PART      = 6000;
 
 	public static function definition() {
@@ -79,8 +81,8 @@ final class Digitalisimo_AI_Builder_Code extends Digitalisimo_AI_Builder_Tool {
 		if ( ! current_user_can( 'manage_options' ) ) {
 			return self::forbidden( 'El código del sitio sólo lo ve y lo cambia quien lo administra.' );
 		}
-		if ( in_array( $action, array( 'create', 'update' ), true ) && ! current_user_can( 'unfiltered_html' ) ) {
-			return self::forbidden( 'Tu usuario no tiene permiso de escribir código en el sitio: WordPress se lo quitaría al guardarlo. Pídeselo a quien administra la red.' );
+		if ( ( in_array( $action, array( 'create', 'update' ), true ) || ( 'switch' === $action && ! empty( $input['on'] ) ) ) && ! current_user_can( 'unfiltered_html' ) ) {
+			return self::forbidden( 'Tu usuario no tiene permiso de poner código en el sitio (WordPress se lo quitaría al guardarlo); sí puede apagarlo o quitarlo. Pídeselo a quien administra el sitio o la red.' );
 		}
 		return true;
 	}
@@ -137,7 +139,9 @@ final class Digitalisimo_AI_Builder_Code extends Digitalisimo_AI_Builder_Tool {
 		$parts = explode( '/', (string) $condition );
 		$id    = (int) ( $parts[3] ?? 0 );
 		if ( $id && in_array( $parts[2] ?? '', array( 'page', 'post', 'product' ), true ) && get_post( $id ) ) {
-			return '«' . self::clip( get_the_title( $id ), 50 ) . '»';
+			// Con el mismo título que otra, su número: si no, la tarjeta no dice cuál.
+			$same = get_posts( array( 'post_type' => array( 'page', 'post', 'product' ), 'post_status' => array( 'publish', 'draft', 'private', 'pending', 'future' ), 'title' => (string) get_post( $id )->post_title, 'posts_per_page' => 2, 'fields' => 'ids' ) );
+			return '«' . self::clip( get_the_title( $id ), 50 ) . '»' . ( count( $same ) > 1 ? ' (número ' . $id . ')' : '' );
 		}
 		if ( 'front_page' === ( $parts[2] ?? '' ) ) {
 			return 'la portada';
@@ -151,6 +155,16 @@ final class Digitalisimo_AI_Builder_Code extends Digitalisimo_AI_Builder_Tool {
 			$label = '';
 		}
 		return '«' . self::clip( ( '' !== $label ? $label : str_replace( array( 'include/', 'exclude/', '/' ), array( '', '', ' ' ), (string) $condition ) ) . ( $id ? ' ' . $id : '' ), 60 ) . '»';
+	}
+
+	/** ¿Se carga en el mismo lugar? Por las condiciones, nunca por cómo se dicen: dos páginas pueden llamarse igual. */
+	private static function same_place( array $a, array $b ) {
+		$set = function ( array $list ) {
+			$list = $list ? array_values( array_unique( $list ) ) : array( 'include/general' );
+			sort( $list );
+			return $list;
+		};
+		return $set( $a ) === $set( $b );
 	}
 
 	/** `where` en las condiciones del constructor. @return string[]|WP_Error */
@@ -238,8 +252,8 @@ final class Digitalisimo_AI_Builder_Code extends Digitalisimo_AI_Builder_Tool {
 		if ( '' === trim( $now['code'] ) ) {
 			return self::error( 'code', $was ? 'El código quedaría vacío: para que deje de correr, apágalo con switch o quítalo con delete.' : 'Falta code: el código, con sus etiquetas.' );
 		}
-		if ( strlen( $now['code'] ) > self::MAX_CODE ) {
-			return self::error( 'code', 'Ese código es demasiado largo (más de ' . (int) ( self::MAX_CODE / 1000 ) . ' mil letras).' );
+		if ( strlen( $now['code'] ) > self::MAX_CODE && ( ! $was || $now['code'] !== $was['code'] ) ) {
+			return self::error( 'code', 'Ese código es demasiado largo (más de ' . (int) ( self::MAX_CODE / 1000 ) . ' mil letras) y no se podría ver entero antes de decir que sí: cámbialo en ' . admin_url( 'edit.php?post_type=' . self::TYPE ) . '. No cambié nada.' );
 		}
 		if ( ( ! $was || $now['code'] !== $was['code'] ) ) {
 			if ( preg_match( '#<\?(php|=)#i', $now['code'] ) ) {
@@ -274,7 +288,7 @@ final class Digitalisimo_AI_Builder_Code extends Digitalisimo_AI_Builder_Tool {
 			if ( is_wp_error( $conditions ) ) {
 				return $conditions;
 			}
-			$now['conditions'] = $was && self::where_words( $was['conditions'] ) === self::where_words( $conditions ) ? $was['conditions'] : $conditions;
+			$now['conditions'] = $was && self::same_place( $was['conditions'], $conditions ) ? $was['conditions'] : $conditions;
 		}
 		if ( $was && $was === $now ) {
 			return self::nothing( 'Ese código ya está así.' );
@@ -306,10 +320,14 @@ final class Digitalisimo_AI_Builder_Code extends Digitalisimo_AI_Builder_Tool {
 
 	private static function put( $id, array $snap ) {
 		$post = get_post( $id );
+		$here = self::snapshot( $id );
 		if ( $post && ( (string) $post->post_title !== $snap['title'] || (string) $post->post_status !== $snap['status'] ) ) {
 			wp_update_post( wp_slash( array( 'ID' => $id, 'post_title' => $snap['title'], 'post_status' => $snap['status'] ) ) );
 		}
 		foreach ( $snap['metas'] as $key => $row ) {
+			if ( $here && self::hash( $here['metas'][ $key ] ) === self::hash( $row ) ) {
+				continue; // Ya está así: escribirla otra vez la pasaría por la limpieza de WordPress.
+			}
 			if ( null === $row ) {
 				delete_post_meta( $id, $key );
 			} else {
@@ -423,7 +441,9 @@ final class Digitalisimo_AI_Builder_Code extends Digitalisimo_AI_Builder_Tool {
 		if ( ! $post || self::TYPE !== $post->post_type ) {
 			return self::error( 'gone', 'Ese código ya no existe.', 409 );
 		}
-		if ( 'delete' === $entry['kind'] ? 'trash' !== $post->post_status : ( 'trash' === $post->post_status || empty( $entry['now'] ) || self::hash( self::snapshot( $post->ID ) ) !== (string) $entry['now'] ) ) {
+		// Uno que se cortó a la mitad no tiene cómo quedó, pero sí su copia: se puede regresar, y la tarjeta lo dice.
+		$half = ! empty( $entry['pending'] ) && 'delete' !== $entry['kind'];
+		if ( 'delete' === $entry['kind'] ? 'trash' !== $post->post_status : ( 'trash' === $post->post_status || ( ! $half && self::hash( self::snapshot( $post->ID ) ) !== (string) ( $entry['now'] ?? '' ) ) ) ) {
 			return self::error( 'changed_since', 'Después de ese cambio alguien cambió ese código: no lo deshago para no borrar lo suyo.', 409 );
 		}
 		$back = null;
@@ -432,12 +452,13 @@ final class Digitalisimo_AI_Builder_Code extends Digitalisimo_AI_Builder_Tool {
 			if ( 'kept' === $back['metas']['_elementor_code'] ) {
 				$back['metas']['_elementor_code'] = array( (string) get_post_meta( $post->ID, '_elementor_code', true ) );
 			}
-			if ( ! current_user_can( 'unfiltered_html' ) ) {
+			$code = $back['metas']['_elementor_code'];
+			if ( ! current_user_can( 'unfiltered_html' ) && ( 'publish' === $back['status'] || self::hash( $code ) !== self::hash( self::snapshot( $post->ID )['metas']['_elementor_code'] ) ) ) {
 				return self::forbidden( 'Deshacer eso regresa código, y tu usuario no puede ponerlo.' );
 			}
 		}
 		// La copia va en la huella por su resumen: nunca el código.
-		return array( 'id' => (int) $post->ID, 'back' => $back, 'state' => self::hash( self::snapshot( $post->ID ) ) );
+		return array( 'id' => (int) $post->ID, 'back' => $back, 'half' => $half, 'state' => self::hash( self::snapshot( $post->ID ) ) );
 	}
 
 	protected static function apply_undo( array $plan ) {
@@ -460,7 +481,7 @@ final class Digitalisimo_AI_Builder_Code extends Digitalisimo_AI_Builder_Tool {
 
 	/** Apagar no pone código a correr: sin casilla. Lo demás, sí. */
 	private static function runs_card( array $card, $code, $where, $location ) {
-		return array( 'final' => 'Es ' . self::code_kind( $code ) . '. Corre ' . $where . ', ' . self::SAID[ $location ] . ', en el equipo de cada persona que entre.' . self::hosts_words( $code ) . ' Confírmalo sólo si lo pediste tú y sabes de dónde viene.', 'ack' => true, 'ack_label' => self::CODE_ACK ) + $card;
+		return array( 'final' => 'Es ' . self::code_kind( $code ) . '. Corre ' . $where . ', ' . self::SAID[ $location ] . ', en el equipo de cada persona que entre.' . self::hosts_words( $code ) . self::long_words( $code ) . ' Confírmalo sólo si lo pediste tú y sabes de dónde viene.', 'ack' => true, 'ack_label' => self::CODE_ACK ) + $card;
 	}
 
 	public static function card( array $input ) {
@@ -473,7 +494,7 @@ final class Digitalisimo_AI_Builder_Code extends Digitalisimo_AI_Builder_Tool {
 		$name = '«' . self::clip( ( $was ? $was : $now )['title'], 60 ) . '»';
 		if ( 'delete' === $plan['action'] || ( 'switch' === $plan['action'] && 'publish' !== $now['status'] ) ) {
 			$on = 'publish' === $was['status'];
-			return array( 'text' => ( 'delete' === $plan['action'] ? 'Voy a quitar el código ' . $name . ': se va a la papelera' : 'Voy a apagar el código ' . $name ) . ( $on ? ' y deja de correr ' . self::where_words( $was['conditions'] ) . '. Es ' . self::code_kind( $was['code'] ) . ': lo que haga (medir visitas, un chat, un anuncio) se detiene.' : '.' ), 'undo' => true, 'details' => self::code_rows( 'Código', $was['code'] ) );
+			return array( 'text' => ( 'delete' === $plan['action'] ? 'Voy a quitar el código ' . $name . ': se va a la papelera' : 'Voy a apagar el código ' . $name ) . ( $on ? ' y deja de correr ' . self::where_words( $was['conditions'] ) . '. Es ' . self::code_kind( $was['code'] ) . ': lo que haga (medir visitas, un chat, un anuncio) se detiene.' : '.' ) . self::long_words( $was['code'] ), 'undo' => true, 'details' => self::code_rows( 'Código', $was['code'] ) );
 		}
 		$parts = array();
 		$rows  = array();
@@ -525,10 +546,14 @@ final class Digitalisimo_AI_Builder_Code extends Digitalisimo_AI_Builder_Tool {
 		if ( null === $plan['back'] ) {
 			return array( 'text' => 'Voy a quitar el código ' . $name . ', que agregué: se va a la papelera y deja de correr.', 'undo' => false );
 		}
+		$note = '';
+		if ( ! empty( $plan['half'] ) ) {
+			$note = ' Aquel cambio se quedó a la mitad: regreso todo a la copia que guardé antes de empezar.';
+		}
 		$back = $plan['back'];
 		$code = (string) ( $back['metas']['_elementor_code'][0] ?? '' );
 		$on   = 'publish' === $back['status'];
-		$card = array( 'text' => 'Voy a dejar el código ' . $name . ' como estaba antes de mi cambio' . ( 'delete' === $entry['kind'] ? ', fuera de la papelera' : '' ) . ( $on ? ': encendido.' : ': apagado, sin correr.' ), 'undo' => false, 'details' => self::code_rows( 'Código que regresa', $code ) );
+		$card = array( 'text' => 'Voy a dejar el código ' . $name . ' como estaba antes de mi cambio' . ( 'delete' === $entry['kind'] ? ', fuera de la papelera' : '' ) . ( $on ? ': encendido.' : ': apagado, sin correr.' ) . $note, 'undo' => false, 'details' => array_merge( self::code_rows( 'Código que regresa', $code ), $note ? self::code_rows( 'Código de hoy', (string) get_post_meta( $plan['id'], '_elementor_code', true ) ) : array() ) );
 		return $on ? self::runs_card( $card, $code, self::where_words( array_values( array_filter( (array) ( $back['metas']['_elementor_conditions'][0] ?? array() ), 'is_string' ) ) ), (string) ( $back['metas']['_elementor_location'][0] ?? '' ) ?: 'elementor_head' ) : $card;
 	}
 }

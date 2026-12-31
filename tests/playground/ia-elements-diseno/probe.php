@@ -4,6 +4,8 @@
  *   preparar   páginas, colores que se usan, una plantilla para el mantenimiento, fuentes y un .zip de íconos en la biblioteca
  *   estado     lo que hay en la base (kit, código, fuentes, íconos, mantenimiento), para comparar antes y después
  *   actualizar guarda una página como el botón «Actualizar» del editor (otra persona, con el árbol que se le diga)
+ *   sin_html   de ahí en adelante nadie tiene `unfiltered_html` (como en una red o con DISALLOW_UNFILTERED_HTML), o ya otra vez
+ *   siembra    el CSS del sitio y el de una página, y un código encendido, puestos por quien sí podía
  *   pagina, iconos, sobras, errores   los ajustes de una página, los archivos de íconos, carpetas temporales y el registro de PHP
  *   php        corre un archivo suelto de /digi-pw (sólo para desarrollar)
  */
@@ -23,6 +25,10 @@ add_action( 'rest_api_init', function () {
 		'callback'            => 'digi_pw_design',
 	) );
 } );
+
+add_filter( 'map_meta_cap', function ( $caps, $cap ) {
+	return 'unfiltered_html' === $cap && get_option( 'digi_pw_sin_html' ) ? array( 'do_not_allow' ) : $caps;
+}, 10, 2 );
 
 /** Una fuente .ttf mínima y de verdad (tablas cmap, head, hhea, maxp), y su .woff. */
 function digi_pw_font( $ext ) {
@@ -108,6 +114,21 @@ function digi_pw_design( WP_REST_Request $r ) {
 		$out = include '/digi-pw/' . basename( (string) $r->get_param( 'archivo' ) );
 		return array( 'texto' => ob_get_clean(), 'da' => $out );
 	}
+	if ( 'sin_html' === $step ) {
+		update_option( 'digi_pw_sin_html', $r->get_param( 'si' ) ? 1 : 0 );
+		return array( 'puede' => current_user_can( 'unfiltered_html' ) );
+	}
+	if ( 'siembra' === $step ) {
+		$css  = (string) $r->get_param( 'css' );
+		$page = (int) $r->get_param( 'post' );
+		foreach ( array( $kit, $page ) as $id ) {
+			$set = (array) get_post_meta( $id, '_elementor_page_settings', true );
+			unset( $set['custom_css'], $set[0] );
+			update_post_meta( $id, '_elementor_page_settings', wp_slash( $set + ( '' !== $css ? array( 'custom_css' => $css ) : array() ) ) );
+		}
+		$code = wp_insert_post( array( 'post_type' => 'elementor_snippet', 'post_status' => 'publish', 'post_title' => 'Etiquetas', 'meta_input' => wp_slash( array( '_elementor_code' => '<script>window.digiEtiqueta=1;</script><noscript><iframe src="https://medidor.test/ns.html"></iframe></noscript>', '_elementor_location' => 'elementor_head', '_elementor_priority' => '1', '_elementor_conditions' => array( 'include/general' ) ) ) ) );
+		return array( 'codigo' => $code );
+	}
 	if ( 'pagina' === $step ) {
 		wp_cache_flush();
 		global $wpdb;
@@ -143,6 +164,7 @@ function digi_pw_design( WP_REST_Request $r ) {
 		if ( class_exists( '\Elementor\Modules\GlobalClasses\Database\Migrations\Add_Capabilities' ) ) {
 			get_role( 'administrator' )->add_cap( \Elementor\Modules\GlobalClasses\Database\Migrations\Add_Capabilities::UPDATE_CLASS );
 		}
+		update_option( 'digi_pw_sin_html', 0 );
 		$doc = \Elementor\Plugin::$instance->documents->get( $kit, false );
 		$doc->save( array( 'settings' => array( 'custom_colors' => array( array( '_id' => 'verde01', 'title' => 'Verde marca', 'color' => '#0A7A3B' ) ), 'button_background_color' => '#112233' ) ) );
 		$tree = array( array( 'id' => 'dic0001', 'elType' => 'container', 'settings' => array(), 'isInner' => false, 'elements' => array( array( 'id' => 'dih0001', 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => array( 'title' => 'Diseño', '__globals__' => array( 'title_color' => 'globals/colors?id=verde01' ) ), 'elements' => array() ), array( 'id' => 'dih0002', 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => array( 'title' => 'Segundo' ), 'elements' => array() ) ) ) );
@@ -157,8 +179,8 @@ function digi_pw_design( WP_REST_Request $r ) {
 		$two  = $make( 'Otra página', 'page' );
 		$tpl  = $make( 'Volvemos pronto', 'elementor_library' );
 		if ( ! get_option( 'page_on_front' ) ) { update_option( 'digi_pw_x', 1 ); }
-		$files = array( 'woff' => digi_pw_attach( 'Marca-Regular.woff', digi_pw_font( 'woff' ) ), 'ttf' => digi_pw_attach( 'Marca-Regular.ttf', digi_pw_font( 'ttf' ) ), 'negrita' => digi_pw_attach( 'Marca-Bold.woff', digi_pw_font( 'woff' ) ), 'falsa' => digi_pw_attach( 'Falsa.woff', '<?php echo 1; ?>' . str_repeat( 'x', 80 ) ), 'cortada' => digi_pw_attach( 'Cortada.woff', substr( digi_pw_font( 'woff' ), 0, -9 ) ), 'iconos' => digi_pw_attach( 'fontello.zip', digi_pw_icons() ) );
-		foreach ( array( 'programa' => array( 'css/x.php' => '<?php' ), 'escapa' => array( '../fuera.css' => 'a{}' ), 'importa' => array( 'css/otro.css' => '@import url(https://malo.test/x.css);' ), 'dibujo' => array( 'font/ferreteria.svg' => '<svg><script>x()</script></svg>' ), 'nombre' => array( 'config.json' => wp_json_encode( array( 'name' => '../../x', 'css_prefix_text' => 'a-', 'glyphs' => array( array( 'css' => 'b' ) ) ) ) ), 'disfraz' => array( 'font/ferreteria.woff' => 'GIF89a' . str_repeat( 'x', 90 ) ) ) as $what => $more ) {
+		$files = array( 'woff' => digi_pw_attach( 'Marca-Regular.woff', digi_pw_font( 'woff' ) ), 'ttf' => digi_pw_attach( 'Marca-Regular.ttf', digi_pw_font( 'ttf' ) ), 'negrita' => digi_pw_attach( 'Marca-Bold.woff', digi_pw_font( 'woff' ) ), 'falsa' => digi_pw_attach( 'Falsa.woff', '<?php echo 1; ?>' . str_repeat( 'x', 80 ) ), 'cortada' => digi_pw_attach( 'Cortada.woff', substr( digi_pw_font( 'woff' ), 0, -9 ) ), 'iconos' => digi_pw_attach( 'fontello.zip', digi_pw_icons( array( 'font/ferreteria.svg' => '<svg xmlns="http://www.w3.org/2000/svg" xmlns:x="http://www.w3.org/2000/svg"><x:script>alert(1)</x:script></svg>', 'font/ferreteria.eot' => 'x', 'css/animation.css' => 'body{display:none}' ) ) ) );
+		foreach ( array( 'programa' => array( 'css/x.php' => '<?php' ), 'escapa' => array( '../fuera.css' => 'a{}' ), 'importa' => array( 'css/ferreteria.css' => "@\\69mport '//malo.test/x.css';" ), 'todo el sitio' => array( 'css/ferreteria.css' => 'body{display:none}' ), 'otro sitio' => array( 'css/ferreteria.css' => '.ferre-a{background:u\\72l(https://malo.test/a.png)}' ), 'nombre' => array( 'config.json' => wp_json_encode( array( 'name' => '../../x', 'css_prefix_text' => 'a-', 'glyphs' => array( array( 'css' => 'b' ) ) ) ) ), 'disfraz' => array( 'font/ferreteria.woff' => 'GIF89a' . str_repeat( 'x', 90 ) ) ) as $what => $more ) {
 			$files[ 'zip_' . $what ] = digi_pw_attach( 'malo-' . $what . '.zip', digi_pw_icons( $more ) );
 		}
 		$front = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Sin constructor' ) );
@@ -187,6 +209,14 @@ function digi_pw_design( WP_REST_Request $r ) {
 		ob_start();
 		Digitalisimo_AI_Pending_Guard::notice();
 		return array( 'ok' => $ok, 'aviso' => $told, 'escritorio' => ob_get_clean(), 'publica' => get_post_meta( $post, '_elementor_data', true ), 'revisiones' => array_map( function ( $p ) { return array( $p->ID, $p->post_name, (int) $p->post_author, strlen( (string) get_metadata( 'post', $p->ID, '_elementor_data', true ) ), substr_count( (string) get_metadata( 'post', $p->ID, '_elementor_data', true ), 'CONFIRMADO' ) ); }, $autos ) );
+	}
+	if ( 'descarta' === $step ) {
+		// La dueña abre el editor, que le muestra lo confirmado; lo regresa a como estaba y pulsa «Actualizar».
+		$post = (int) $r->get_param( 'post' );
+		$docs = \Elementor\Plugin::$instance->documents;
+		$seen = wp_json_encode( $docs->get_doc_or_auto_save( $post, 1 )->get_elements_data() );
+		$ok   = $docs->get( $post, false )->save( array( 'elements' => json_decode( str_replace( 'POR DESCARTAR', (string) $r->get_param( 'antes' ), $seen ), true ), 'settings' => array( 'post_status' => 'publish' ) ) );
+		return array( 'veia' => false !== strpos( $seen, 'POR DESCARTAR' ), 'ok' => $ok, 'aviso' => Digitalisimo_AI_Pending_Guard::told( $post ) );
 	}
 	if ( 'editor_ajeno' === $step ) {
 		// Otra persona dejó cambios en su editor (su autoguardado, sin huella nuestra) y ésta guarda la página con otro diseño.

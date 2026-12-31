@@ -9,5 +9,5 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 export MAS="$HERE/ia-elements-diseno" WOO="${WOO:-0}" OUT="${OUT:-/var/tmp/digi-elements-diseno}" PORT="${PORT:-9868}"
-export MODE="${MODE:-pendiente contenedores globales kit variables codigo archivos}"
+export MODE="${MODE:-pendiente contenedores globales kit variables codigo archivos sinpermiso}"
 exec bash "$HERE/ia-page-widgets.sh"

@@ -8,6 +8,8 @@
  *   K4  dos guardados en el mismo instante: si la página cambió entre leerla y escribir, no se escribe; la huella del diseño
  *       es la de cuando se leyó; K5 si otro complemento falla en CADA guardado, lo de antes se devuelve directo a la base;
  *   K6  widgets globales (guardar, poner una copia, cambiar en todas, separar) y versiones guardadas de una página;
+ *   K9  quitar una caja lista lo que lleva y nombra lo delicado; un widget global sólo se configura; deshacer uno que otra
+ *       página ya tiene pendiente no lo borra; K10 quien no tiene `unfiltered_html` hace todo eso igual, o se niega antes;
  *   K7  dynamic-list dice por el MCP por qué se niega; K8 la caja de autor con la foto sin `id` (Elements).
  * Falla con 5c80765a. Uso: php tests/ia-assistant-contenedores.php
  */
@@ -108,6 +110,8 @@ foreach ( array(
 	list( , $done ) = $chat( array( 'action' => 'undo' ) );
 	check( 'ok' === ( $done['status'] ?? '' ) && $old === k_raw( $q ), "K2: $what: deshacer regresa también los anchos de las otras: " . t_json( $done ) . k_raw( $q ) );
 }
+$r = $raw( array( 'action' => 'get', 'widget_type' => 'column', 'control' => '_inline_size' ) );
+check( 98 === ( $r['controles'][0]['max'] ?? 0 ) && 100 === ( $r['controles'][0]['limits_by_device']['tablet']['max'] ?? 0 ), 'K2: y se leen los topes de cada pantalla: ' . k_msg( $r ) );
 /* El ancho tiene un tope distinto por pantalla (`device_args`): 98 en escritorio, 100 en tableta y celular. */
 $was = k_raw( $q );
 $r   = $raw( array( 'action' => 'configure', 'post_id' => $q, 'element_id' => 'col0001', 'settings' => array( '_inline_size' => 70, '_inline_size_tablet' => 100 ) ) );
@@ -189,9 +193,12 @@ class K_DB extends Fake_DB {
 	public function get_col( $q ) { return array(); }
 	public function get_results( $q ) {
 		$out = array();
+		$but = strpos( $q[0], 'o.ID <>' ) ? (int) ( is_array( $q[1][0] ) ? $q[1][0][0] : $q[1][0] ) : -1; // También los autoguardados, por su página.
 		foreach ( $GLOBALS['posts'] as $p ) {
+			if ( $but >= 0 && 'revision' === $p->post_type && false !== strpos( (string) ( $p->post_name ?? '' ), '-autosave' ) ) { $p = (object) array( 'ID' => $p->post_parent, 'post_title' => get_post( $p->post_parent )->post_title, 'post_type' => 'x', 'post_status' => 'x', 'raw' => $GLOBALS['meta'][ $p->ID ]['_elementor_data'] ?? '' ); }
+			if ( (int) $p->ID === $but ) continue;
 			foreach ( preg_grep( '/^%.*%$/', is_array( $q[1][0] ?? null ) ? $q[1][0] : (array) $q[1] ) as $n ) {
-				if ( 'revision' !== $p->post_type && 'trash' !== $p->post_status && false !== strpos( (string) ( $GLOBALS['meta'][ $p->ID ]['_elementor_data'] ?? '' ), trim( $n, '%' ) ) ) { $out[ $p->ID ] = (object) array( 'ID' => $p->ID, 'post_title' => $p->post_title ); }
+				if ( 'revision' !== $p->post_type && 'trash' !== $p->post_status && false !== strpos( (string) ( $p->raw ?? $GLOBALS['meta'][ $p->ID ]['_elementor_data'] ?? '' ), trim( $n, '%' ) ) ) { $out[ $p->ID ] = (object) array( 'ID' => $p->ID, 'post_title' => $p->post_title ); }
 			}
 		}
 		return array_values( $out );
@@ -259,6 +266,70 @@ check( ! empty( $card['ack'] ) && false !== strpos( $card['final'], 'vuelve cód
 $chat( array( 'action' => 'remove', 'post_id' => $g3, 'element_id' => 'hg00003' ) );
 list( $card ) = $chat( array( 'action' => 'undo' ) );
 check( empty( $card['ack'] ), 'K6: devolver una sin código, no' );
+
+/* ---------------- K9: lo que se dice de una caja y de un global ---------------- */
+digi_pw_widget( 'form', 'Formulario', $adv + array( 'section_form' => $c( 'section_form', 'section' ), 'form_name' => $c( 'form_name', 'text', 'content', array( 'section' => 'section_form' ) ) ) );
+$W   = function ( $id, $type, array $set, array $more = array() ) { return $more + array( 'id' => $id, 'elType' => 'widget', 'widgetType' => $type, 'settings' => $set, 'elements' => array(), 'isInner' => false ); };
+$g4  = k_page( 'Caja llena', array( $B( 'ck00001', 'container', array( $H( 'hk00001', 'Uno' ), $W( 'fk00001', 'form', array( 'form_name' => 'Contacto' ) ), $W( 'jk00001', 'html', array( 'html' => '<script>pixel()</script>' ) ), $W( 'gk00001', 'digitalisimo-global', array(), array( 'templateID' => $gid ) ) ) ), $B( 'ck00002', 'container', array( $H( 'hk00002', 'Dos' ) ) ) ) );
+$old = k_raw( $g4 );
+list( $card, $done ) = $chat( array( 'action' => 'remove', 'post_id' => $g4, 'element_id' => 'ck00001' ) );
+check( $card && 4 === count( $card['details'] ) && false !== strpos( $card['text'], 'el formulario «Contacto»' ) && false !== strpos( $card['text'], 'código que corre' ) && false !== strpos( $card['text'], 'widget global «Llamada»' ) && false !== strpos( t_json( $card['details'] ), 'Uno' ), 'K9: quitar una caja dice qué se va con ella, y lo delicado por su nombre: ' . t_json( $card ) );
+$raw( array( 'action' => 'undo' ) );
+check( $old === k_raw( $g4 ), 'K9: y se deshace' );
+$tpl = k_raw( $gid );
+$one = k_tree( $gid )[0]['id'];
+foreach ( array( 'agregar otra pieza' => array( 'action' => 'add', 'widget_type' => 'heading' ), 'duplicarla' => array( 'action' => 'duplicate', 'element_id' => $one ), 'quitarla' => array( 'action' => 'remove', 'element_id' => $one ), 'moverla' => array( 'action' => 'move', 'element_id' => $one, 'place' => array( 'at' => 'end' ) ) ) as $what => $in ) {
+	$r = $raw( $in + array( 'post_id' => $gid ) );
+	check( 409 === k_status( $r ) && $tpl === k_raw( $gid ) && false !== strpos( k_msg( $r ), 'widget global' ), "K9: en la plantilla de un global, $what lo quitaría de todas las páginas: " . k_msg( $r ) );
+}
+$r = $raw( array( 'action' => 'configure', 'post_id' => $gid, 'element_id' => $one, 'settings' => array( 'title' => 'Otro texto' ) ) );
+check( ! is_wp_error( $r ), 'K9: configurarla, sí: ' . k_msg( $r ) );
+$raw( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) );
+$g5   = k_page( 'De donde sale', array( $B( 'cl00001', 'container', array( $H( 'hl00001', 'Saludo' ) ) ) ) );
+$g6   = k_page( 'Donde está pendiente', array( $B( 'cl00002', 'container', array( $H( 'hl00002', 'Otra' ) ) ) ) );
+$made = $raw( array( 'action' => 'save_global', 'post_id' => $g5, 'element_id' => 'hl00001' ) );
+$card = $T::card_filter( null, $T::NAME, array( 'action' => 'undo', 'change_id' => $made['change_id'] ) );
+check( $card && false !== strpos( $card['text'], 'se va a la papelera' ), 'K9: deshacer un global dice que se va a la papelera: ' . t_json( $card ) );
+$pend = k_page( 'x', array( $B( 'cl00002', 'container', array( $W( 'gl00001', 'digitalisimo-global', array(), array( 'templateID' => $made['global_id'] ) ) ) ) ), 'inherit', 'revision' );
+foreach ( array( 'post_parent' => $g6, 'post_name' => $g6 . '-autosave-v1', 'post_author' => 99 ) as $k => $v ) $GLOBALS['posts'][ $pend ]->$k = $v;
+$card = $T::card_filter( null, $T::NAME, array( 'action' => 'undo', 'change_id' => $made['change_id'] ) );
+$r    = $raw( array( 'action' => 'undo', 'change_id' => $made['change_id'] ) );
+check( $card && false !== strpos( $card['text'], 'se queda' ) && false !== strpos( $card['text'], '«Donde está pendiente»' ) && ! is_wp_error( $r ) && 'publish' === get_post( $made['global_id'] )->post_status, 'K9: si otra página ya lo tiene sin publicar, se queda, y se dice: ' . t_json( $card ) . k_msg( $r ) );
+
+/* ---------------- K10: sin permiso de HTML libre ---------------- */
+$who = $GLOBALS['user'] ?? 1;
+$all = $GLOBALS['users'][ $who ]['caps'];
+add_filter( 'sanitize_post_meta__elementor_data', function ( $v ) { return current_user_can( 'unfiltered_html' ) || ! is_string( $v ) ? $v : str_replace( array( '<script>', '<\\/script>' ), '', $v ); } );
+$GLOBALS['users'][ $who ]['caps'] = array_values( array_diff( $all, array( 'unfiltered_html' ) ) );
+$g7  = k_page( 'Limpia', array( $B( 'cm00001', 'container', array( $H( 'hm00001', 'Uno' ), $H( 'hm00002', 'Dos' ) ) ), $B( 'cm00002', 'container', array( $H( 'hm00003', 'Tres' ) ) ) ) );
+$g8  = k_page( 'Con código', array( $B( 'cm00001', 'container', array( $H( 'hm00001', 'Uno' ), $H( 'hm00002', 'Dos' ), $W( 'jm00001', 'html', array( 'html' => '<script>pixel()</script>' ) ) ) ), $B( 'cm00002', 'container', array( $H( 'hm00003', 'Tres' ) ) ) ) );
+$rv  = array();
+foreach ( array( $g7, $g8 ) as $id ) { $rv[ $id ] = k_page( 'x', array( $B( 'cm00001', 'container', array( $H( 'hm00001', 'Antes' ) ) ) ), 'inherit', 'revision' ); foreach ( array( 'post_parent' => $id, 'post_name' => $id . '-revision-v1', 'post_author' => 1 ) as $k => $v ) $GLOBALS['posts'][ $rv[ $id ] ]->$k = $v; }
+foreach ( array(
+	'poner una caja' => array( 'action' => 'add', 'widget_type' => 'container' ),
+	'configurar'     => array( 'action' => 'configure', 'element_id' => 'hm00001', 'settings' => array( 'title' => 'Nuevo' ) ),
+	'mover'          => array( 'action' => 'move', 'element_id' => 'hm00001', 'place' => array( 'inside' => 'cm00002' ) ),
+	'duplicar'       => array( 'action' => 'duplicate', 'element_id' => 'cm00002' ),
+	'quitar'         => array( 'action' => 'remove', 'element_id' => 'cm00002' ),
+	'hacer global'   => array( 'action' => 'save_global', 'element_id' => 'hm00002' ),
+	'poner un global' => array( 'action' => 'add', 'global_id' => $gid ),
+	'recuperar una versión' => array( 'action' => 'restore' ),
+) as $what => $in ) {
+	foreach ( array( $g7 => true, $g8 => false ) as $id => $clean ) {
+		$old = k_raw( $id );
+		$r   = $raw( $in + array( 'post_id' => $id ) + ( 'restore' === $in['action'] ? array( 'revision_id' => $rv[ $id ] ) : array() ) );
+		$gone = 'restore' === $in['action']; // Sin la pieza con código no hay nada que dañar… salvo al deshacer, que no lo regresa.
+		if ( $clean || $gone ) {
+			check( ! is_wp_error( $r ) && $old !== k_raw( $id ), "K10: $what, sin ese permiso, en una página sin código: " . k_msg( $r ) );
+			$z = $raw( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) );
+			check( $clean ? ! is_wp_error( $z ) && $old === k_raw( $id ) : is_wp_error( $z ) && k_status( $z ) < 500, "K10: $what: deshacer lo deja idéntico, o se niega antes: " . k_msg( $z ) );
+			$GLOBALS['meta'][ $id ]['_elementor_data'] = $old;
+		} else {
+			check( is_wp_error( $r ) && k_status( $r ) >= 400 && k_status( $r ) < 500 && $old === k_raw( $id ), "K10: $what donde otra persona puso código: se niega antes de escribir: " . k_msg( $r ) );
+		}
+	}
+}
+$GLOBALS['users'][ $who ]['caps'] = $all;
 
 /* ---------------- K7: dynamic-list por el MCP ---------------- */
 require_once $root . 'class-digitalisimo-ai-dynamic-list.php';

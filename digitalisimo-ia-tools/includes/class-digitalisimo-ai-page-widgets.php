@@ -2116,6 +2116,10 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		if ( is_wp_error( $post ) ) {
 			return $post;
 		}
+		if ( 'configure' !== $action && self::is_global( $post ) ) {
+			// Su plantilla es UNA pieza: con dos, con otra delante o sin ninguna, desaparece de todas las páginas que lo usan.
+			return self::error( 'global', 'Eso es un widget global: es una sola pieza, y aquí sólo se cambian sus ajustes (configure). ' . self::global_words( $post->ID ) . '. Para poner algo más a su lado, agrégalo en cada página; para dejar de usarlo en una, quita su copia ahí. No cambié nada.', 409 );
+		}
 		$lock = self::locked_by( $post->ID );
 		if ( '' !== $lock ) {
 			return self::error( 'locked', $lock . ' tiene abierto ' . self::where( $post ) . ' en el editor ahora: inténtalo cuando lo cierre.', 409 );
@@ -3321,9 +3325,9 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 				$warn[] = $fresh['kept_secrets'];
 			}
 			if ( ! empty( $entry['global'] ) && ! is_wp_error( self::global_template( $entry['global'] ) ) ) {
-				// Sólo si ya nadie lo usa: lo publicado de esta misma página cuenta.
-				if ( self::global_uses( $entry['global'] )[0] ) {
-					$out['nota'] .= ' El widget global se queda: lo usa otra página.';
+				// Sólo si ya nadie lo usa: cuenta lo publicado de esta misma página, y lo que alguien ya puso y no ha publicado.
+				if ( self::global_uses( $entry['global'], true )[0] ) {
+					$out['nota'] .= ' El widget global se queda: ya lo usa otra página, o ésta lo tiene publicado.';
 				} else {
 					wp_trash_post( (int) $entry['global'] );
 					$out['nota'] .= ' El widget global se fue a la papelera.';
@@ -3393,7 +3397,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		if ( $plan['live'] ) {
 			$text .= ' Queda guardado sin publicar: tus visitantes lo verán cuando lo publiques.';
 		}
-		if ( 'elementor_library' === $post->post_type && 'widget' === (string) get_post_meta( $post->ID, '_elementor_template_type', true ) ) {
+		if ( self::is_global( $post ) ) {
 			$text .= ' Es un widget global. ' . self::global_words( $post->ID ) . ( self::global_uses( $post->ID )[0] ? ': cambiará ahí también cuando lo publiques.' : '.' );
 		} elseif ( self::sitewide( $post ) ) {
 			$text .= ' Es parte de todo tu sitio: se verá en todas las páginas que lo usan.';
@@ -3404,7 +3408,10 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		if ( self::self_editing( $post->ID ) ) {
 			$text .= ' Tienes abierto este documento en el editor: recárgalo antes de seguir.';
 		}
-		$card  = array( 'text' => $text, 'undo' => true, 'details' => 'add' === $action || 'configure' === $action ? self::detail_rows( $plan, 'add' === $action ? $plan['changed'] : (array) ( $diff['settings'][ $plan['element'] ] ?? array() ) ) : array() );
+		$card  = array( 'text' => (string) preg_replace( '/ (de|a) el (widget global|contenedor|encabezado|pie|menú)\b/u', ' $1l $2', $text ), 'undo' => true, 'details' => 'add' === $action || 'configure' === $action ? self::detail_rows( $plan, 'add' === $action ? $plan['changed'] : (array) ( $diff['settings'][ $plan['element'] ] ?? array() ) ) : array() );
+		if ( in_array( $action, array( 'remove', 'duplicate' ), true ) && ! empty( $plan['node']['elements'] ) ) {
+			$card['details'] = self::inside_list( $plan['node'], 'remove' === $action ? 'Se va' : 'Se copia' )[0];
+		}
 		$card['details'] = isset( $plan['rows'] ) ? $plan['rows'] : ( isset( $plan['says'] ) ? array() : $card['details'] );
 		$card['undo']    = ! isset( $plan['copy_of'] ) || '' !== $plan['copy_of'];
 		if ( ! empty( $plan['says_code'] ) ) {
@@ -3450,7 +3457,8 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		}
 		if ( 'remove' === $action ) {
 			$n = count( $diff['removed'] ) - 1;
-			return $n > 0 ? 'Se va con ' . ( 1 === $n ? 'la pieza' : 'las ' . self::count_words( $n ) . ' piezas' ) . ' que tiene dentro.' : '';
+			$heavy = $n > 0 ? self::inside_list( $plan['node'], '' )[1] : '';
+			return $n > 0 ? 'Se va con ' . ( 1 === $n ? 'la pieza' : 'las ' . self::count_words( $n ) . ' piezas' ) . ' que tiene dentro (cuáles, en «Ver detalles»).' . ( '' !== $heavy ? ' ' . $heavy : '' ) : '';
 		}
 		if ( 'duplicate' === $action ) {
 			$n = count( $diff['added'] ) - 1;
@@ -3493,7 +3501,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			'restore'   => 'Voy a dejar ' . (string) $entry['where'] . ' con el diseño que tenía antes de regresar a una versión anterior.',
 			'configure' => 'Voy a dejar ' . $piece . ' de ' . (string) $entry['where'] . ' como estaba antes de mi cambio.',
 		);
-		return array( 'text' => ( $says[ (string) ( $entry['action'] ?? '' ) ] ?? 'Voy a dejar ' . (string) $entry['where'] . ' como estaba antes de ese cambio.' ) . ( '' !== (string) ( $plan['kept_secrets'] ?? '' ) ? ' Ojo: ' . $plan['kept_secrets'] : '' ), 'undo' => false ) + ( ! empty( $plan['code_back'] ) ? array( 'final' => 'Al deshacerlo vuelve código que se ejecuta en tu sitio y en el navegador de tus visitantes. Confírmalo sólo si sabes de dónde viene.', 'ack' => true, 'ack_label' => 'Sí, quiero que ese código vuelva.' ) : array( 'server_input' => array( 'plan_seal' => self::seal( $plan ) ) ) );
+		return array( 'text' => ( $says[ (string) ( $entry['action'] ?? '' ) ] ?? 'Voy a dejar ' . (string) $entry['where'] . ' como estaba antes de ese cambio.' ) . ( ! empty( $entry['global'] ) ? self::global_after_undo( (int) $entry['global'], (int) ( $entry['post'] ?? 0 ) ) : '' ) . ( '' !== (string) ( $plan['kept_secrets'] ?? '' ) ? ' Ojo: ' . $plan['kept_secrets'] : '' ), 'undo' => false ) + ( ! empty( $plan['code_back'] ) ? array( 'final' => 'Al deshacerlo vuelve código que se ejecuta en tu sitio y en el navegador de tus visitantes. Confírmalo sólo si sabes de dónde viene.', 'ack' => true, 'ack_label' => 'Sí, quiero que ese código vuelva.' ) : array( 'server_input' => array( 'plan_seal' => self::seal( $plan ) ) ) );
 	}
 
 	/** «Título: «Hola», Columnas: «3»»: cada ajuste que cambia, con su nombre del panel. */

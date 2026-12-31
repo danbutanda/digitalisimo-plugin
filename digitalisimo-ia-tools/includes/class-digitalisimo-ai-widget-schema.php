@@ -332,6 +332,19 @@ final class Digitalisimo_AI_Widget_Schema {
 		$devices = self::devices( $key, $all );
 		if ( $devices ) {
 			$out['devices'] = $devices;
+			// Los topes de una pantalla que no son los de escritorio (el ancho de una columna).
+			foreach ( $devices as $device ) {
+				$other = array();
+				foreach ( array( 'min', 'max' ) as $limit ) {
+					$at = $all[ $key . '_' . $device ][ $limit ] ?? null;
+					if ( is_numeric( $at ) && $at + 0 !== ( $out[ $limit ] ?? null ) ) {
+						$other[ $limit ] = $at + 0;
+					}
+				}
+				if ( $other ) {
+					$out['limits_by_device'][ $device ] = $other;
+				}
+			}
 		}
 		$dynamic = self::dynamic( $control );
 		if ( $dynamic ) {
@@ -949,6 +962,14 @@ final class Digitalisimo_AI_Widget_Schema {
 				}
 				if ( strlen( (string) $value ) > self::MAX_TEXT ) {
 					return $bad( 'el texto es demasiado largo.' );
+				}
+				// El nombre de una letra, y un texto que el control mete en una regla, van tal cual al CSS: uno con «";}» la
+				// cerraba y ponía las suyas en toda la página (o en todo el sitio), sin parecer código.
+				if ( 'font' === $type && (string) $value !== $old && ! preg_match( '/^[\p{L}\p{N} ,._-]{0,200}$/u', (string) $value ) ) {
+					return $bad( 'va el nombre de una letra: sólo letras, números, espacios, comas, puntos y guiones.' );
+				}
+				if ( in_array( $type, array( 'text', 'textarea', 'hidden' ), true ) && ! empty( $control['selectors'] ) && (string) $value !== $old && preg_match( '#[{};<>\\\\]|/\*#', (string) $value ) ) {
+					return $bad( 'ese dato va dentro del estilo de la pieza: sin llaves, punto y coma ni «<».' );
 				}
 				return array( 'value' => (string) $value );
 			case 'number':

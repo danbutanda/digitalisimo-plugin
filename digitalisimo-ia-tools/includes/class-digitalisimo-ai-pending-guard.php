@@ -14,6 +14,8 @@ defined( 'ABSPATH' ) || exit;
  * - Al terminar de guardar (`elementor/document/after_save`) se decide por el DISEÑO, nunca por fechas:
  *   · la página quedó con ese mismo diseño (se publicó justo eso): se borra, como siempre;
  *   · la página sigue con el diseño sobre el que se hizo (sólo cambiaron ajustes): se queda pendiente, igual que estaba;
+ *   · guardó su propia dueña, con el diseño, y el editor le estaba mostrando lo pendiente: lo que no quedó lo descartó ella.
+ *     Al historial, aunque la página siga como antes: si quedara pendiente, la siguiente publicación lo revivía;
  *   · la página quedó con otro diseño: pasa al historial como una revisión más y se le avisa a su dueño, salvo que lo
  *     guardado ya traiga todo lo suyo (abrió el editor con sus cambios, agregó algo más y publicó).
  * - Un guardado que sólo toca los ajustes deja la página más nueva y el constructor ya no ve lo pendiente de otras
@@ -27,6 +29,7 @@ final class Digitalisimo_AI_Pending_Guard {
 	const SETTINGS = '_elementor_page_settings';
 	const DAYS = 14;
 	const TEXT = 'Tenías cambios sin publicar en %s y alguien la guardó desde el editor con otro diseño. No se perdieron: siguen en el historial de la página (en el editor, «Historial» → «Revisiones»), y se pueden recuperar.';
+	const MINE = 'Guardaste %s desde el editor sin los cambios que tenías pendientes. No se perdieron: siguen en el historial de la página (en el editor, «Historial» → «Revisiones»), por si los quieres recuperar.';
 
 	/** @var array<int,array<int,string>> Página => autoguardados que no se borraron en el guardado en curso => el diseño sobre el que se hicieron. */
 	private static $kept = array();
@@ -36,6 +39,8 @@ final class Digitalisimo_AI_Pending_Guard {
 	private static $designs = array();
 	/** @var array<int,array> Y sus piezas (rows()). */
 	private static $rows = array();
+	/** @var array<int,int> Las mismas páginas => el autoguardado de quien guarda, si el editor se lo estaba mostrando. */
+	private static $shown = array();
 	/** @var bool Ya se decidió y ahora sí se borra. */
 	private static $dropping = false;
 	/** @var bool */
@@ -70,6 +75,10 @@ final class Digitalisimo_AI_Pending_Guard {
 		}
 		self::$designs[ (int) $post->ID ] = Digitalisimo_AI_Change_Tool::design_of( $post->ID );
 		self::$rows[ (int) $post->ID ]    = self::rows( $post->ID );
+		$own = isset( $data['elements'] ) ? wp_get_post_autosave( (int) $post->ID, get_current_user_id() ) : null;
+		if ( $own && (string) $own->post_modified_gmt > (string) $post->post_modified_gmt ) {
+			self::$shown[ (int) $post->ID ] = (int) $own->ID;
+		}
 		if ( isset( $data['elements'] ) || ! in_array( (string) $post->post_status, array( 'publish', 'private' ), true ) ) {
 			return;
 		}
@@ -111,14 +120,20 @@ final class Digitalisimo_AI_Pending_Guard {
 		$had  = self::$saving[ $id ];
 		$kept = self::$kept[ $id ] ?? array();
 		$rows = self::$rows[ $id ] ?? array();
-		unset( self::$kept[ $id ], self::$saving[ $id ], self::$designs[ $id ], self::$rows[ $id ] );
+		$seen = self::$shown[ $id ] ?? 0;
+		unset( self::$kept[ $id ], self::$saving[ $id ], self::$designs[ $id ], self::$rows[ $id ], self::$shown[ $id ] );
+		// El constructor borra sólo el más nuevo de todos: el de quien guarda puede seguir ahí.
+		$own = $seen && ! isset( $kept[ $seen ] ) && get_post( $seen ) ? Digitalisimo_AI_Change_Tool::base_of( $seen ) : '';
+		if ( '' !== $own && Digitalisimo_AI_Change_Tool::design_of( $seen ) !== $own ) {
+			$kept[ $seen ] = $own;
+		}
 		$now = $kept ? Digitalisimo_AI_Change_Tool::design_of( $id ) : '';
 		foreach ( $kept as $auto => $base ) {
 			if ( Digitalisimo_AI_Change_Tool::design_of( $auto ) === $now ) {
 				self::$dropping = true;
 				wp_delete_post_revision( $auto );
 				self::$dropping = false;
-			} elseif ( $base !== $now ) {
+			} elseif ( $base !== $now || $auto === $seen ) {
 				self::archive( $id, $auto, ! self::brings( $id, $auto, $rows ) );
 			} else {
 				self::sync( $id, $auto, $had );
@@ -200,7 +215,7 @@ final class Digitalisimo_AI_Pending_Guard {
 		}
 		$user               = (int) $row->post_author;
 		$notes              = self::notes( $user );
-		$notes[ (int) $post_id ] = array( time(), (int) $auto );
+		$notes[ (int) $post_id ] = array( time(), (int) $auto, $user === (int) get_current_user_id() ? 1 : 0 );
 		update_user_meta( $user, self::key(), array_slice( $notes, -20, null, true ) );
 	}
 
@@ -217,7 +232,7 @@ final class Digitalisimo_AI_Pending_Guard {
 	/** Lo que hay que decirle a esta persona de esa página: la frase y la revisión, o null. */
 	public static function told( $post_id ) {
 		$row = function_exists( 'get_user_meta' ) ? ( self::notes( get_current_user_id() )[ (int) $post_id ] ?? null ) : null;
-		return $row && get_post( (int) $row[1] ) ? array( 'texto' => sprintf( self::TEXT, 'esta página' ), 'revision_id' => (int) $row[1], 'cuando' => (int) $row[0] ) : null;
+		return $row && get_post( (int) $row[1] ) ? array( 'texto' => sprintf( empty( $row[2] ) ? self::TEXT : self::MINE, 'esta página' ), 'mio' => ! empty( $row[2] ), 'revision_id' => (int) $row[1], 'cuando' => (int) $row[0] ) : null;
 	}
 
 	/** Se recuperó esa revisión: no se avisa más. */
@@ -243,7 +258,7 @@ final class Digitalisimo_AI_Pending_Guard {
 		foreach ( array_keys( self::notes( get_current_user_id() ) ) as $id ) {
 			$told = self::told( $id );
 			if ( $told ) {
-				Digitalisimo_Notices::show( Digitalisimo_Notices::site( 'ia-archivado-' . (int) $id ), 'warning', '<p>' . esc_html( sprintf( self::TEXT, '«' . get_the_title( (int) $id ) . '»' ) ) . '</p>', array( 'hash' => (string) $told['cuando'] ) );
+				Digitalisimo_Notices::show( Digitalisimo_Notices::site( 'ia-archivado-' . (int) $id ), 'warning', '<p>' . esc_html( sprintf( $told['mio'] ? self::MINE : self::TEXT, '«' . get_the_title( (int) $id ) . '»' ) ) . '</p>', array( 'hash' => (string) $told['cuando'] ) );
 			}
 		}
 	}

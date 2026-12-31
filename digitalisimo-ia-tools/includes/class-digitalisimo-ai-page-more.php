@@ -30,14 +30,23 @@ trait Digitalisimo_AI_Page_More {
 		return array( 'post' => $post, 'node' => self::loaded( array( $node ) )[0] );
 	}
 
-	/** En qué páginas está enlazado: [ cuántas, sus nombres ]. */
-	private static function global_uses( $id ) {
+	/**
+	 * En qué páginas está enlazado: [ cuántas, sus nombres ].
+	 *
+	 * @param bool $pending También donde alguien ya lo puso y todavía no lo publica (su autoguardado).
+	 * @param int  $but     Sin contar esta página.
+	 */
+	private static function global_uses( $id, $pending = false, $but = 0 ) {
 		$db = $GLOBALS['wpdb'] ?? null;
 		if ( ! is_object( $db ) || ! method_exists( $db, 'get_results' ) || ! method_exists( $db, 'esc_like' ) ) {
 			return array( 0, array() );
 		}
 		$id   = (int) $id;
 		$want = array_map( function ( $n ) use ( $db ) { return '%' . $db->esc_like( $n ) . '%'; }, array( '"templateID":' . $id . ',', '"templateID":' . $id . '}', '"templateID":"' . $id . '"' ) );
+		if ( $pending ) {
+			$rows = (array) $db->get_results( $db->prepare( "SELECT DISTINCT o.ID, o.post_title FROM {$db->postmeta} m INNER JOIN {$db->posts} p ON p.ID = m.post_id INNER JOIN {$db->posts} o ON o.ID = IF( p.post_type = 'revision', p.post_parent, p.ID ) WHERE m.meta_key = '_elementor_data' AND ( ( p.post_type = 'revision' AND p.post_name LIKE '%%-autosave-v1' ) OR ( p.post_type <> 'revision' AND p.post_status NOT IN ( 'trash', 'auto-draft', 'inherit' ) ) ) AND o.post_status NOT IN ( 'trash', 'auto-draft' ) AND o.ID <> %d AND ( m.meta_value LIKE %s OR m.meta_value LIKE %s OR m.meta_value LIKE %s ) LIMIT 2000", array_merge( array( (int) $but ), $want ) ) ); // phpcs:ignore WordPress.DB
+			return array( count( $rows ), array_map( function ( $row ) { return '«' . self::clip( (string) $row->post_title, 50 ) . '»'; }, array_slice( $rows, 0, 3 ) ) );
+		}
 		$rows = (array) $db->get_results( $db->prepare( "SELECT DISTINCT p.ID, p.post_title FROM {$db->postmeta} m INNER JOIN {$db->posts} p ON p.ID = m.post_id WHERE m.meta_key = '_elementor_data' AND p.post_type <> 'revision' AND p.post_status NOT IN ( 'trash', 'auto-draft', 'inherit' ) AND ( m.meta_value LIKE %s OR m.meta_value LIKE %s OR m.meta_value LIKE %s ) LIMIT 2000", $want ) ); // phpcs:ignore WordPress.DB
 		return array( count( $rows ), array_map( function ( $row ) { return '«' . self::clip( (string) $row->post_title, 50 ) . '»'; }, array_slice( $rows, 0, 3 ) ) );
 	}
@@ -46,6 +55,48 @@ trait Digitalisimo_AI_Page_More {
 	private static function global_words( $id ) {
 		list( $n, $names ) = self::global_uses( $id );
 		return $n ? 'Lo ' . ( 1 === $n ? 'usa ' : 'usan ' ) . self::count_words( $n, 'página o plantilla', 'páginas o plantillas' ) . ' (' . ( $n > count( $names ) ? implode( ', ', $names ) . '…' : self::join( $names ) ) . ')' : 'Todavía no lo usa ninguna página';
+	}
+
+	/** ¿Es la plantilla de un widget global? */
+	private static function is_global( $post ) {
+		return is_object( $post ) && 'elementor_library' === $post->post_type && 'widget' === (string) get_post_meta( $post->ID, '_elementor_template_type', true );
+	}
+
+	/** Qué pasa con la plantilla al deshacer `save_global`: se dice antes, en la tarjeta. */
+	private static function global_after_undo( $id, $page ) {
+		if ( is_wp_error( self::global_template( $id ) ) ) {
+			return '';
+		}
+		list( $n, $names ) = self::global_uses( $id, true, $page );
+		return ' El widget global «' . self::clip( (string) get_the_title( $id ), 60 ) . '» ' . ( $n ? 'se queda: lo ' . ( 1 === $n ? 'usa ' : 'usan ' ) . self::count_words( $n, 'página o plantilla', 'páginas o plantillas' ) . ' (' . ( $n > count( $names ) ? implode( ', ', $names ) . '…' : self::join( $names ) ) . '), publicada o con el cambio sin publicar.' : 'se va a la papelera: no lo usa ninguna otra página.' );
+	}
+
+	/** Lo que lleva dentro una caja que se quita o se copia: una fila por pieza, y lo delicado por su nombre. @return array{0:array[],1:string} */
+	private static function inside_list( array $node, $label ) {
+		$rows  = array();
+		$heavy = array();
+		self::walk(
+			(array) ( $node['elements'] ?? array() ),
+			function ( array $el ) use ( &$rows, &$heavy, $label ) {
+				$rows[] = array( $label, self::name_of( $el ) );
+				$type   = (string) ( $el['widgetType'] ?? '' );
+				$set    = is_array( $el['settings'] ?? null ) ? $el['settings'] : array();
+				if ( in_array( $type, array( 'form', 'digitalisimo-form' ), true ) ) {
+					$heavy[] = 'el formulario «' . self::clip( (string) ( $set['form_name'] ?? '' ) ?: 'sin nombre', 40 ) . '»';
+				} elseif ( in_array( $type, self::GLOBALS, true ) ) {
+					$heavy[] = 'una copia del widget global «' . self::clip( (string) get_the_title( (int) ( $el['templateID'] ?? 0 ) ), 40 ) . '»';
+				} elseif ( Digitalisimo_AI_Content_Parts::runs( $set ) ) {
+					$heavy[] = 'código que corre (' . self::name_of( $el ) . ')';
+				}
+			}
+		);
+		$total = count( $rows );
+		$rows  = array_slice( $rows, 0, 100 );
+		if ( $total > 100 ) {
+			$rows[] = array( 'Y además', self::count_words( $total - 100, 'pieza más', 'piezas más' ) );
+		}
+		$more = count( $heavy ) - 8;
+		return array( $rows, $heavy ? 'Entre ' . ( 1 === $total ? 'ello' : 'ellas' ) . ', ' . self::join( array_merge( array_slice( $heavy, 0, 8 ), $more > 0 ? array( $more . ' más de ese tipo' ) : array() ) ) . '.' : '' );
 	}
 
 	private static function globals_list() {
@@ -122,7 +173,7 @@ trait Digitalisimo_AI_Page_More {
 		if ( ! self::widget( 'global' ) && ! self::widget( 'digitalisimo-global' ) ) {
 			return self::error( 'off', 'Este sitio no tiene encendidos los widgets globales.', 409 );
 		}
-		if ( 'elementor_library' === $plan['post']->post_type && 'widget' === (string) get_post_meta( $plan['post']->ID, '_elementor_template_type', true ) ) {
+		if ( self::is_global( $plan['post'] ) ) {
 			return self::error( 'global', 'Eso ya es un widget global. No cambié nada.' );
 		}
 		if ( ! current_user_can( 'publish_posts' ) ) {

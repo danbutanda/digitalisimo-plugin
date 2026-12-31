@@ -91,6 +91,24 @@ abstract class Digitalisimo_AI_Builder_Tool extends Digitalisimo_AI_Sealed_Tool 
 		return class_exists( '\Elementor\Plugin' ) && is_object( \Elementor\Plugin::$instance ) ? \Elementor\Plugin::$instance : null;
 	}
 
+	protected static function kit_id() {
+		$plugin = self::plugin();
+		return $plugin && isset( $plugin->kits_manager ) ? (int) $plugin->kits_manager->get_active_id() : 0;
+	}
+
+	/**
+	 * Cómo quedaría ese dato al guardarlo esta persona, sin guardarlo: a quien no tiene `unfiltered_html` WordPress y el
+	 * constructor se lo limpian, también cuando se escribe directo la meta. Se pregunta antes de escribir, por TODO lo que se
+	 * va a escribir: lo que ya estaba y puso otra persona se dañaría igual.
+	 */
+	protected static function washed( $value, $key, $type ) {
+		if ( current_user_can( 'unfiltered_html' ) ) {
+			return $value;
+		}
+		$value = map_deep( $value, function ( $v ) { return is_string( $v ) ? wp_kses_post( $v ) : $v; } );
+		return function_exists( 'sanitize_meta' ) ? sanitize_meta( $key, $value, 'post', $type ) : $value;
+	}
+
 	protected static function no_builder() {
 		return self::error( 'no_builder', 'El constructor de páginas no está activo en este sitio.', 503 );
 	}
@@ -101,19 +119,21 @@ abstract class Digitalisimo_AI_Builder_Tool extends Digitalisimo_AI_Sealed_Tool 
 
 	/**
 	 * Las páginas, entradas y plantillas cuyo diseño guardado lleva alguno de esos textos (como están en su JSON), sin
-	 * revisiones ni papelera.
+	 * revisiones ni papelera. El diseño general (el kit) no es una página: lo que usa él se dice aparte.
 	 *
-	 * @param string[] $needles
+	 * @param string[]        $needles
+	 * @param string|string[] $meta
 	 * @return array{count:int,names:string[]}
 	 */
 	protected static function uses( array $needles, $meta = '_elementor_data' ) {
+		$metas   = (array) $meta;
 		$db      = $GLOBALS['wpdb'] ?? null;
 		$needles = array_values( array_filter( array_unique( array_map( 'strval', $needles ) ), 'strlen' ) );
 		if ( ! $needles || ! is_object( $db ) || ! method_exists( $db, 'get_results' ) || ! method_exists( $db, 'esc_like' ) ) {
 			return array( 'count' => 0, 'names' => array() );
 		}
 		$likes = array_map( function ( $n ) use ( $db ) { return '%' . $db->esc_like( $n ) . '%'; }, $needles );
-		$rows  = (array) $db->get_results( $db->prepare( "SELECT DISTINCT p.ID, p.post_title FROM {$db->postmeta} m INNER JOIN {$db->posts} p ON p.ID = m.post_id WHERE m.meta_key = %s AND p.post_type <> 'revision' AND p.post_status NOT IN ( 'trash', 'auto-draft', 'inherit' ) AND ( " . implode( ' OR ', array_fill( 0, count( $likes ), 'm.meta_value LIKE %s' ) ) . ' ) ORDER BY p.post_modified DESC LIMIT 2000', array_merge( array( $meta ), $likes ) ) ); // phpcs:ignore WordPress.DB
+		$rows  = (array) $db->get_results( $db->prepare( "SELECT DISTINCT p.ID, p.post_title FROM {$db->postmeta} m INNER JOIN {$db->posts} p ON p.ID = m.post_id WHERE m.meta_key IN ( " . implode( ', ', array_fill( 0, count( $metas ), '%s' ) ) . " ) AND p.ID <> %d AND p.post_type <> 'revision' AND p.post_status NOT IN ( 'trash', 'auto-draft', 'inherit' ) AND ( " . implode( ' OR ', array_fill( 0, count( $likes ), 'm.meta_value LIKE %s' ) ) . ' ) ORDER BY p.post_modified DESC LIMIT 2000', array_merge( $metas, array( self::kit_id() ), $likes ) ) ); // phpcs:ignore WordPress.DB
 		return array( 'count' => count( $rows ), 'names' => array_map( function ( $row ) { return '' !== trim( (string) $row->post_title ) ? self::clip( $row->post_title, 50 ) : 'sin título'; }, array_slice( $rows, 0, 3 ) ) );
 	}
 
@@ -149,6 +169,9 @@ abstract class Digitalisimo_AI_Builder_Tool extends Digitalisimo_AI_Sealed_Tool 
 	/** Qué es ese código, en llano. */
 	protected static function code_kind( $code ) {
 		$has = array();
+		if ( ! preg_match( '#<script\b#i', $code ) && Digitalisimo_AI_Content_Parts::runs( (string) preg_replace( '#<(style|link|meta|iframe)\b[^>]*>#i', '', $code ) ) ) {
+			$has[] = 'un programa (JavaScript) dentro de una etiqueta'; // Un onerror, un onclick, un enlace javascript:.
+		}
 		if ( preg_match( '#<script\b#i', $code ) ) {
 			$has[] = preg_match( '#<script\b[^>]*application/ld\+json#i', $code ) && ! preg_match( '#<script\b(?![^>]*application/ld\+json)#i', $code ) ? 'datos para buscadores' : 'un programa (JavaScript)';
 		}
@@ -172,13 +195,30 @@ abstract class Digitalisimo_AI_Builder_Tool extends Digitalisimo_AI_Sealed_Tool 
 
 	const CODE_ACK = 'Sí, lo pedí yo y sé de dónde viene ese código.';
 
-	/** El código entero, para «Ver detalles»: por líneas, con las claves tapadas. @return array[] */
-	protected static function code_rows( $label, $code, $max = 60000 ) {
+	/** Hasta aquí se ve entero un código en la tarjeta: uno nuevo más largo no se admite. */
+	const CODE_MAX = 60000;
+
+	/**
+	 * El código entero, para «Ver detalles», con las claves tapadas. Uno que ya estaba y no cabe se ve por el principio y por
+	 * el final, y la tarjeta dice cuánto falta en medio: nunca se corta sin decirlo. @return array[]
+	 */
+	protected static function code_rows( $label, $code, $max = 64000 ) {
 		$code = Digitalisimo_AI_Content_Secrets::text( (string) $code );
 		if ( '' === trim( $code ) ) {
 			return array( array( $label, 'vacío' ) );
 		}
-		return array( array( $label, Digitalisimo_AI_Assistant_Tools::clip( $code, $max ) ) );
+		$size = function_exists( 'mb_strlen' ) ? mb_strlen( $code, 'UTF-8' ) : strlen( $code );
+		if ( $size <= $max ) {
+			return array( array( $label, $code ) );
+		}
+		$cut  = function ( $from, $n ) use ( $code ) { return function_exists( 'mb_substr' ) ? mb_substr( $code, $from, $n, 'UTF-8' ) : substr( $code, $from, $n ); };
+		$half = (int) ( $max / 2 );
+		return array( array( $label . ' (el principio)', $cut( 0, $half ) ), array( 'Falta en medio', number_format( $size - 2 * $half ) . ' letras que no caben aquí: están completas en su pantalla del escritorio' ), array( $label . ' (el final)', $cut( $size - $half, $half ) ) );
+	}
+
+	/** ¿No cabe entero en la tarjeta? Dicho donde se lee antes de decir que sí. */
+	protected static function long_words( $code ) {
+		return strlen( (string) $code ) > 64000 && 1 < count( self::code_rows( '', $code ) ) ? ' Es muy largo y aquí no cabe entero: en «Ver detalles» están el principio y el final, y cuánto falta.' : '';
 	}
 
 	/** Un número de entrada, o su título exacto entre las de ese tipo. @return object|WP_Error La entrada. */

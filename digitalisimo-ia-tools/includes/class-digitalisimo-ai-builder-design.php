@@ -44,6 +44,12 @@ final class Digitalisimo_AI_Builder_Design extends Digitalisimo_AI_Builder_Tool 
 		'/^post_(title|status|name|excerpt|featured_image|password)$|^menu_order$|^comment_status$/' => 'El título, el estado, la dirección y lo demás de la entrada van con digitalisimo-ia/post-manage.',
 		'/^viewport_(md|lg)$/'         => 'Ese dato lo calcula el constructor: cambia viewport_mobile o viewport_tablet.',
 	);
+	/** Textos que el constructor mete tal cual en el CSS de todo el sitio, y lo que admiten: nada que cierre una regla. */
+	const IN_CSS   = array(
+		'page_title_selector'         => '/^[\p{L}\p{N}\s.#,>+~:*_-]{0,300}$/u',
+		'stretched_section_container' => '/^[\p{L}\p{N}\s.#,>+~:*_-]{0,300}$/u',
+		'default_generic_fonts'       => '/^[\p{L}\p{N} ,._-]{0,200}$/u',
+	);
 	const SCREENS  = array( 'mobile' => 'celular', 'mobile_extra' => 'celular grande', 'tablet' => 'tableta', 'tablet_extra' => 'tableta grande', 'laptop' => 'portátil', 'widescreen' => 'pantalla grande' );
 	const WIDTHS   = array( 'mobile' => 767, 'mobile_extra' => 880, 'tablet' => 1024, 'tablet_extra' => 1200, 'laptop' => 1366, 'widescreen' => 2400 );
 	const TABS     = array(
@@ -210,12 +216,12 @@ final class Digitalisimo_AI_Builder_Design extends Digitalisimo_AI_Builder_Tool 
 		$out = array( 'colores' => array(), 'tipografias' => array() );
 		foreach ( array( 'system_colors', 'custom_colors' ) as $list ) {
 			foreach ( (array) ( $values[ $list ] ?? array() ) as $row ) {
-				$out['colores'][] = array( 'lista' => $list, '_id' => (string) ( $row['_id'] ?? '' ), 'title' => (string) ( $row['title'] ?? '' ), 'color' => (string) ( $row['color'] ?? '' ), 'paginas' => self::global_uses( $list, $row )['count'] );
+				$out['colores'][] = array( 'lista' => $list, '_id' => (string) ( $row['_id'] ?? '' ), 'title' => (string) ( $row['title'] ?? '' ), 'color' => (string) ( $row['color'] ?? '' ), 'paginas' => self::global_uses( $list, $row )['count'] ) + ( self::kit_follows( $list, $row ) ? array( 'en_el_diseno_general' => count( self::kit_follows( $list, $row ) ) ) : array() );
 			}
 		}
 		foreach ( array( 'system_typography', 'custom_typography' ) as $list ) {
 			foreach ( (array) ( $values[ $list ] ?? array() ) as $row ) {
-				$out['tipografias'][] = array( 'lista' => $list, '_id' => (string) ( $row['_id'] ?? '' ), 'title' => (string) ( $row['title'] ?? '' ), 'letra' => trim( ( $row['typography_font_family'] ?? '' ) . ' ' . ( $row['typography_font_weight'] ?? '' ) ), 'paginas' => self::global_uses( $list, $row )['count'] );
+				$out['tipografias'][] = array( 'lista' => $list, '_id' => (string) ( $row['_id'] ?? '' ), 'title' => (string) ( $row['title'] ?? '' ), 'letra' => trim( ( $row['typography_font_family'] ?? '' ) . ' ' . ( $row['typography_font_weight'] ?? '' ) ), 'paginas' => self::global_uses( $list, $row )['count'] ) + ( self::kit_follows( $list, $row ) ? array( 'en_el_diseno_general' => count( self::kit_follows( $list, $row ) ) ) : array() );
 			}
 		}
 		$out['colores']     = array_slice( $out['colores'], 0, 60 );
@@ -230,7 +236,7 @@ final class Digitalisimo_AI_Builder_Design extends Digitalisimo_AI_Builder_Tool 
 		if ( current_user_can( 'manage_options' ) ) {
 			$out['mantenimiento'] = self::maintenance_now();
 		}
-		$out['nota'] = 'paginas: cuántas páginas y plantillas lo usan a propósito; los colores y letras del sistema (primary, secondary, text, accent) los toman además de fábrica muchas piezas. cambiados: los ajustes que este sitio ya tiene puestos. El detalle, con get y tab, section, control o search.';
+		$out['nota'] = 'paginas: cuántas páginas y plantillas lo usan a propósito; en_el_diseno_general: cuántos ajustes de todo el sitio (botones, títulos, enlaces…) lo siguen; los colores y letras del sistema (primary, secondary, text, accent) los toman además de fábrica muchas piezas. cambiados: los ajustes que este sitio ya tiene puestos. El detalle, con get y tab, section, control o search.';
 		return $out;
 	}
 
@@ -246,10 +252,34 @@ final class Digitalisimo_AI_Builder_Design extends Digitalisimo_AI_Builder_Tool 
 		return $out;
 	}
 
-	/** Quién usa a propósito un color o una tipografía global (en páginas y plantillas). */
+	/** Quién usa a propósito un color o una tipografía global: páginas y plantillas, en sus piezas o en sus ajustes. */
 	private static function global_uses( $list, array $row ) {
 		$id = (string) ( $row['_id'] ?? '' );
-		return preg_match( '/^[A-Za-z0-9_-]+$/', $id ) ? self::uses( array( ( false !== strpos( $list, 'color' ) ? 'colors' : 'typography' ) . '?id=' . $id . '"' ) ) : array( 'count' => 0, 'names' => array() );
+		return preg_match( '/^[A-Za-z0-9_-]+$/', $id ) ? self::uses( array( ( false !== strpos( $list, 'color' ) ? 'colors' : 'typography' ) . '?id=' . $id . '"' ), array( '_elementor_data', self::META ) ) : array( 'count' => 0, 'names' => array() );
+	}
+
+	/** Los ajustes del propio diseño general que siguen a ese color o tipografía (los botones, los títulos…). @return string[] */
+	private static function kit_follows( $list, array $row ) {
+		$end = ( false !== strpos( $list, 'color' ) ? 'colors' : 'typography' ) . '?id=' . (string) ( $row['_id'] ?? '' );
+		$out = array();
+		foreach ( (array) ( self::stored( self::kit_id() )['__globals__'] ?? array() ) as $key => $ref ) {
+			if ( is_string( $ref ) && $end === substr( $ref, -strlen( $end ) ) ) {
+				$out[] = (string) $key;
+			}
+		}
+		return $out;
+	}
+
+	/** «lo usa el diseño general de todo tu sitio (Fondo de Botones) y lo usan dos páginas (…)». */
+	private static function all_uses_words( $list, array $row, $it ) {
+		$uses = self::global_uses( $list, $row );
+		$keys = self::kit_follows( $list, $row );
+		if ( ! $keys ) {
+			return self::uses_words( $uses, $it );
+		}
+		$controls = self::controls( self::doc() );
+		$names    = array_map( function ( $key ) use ( $controls ) { return self::label_of( $key, $controls ); }, array_slice( $keys, 0, 4 ) );
+		return $it . ' usa el diseño general de todo tu sitio (' . self::join( array_merge( $names, count( $keys ) > 4 ? array( ( count( $keys ) - 4 ) . ' ajustes más' ) : array() ) ) . ')' . ( $uses['count'] ? ' y ' . self::uses_words( $uses, $it ) : '' );
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -281,6 +311,12 @@ final class Digitalisimo_AI_Builder_Design extends Digitalisimo_AI_Builder_Tool 
 				if ( preg_match( $pattern, (string) $key ) ) {
 					return self::error( 'elsewhere', $where . ' No cambié nada.' );
 				}
+			}
+			if ( isset( self::IN_CSS[ (string) $key ] ) && null !== $wanted[ $key ] && ( ! is_scalar( $wanted[ $key ] ) || ! preg_match( self::IN_CSS[ (string) $key ], (string) $wanted[ $key ] ) ) ) {
+				return self::error( 'invalid_settings', '«' . $key . '» lleva sólo ' . ( 'default_generic_fonts' === (string) $key ? 'nombres de letras separados por comas (sans-serif)' : 'un selector sencillo (h1.entry-title)' ) . ', sin llaves, comillas ni punto y coma. No cambié nada.' );
+			}
+			if ( 'active_breakpoints' === (string) $key && array() === $wanted[ $key ] ) {
+				$wanted[ $key ] = null; // Ninguna es como de fábrica: celular y tableta.
 			}
 			if ( 'custom_css' === (string) $key && ! current_user_can( 'unfiltered_html' ) ) {
 				return self::forbidden( 'Tu usuario no puede poner código (CSS) en el sitio. Pídeselo a quien lo administra.' );
@@ -330,9 +366,13 @@ final class Digitalisimo_AI_Builder_Design extends Digitalisimo_AI_Builder_Tool 
 			// WordPress 7.2 cambia el orden de los atributos al limpiar: eso no es perder nada.
 			$tidy = function ( $v ) { return is_string( $v ) ? Digitalisimo_AI_Assistant_Tools::sort_attributes( $v ) : $v; };
 			foreach ( $changed as $key ) {
-				$new = $checked['settings'][ $key ] ?? null;
-				if ( self::hash( map_deep( $new, function ( $v ) use ( $tidy ) { return is_string( $v ) ? $tidy( wp_kses_post( $v ) ) : $v; } ) ) !== self::hash( map_deep( $new, $tidy ) ) ) {
+				$new  = $checked['settings'][ $key ] ?? null;
+				$kept = self::washed( array( $key => $new ), self::META, (string) $doc->get_post()->post_type )[ $key ] ?? null;
+				if ( self::hash( map_deep( $kept, $tidy ) ) !== self::hash( map_deep( $new, $tidy ) ) ) {
 					return self::forbidden( 'Tu usuario no puede guardar código ni caracteres especiales en «' . self::label_of( $key, $controls ) . '». Pídeselo a quien administra el sitio.' );
+				}
+				if ( array_key_exists( $key, $checked['settings'] ) ) {
+					$checked['settings'][ $key ] = $kept; // Como va a quedar: se compara con lo que se lea después.
 				}
 			}
 		}
@@ -344,6 +384,10 @@ final class Digitalisimo_AI_Builder_Design extends Digitalisimo_AI_Builder_Tool 
 			} else {
 				unset( $target[ $key ] );
 			}
+		}
+		$dirty = self::scrubbed( $id, $target, $controls );
+		if ( is_wp_error( $dirty ) ) {
+			return $dirty;
 		}
 		$others = self::others_pending( $id );
 		return array(
@@ -363,6 +407,28 @@ final class Digitalisimo_AI_Builder_Design extends Digitalisimo_AI_Builder_Tool 
 			'others'   => $others,
 			'draft'    => $kit ? self::kit_draft( $id ) : '',
 		);
+	}
+
+	/**
+	 * Todo lo que se va a escribir, tal como quedaría: si a esta persona el sitio le cambia algo que ya estaba (el CSS que puso
+	 * quien administra), no se escribe nada. También lo de antes, que hay que poder regresar.
+	 *
+	 * @return true|WP_Error
+	 */
+	private static function scrubbed( $id, array $target, array $controls ) {
+		if ( current_user_can( 'unfiltered_html' ) ) {
+			return true;
+		}
+		$type = (string) get_post( $id )->post_type;
+		foreach ( array( $target, self::stored( $id ) ) as $set ) {
+			$kept = self::washed( $set, self::META, $type );
+			foreach ( $set as $key => $value ) {
+				if ( self::hash( $value ) !== self::hash( $kept[ $key ] ?? null ) ) {
+					return self::forbidden( 'Tu usuario no tiene permiso de HTML libre, y al guardar desde él el sitio cambiaría algo que ya estaba: «' . self::label_of( (string) $key, $controls ) . '». No cambié nada. Pídeselo a quien administra el sitio.' );
+				}
+			}
+		}
+		return true;
 	}
 
 	/** ¿Alguien dejó cambios sin publicar en los ajustes generales, en el editor? Su nombre, o ''. */
@@ -782,7 +848,9 @@ final class Digitalisimo_AI_Builder_Design extends Digitalisimo_AI_Builder_Tool 
 		if ( empty( $entry['pending'] ) && ( self::hash( array_intersect_key( $now, array_flip( $keys ) ) ) !== (string) $entry['now'] || ( in_array( 'template', $keys, true ) && self::template_of( $id ) !== $entry['template_now'] ) ) ) {
 			return $late;
 		}
-		return array( 'id' => $id, 'target' => self::in_order( array_diff_key( $now, array_flip( $keys ) ) + (array) $entry['was'], (array) $entry['order'] ), 'state' => self::hash( $now ) );
+		$target = self::in_order( array_diff_key( $now, array_flip( $keys ) ) + (array) $entry['was'], (array) $entry['order'] );
+		$dirty  = self::scrubbed( $id, $target, self::controls( $doc ) );
+		return is_wp_error( $dirty ) ? $dirty : array( 'id' => $id, 'target' => $target, 'state' => self::hash( $now ) );
 	}
 
 	protected static function apply_undo( array $plan ) {
@@ -824,6 +892,10 @@ final class Digitalisimo_AI_Builder_Design extends Digitalisimo_AI_Builder_Tool 
 
 	public static function uses_of( array $needles, $meta = '_elementor_data' ) {
 		return self::uses( $needles, $meta );
+	}
+
+	public static function listed( array $items ) {
+		return self::join( $items );
 	}
 
 	public static function say_uses( array $uses, $it = 'lo' ) {
@@ -887,8 +959,9 @@ final class Digitalisimo_AI_Builder_Design extends Digitalisimo_AI_Builder_Tool 
 		$used  = false;
 		foreach ( array_diff_key( $a, $b ) as $row ) {
 			$uses   = self::global_uses( $list, $row );
-			$used   = $used || $uses['count'] > 0;
-			$text[] = 'se quita ' . $what . ' «' . self::clip( $row['title'] ?? '', 40 ) . '» (' . self::uses_words( $uses, $it ) . ( $uses['count'] ? ', que ' . ( 1 === $uses['count'] ? 'quedará' : 'quedarán' ) . ' sin ' . ( $color ? 'él' : 'ella' ) : '' ) . ')';
+			$kit    = self::kit_follows( $list, $row );
+			$used   = $used || $uses['count'] > 0 || $kit;
+			$text[] = 'se quita ' . $what . ' «' . self::clip( $row['title'] ?? '', 40 ) . '» (' . self::all_uses_words( $list, $row, $it ) . ( $uses['count'] || $kit ? ', que ' . ( 1 === $uses['count'] + count( $kit ) ? 'quedará' : 'quedarán' ) . ' sin ' . ( $color ? 'él' : 'ella' ) : '' ) . ')';
 			$rows[] = array( self::ucfirst( $what ) . ' «' . self::clip( $row['title'] ?? '', 40 ) . '»', 'se quita' );
 		}
 		foreach ( array_diff_key( $b, $a ) as $row ) {
@@ -900,8 +973,7 @@ final class Digitalisimo_AI_Builder_Design extends Digitalisimo_AI_Builder_Tool 
 				continue;
 			}
 			$name   = self::clip( $a[ $id ]['title'] ?? $id, 40 );
-			$uses   = self::global_uses( $list, $row );
-			$text[] = $what . ' «' . $name . '»: ' . self::row_words( $a[ $id ], $row ) . ' (' . self::uses_words( $uses, $it ) . ( 0 === strpos( $list, 'system_' ) ? ', además de las piezas que ' . $it . ' toman de fábrica' : '' ) . ')';
+			$text[] = $what . ' «' . $name . '»: ' . self::row_words( $a[ $id ], $row ) . ' (' . self::all_uses_words( $list, $row, $it ) . ( 0 === strpos( $list, 'system_' ) ? ', además de las piezas que ' . $it . ' toman de fábrica' : '' ) . ')';
 			$rows[] = array( self::ucfirst( $what ) . ' «' . $name . '»', self::row_words( $a[ $id ], $row ) );
 		}
 		if ( ! $text ) {
@@ -992,12 +1064,12 @@ final class Digitalisimo_AI_Builder_Design extends Digitalisimo_AI_Builder_Tool 
 		$css  = in_array( 'custom_css', $plan['changed'], true );
 		if ( $css || $plan['sensitive'] ) {
 			$code          = $css ? (string) ( $plan['after']['custom_css'] ?? '' ) : '';
-			$card['final'] = ( $css ? 'Es código (CSS): cambia cómo se ve ' . ( $plan['kit'] ? 'todo tu sitio' : 'esa página' ) . ' en el equipo de cada visitante.' . self::hosts_words( $code ) : 'Lleva algo que se ejecuta o manda datos a otro lado.' ) . ' Confírmalo sólo si lo pediste tú y sabes de dónde viene.';
+			$card['final'] = ( $css ? 'Es código (CSS): cambia cómo se ve ' . ( $plan['kit'] ? 'todo tu sitio' : 'esa página' ) . ' en el equipo de cada visitante.' . self::hosts_words( $code ) . self::long_words( $code ) . self::long_words( (string) ( $plan['before']['custom_css'] ?? '' ) ) : 'Lleva algo que se ejecuta o manda datos a otro lado.' ) . ' Confírmalo sólo si lo pediste tú y sabes de dónde viene.';
 			$card['ack']   = true;
 			$card['ack_label'] = self::CODE_ACK;
 		} elseif ( $used || '' !== $plan['draft'] ) {
 			$card['ack']       = true;
-			$card['ack_label'] = $used ? 'Sí, quiero quitarlo aunque haya páginas que lo usan.' : 'Sí, aunque esos cambios sin publicar pasen al historial.';
+			$card['ack_label'] = $used ? 'Sí, quiero quitarlo aunque se use.' : 'Sí, aunque esos cambios sin publicar pasen al historial.';
 		}
 		return $card;
 	}
@@ -1043,7 +1115,7 @@ final class Digitalisimo_AI_Builder_Design extends Digitalisimo_AI_Builder_Tool 
 		$card     = array( 'text' => 'Voy a dejar ' . ( ! empty( $entry['kit'] ) ? 'el diseño general de tu sitio' : 'los ajustes de la página «' . (string) $entry['title'] . '»' ) . ' como estaba' . ( ! empty( $entry['kit'] ) ? '' : 'n' ) . ' antes de mi cambio: ' . self::join( array_slice( $names, 0, 8 ) ) . ( count( $names ) > 8 ? ' y ' . ( count( $names ) - 8 ) . ' más' : '' ) . '.' . ( ! empty( $entry['kit'] ) ? ' Se verá en todo tu sitio.' : '' ), 'undo' => false );
 		if ( ! empty( $entry['code'] ) && '' !== trim( (string) ( $entry['was']['custom_css'] ?? '' ) ) ) {
 			$css     = (string) $entry['was']['custom_css'];
-			$card   += array( 'details' => self::code_rows( 'CSS que regresa', $css ), 'final' => 'Regresa código (CSS) que corre en el equipo de cada visitante.' . self::hosts_words( $css ), 'ack' => true, 'ack_label' => self::CODE_ACK );
+			$card   += array( 'details' => self::code_rows( 'CSS que regresa', $css ), 'final' => 'Regresa código (CSS) que corre en el equipo de cada visitante.' . self::hosts_words( $css ) . self::long_words( $css ), 'ack' => true, 'ack_label' => self::CODE_ACK );
 		}
 		return $card;
 	}

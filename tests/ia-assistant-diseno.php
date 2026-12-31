@@ -9,6 +9,9 @@
  *   D5  CSS: casilla al ponerlo y al regresarlo, y permiso; D6 la tarjeta sellada, y si el sitio no deja guardar, se regresa;
  *   D7  mantenimiento; D8 código propio: qué es, dónde corre, a qué sitios llama, claves, partes y deshacer;
  *   D9  fuentes por su contenido, no por su nombre; D10 un .zip de íconos entrada por entrada; D11 soltar una fuente en el chat;
+ *   D15 quien no tiene `unfiltered_html`: ninguna escritura daña lo que ya estaba (se hace entera o se niega antes);
+ *   D16 quién usa de verdad un color, una letra o una variable; D17 nada que se meta al CSS sin parecer código; D18 lo que la
+ *   tarjeta no puede callar (código largo, páginas que se llaman igual, un cambio a medias);
  *   D12 permisos y dos pasos por el MCP; D13 los estilos del editor nuevo; D14 lo confirmado que alguien pisa con «Actualizar».
  * Falla con 5c80765a: las herramientas no existen. Uso: php tests/ia-assistant-diseno.php
  */
@@ -29,6 +32,8 @@ d_def( 'post_type_exists', function ( $t ) { return in_array( $t, $GLOBALS['post
 d_def( 'metadata_exists', function () { return true; } ); // Como en un sitio real: un filtro contesta que sí.
 d_def( 'get_metadata', function ( $t, $id, $k = '', $one = false ) { return get_post_meta( $id, $k, $one ); } );
 d_def( 'update_metadata', function ( $t, $id, $k, $v ) { return update_post_meta( $id, $k, $v ); } );
+/** Como Elements y WordPress: a quien no tiene `unfiltered_html`, la meta se le limpia al escribirla, aunque la escriba igual. */
+foreach ( array( '_elementor_code', '_elementor_page_settings', '_elementor_data' ) as $d_key ) add_filter( 'sanitize_post_meta_' . $d_key, function ( $v ) { return current_user_can( 'unfiltered_html' ) ? $v : map_deep( $v, function ( $x ) { return is_string( $x ) ? str_replace( ' > ', ' &gt; ', wp_kses_post( $x ) ) : $x; } ); } ); // El de verdad escapa también el «>» suelto.
 d_def( 'delete_post_meta', function ( $id, $k ) { unset( $GLOBALS['meta'][ $id ][ $k ] ); return true; } );
 d_def( 'delete_metadata', function ( $t, $id, $k ) { unset( $GLOBALS['meta'][ $id ][ $k ] ); return true; } );
 d_def( 'delete_option', function ( $k ) { unset( $GLOBALS['options'][ $k ] ); return true; } );
@@ -63,8 +68,9 @@ class D_DB extends Fake_DB {
 		$needles = array_map( function ( $n ) { return trim( $n, '%' ); }, preg_grep( '/^%.*%$/s', $q[1] ) );
 		$out = array();
 		foreach ( $GLOBALS['posts'] as $p ) {
-			$raw = $GLOBALS['meta'][ $p->ID ]['_elementor_data'] ?? '';
-			if ( 'trash' === $p->post_status || 'revision' === $p->post_type || ! is_string( $raw ) ) continue;
+			$raw = '';
+			foreach ( array( '_elementor_data', '_elementor_page_settings' ) as $k ) if ( in_array( $k, $q[1], true ) ) { $v = $GLOBALS['meta'][ $p->ID ][ $k ] ?? ''; $raw .= is_array( $v ) ? serialize( $v ) : $v; }
+			if ( 'trash' === $p->post_status || 'revision' === $p->post_type || in_array( $p->ID, $q[1], true ) ) continue;
 			foreach ( $needles as $n ) if ( false !== strpos( $raw, $n ) ) { $out[] = (object) array( 'ID' => $p->ID, 'post_title' => $p->post_title ); break; }
 		}
 		return $out;
@@ -344,21 +350,33 @@ check( $card && false !== strpos( $card['text'], '«Marca» a tu sitio: negrita'
 
 /* ---------------- D10 ---------------- */
 if ( class_exists( 'ZipArchive' ) ) {
-	$base = function ( array $more = array() ) use ( $font ) { return $more + array( 'config.json' => json_encode( array( 'name' => 'ferre', 'css_prefix_text' => 'fe-', 'glyphs' => array( array( 'css' => 'llave' ), array( 'css' => 'martillo' ) ) ) ), 'css/ferre.css' => "@font-face{src:url('../font/ferre.woff')}", 'font/ferre.woff' => $font( 'woff' ), 'demo.html' => '<script>1</script>' ); };
+	// Como salen de Fontello y de IcoMoon.
+	$css1 = "@font-face {\n  font-family: 'ferre';\n  src: url('../font/ferre.eot?81');\n  src: url('../font/ferre.eot?81#iefix') format('embedded-opentype'),\n       url('../font/ferre.woff2?81') format('woff2'),\n       url('../font/ferre.svg?81#ferre') format('svg');\n  font-weight: normal;\n}\n/* Chrome hack: it's here */\n[class^=\"fe-\"]:before, [class*=\" fe-\"]:before {\n  font-family: \"ferre\"; speak: never; margin-right: .2em;\n  /* text-shadow: 1px 1px 1px rgba(127, 127, 127, 0.3); */\n}\n.fe-llave:before { content: '\\e800'; } /* '\xee\xa0\x80' */\n.fe-martillo:before { content: '\\e801'; }\n";
+	$css2 = "@font-face {\n  font-family: 'icomoon';\n  src:  url('fonts/icomoon.ttf?q1w2') format('truetype');\n  font-display: block;\n}\n[class^=\"icon-\"], [class*=\" icon-\"] {\n  font-family: 'icomoon' !important; speak: never; -webkit-font-smoothing: antialiased;\n}\n.icon-home .path1:before {\n  content: \"\\e900\";\n  color: rgb(255, 0, 0);\n}\n";
+	$base = function ( array $more = array() ) use ( $font, $css1 ) { return $more + array( 'config.json' => json_encode( array( 'name' => 'ferre', 'css_prefix_text' => 'fe-', 'glyphs' => array( array( 'css' => 'llave' ), array( 'css' => 'martillo' ) ) ) ), 'css/ferre.css' => $css1, 'font/ferre.woff' => $font( 'woff' ), 'demo.html' => '<script>1</script>' ); };
 	$zip  = function ( $name, array $files, $top = 'fontello-1/' ) use ( $file ) { $z = new ZipArchive(); $p = $GLOBALS['d_up'] . '/tmp.zip'; @unlink( $p ); $z->open( $p, ZipArchive::CREATE ); foreach ( $files as $n => $b ) $z->addFromString( $top . $n, $b ); $z->close(); return $file( $name, file_get_contents( $p ) ); };
 	$plan = function ( $id ) use ( $A ) { return $A::plan( array( 'action' => 'add_icons', 'file' => $id ) ); };
 	$p    = $plan( $zip( 'bien.zip', $base() ) );
 	check( is_array( $p ) && 2 === $p['icons']['count'] && 'fe-' === $p['icons']['prefix'], 'D10: un conjunto de Fontello se reconoce: ' . $msg( $p ) );
-	$ico  = $plan( $zip( 'ico.zip', array( 'selection.json' => json_encode( array( 'metadata' => array( 'name' => 'icomoon' ), 'preferences' => array( 'fontPref' => array( 'prefix' => 'icon-' ) ), 'icons' => array( array( 'properties' => array( 'name' => 'home, casa' ) ) ) ) ), 'style.css' => 'a{}', 'fonts/icomoon.ttf' => $font( 'ttf' ) ), '' ) );
+	$ico  = $plan( $zip( 'ico.zip', array( 'selection.json' => json_encode( array( 'metadata' => array( 'name' => 'icomoon' ), 'preferences' => array( 'fontPref' => array( 'prefix' => 'icon-' ) ), 'icons' => array( array( 'properties' => array( 'name' => 'home, casa' ) ) ) ) ), 'style.css' => $css2, 'fonts/icomoon.ttf' => $font( 'ttf' ) ), '' ) );
 	check( is_array( $ico ) && 'icomoon' === $ico['icons']['kind'], 'D10: y uno de IcoMoon: ' . $msg( $ico ) );
 	foreach ( array(
 		'un programa'        => array( 'css/x.php' => 'x' ),
 		'doble extensión'    => array( 'font/x.php.woff' => $font( 'woff' ) ),
 		'.htaccess'          => array( '.htaccess' => 'x' ),
 		'ruta hacia arriba'  => array( '../../x.css' => 'a{}' ),
-		'CSS que carga'      => array( 'css/y.css' => '@import "https://malo.test/a.css";' ),
-		'CSS de otro sitio'  => array( 'css/y.css' => 'a{background:url(//malo.test/a.png)}' ),
-		'SVG con programa'   => array( 'font/ferre.svg' => '<svg onload="x()"></svg>' ),
+		'CSS que carga'      => array( 'css/ferre.css' => $css1 . '@import "https://malo.test/a.css";' ),
+		'CSS que carga, disfrazado' => array( 'css/ferre.css' => "@\\69mport '//malo.test/x.css';" . $css1 ),
+		'CSS de otro sitio'  => array( 'css/ferre.css' => $css1 . '.fe-a{background:url(//malo.test/a.png)}' ),
+		'… disfrazado'       => array( 'css/ferre.css' => $css1 . '.fe-a{background:u\\72l(https://malo.test/a.png)}' ),
+		'… con image-set'    => array( 'css/ferre.css' => $css1 . '.fe-a{background-image:image-set("https://malo.test/a.png" 1x)}' ),
+		'CSS para todo el sitio' => array( 'css/ferre.css' => $css1 . 'body{display:none}' ),
+		'… entre otros'      => array( 'css/ferre.css' => $css1 . '.fe-a, body {display:none}' ),
+		'… dentro de comillas y un comentario' => array( 'css/ferre.css' => $css1 . '.fe-a{x:"/*"}body{display:none}.fe-b{x:"*/"}' ),
+		'… tras unas comillas sin cerrar' => array( 'css/ferre.css' => $css1 . ".fe-a{x:'/*\n}body{display:none}/*'*/}" ),
+		'… en una pantalla'  => array( 'css/ferre.css' => $css1 . '@media all{body{display:none}}' ),
+		'la letra de otro'   => array( 'css/ferre.css' => str_replace( "font-family: 'ferre'", "font-family: 'Roboto'", $css1 ) ),
+		'… puesta después'   => array( 'css/ferre.css' => str_replace( "font-family: 'ferre'", "font-family: 'ferre'; font-family: 'Roboto'", $css1 ) ),
 		'fuente falsa'       => array( 'font/ferre.woff' => 'GIF89a' . str_repeat( 'x', 90 ) ),
 		'nombre peligroso'   => array( 'config.json' => json_encode( array( 'name' => '../../../x', 'css_prefix_text' => 'a-', 'glyphs' => array( array( 'css' => 'b' ) ) ) ) ),
 		'prefijo peligroso'  => array( 'config.json' => json_encode( array( 'name' => 'ferre', 'css_prefix_text' => '"><script>', 'glyphs' => array( array( 'css' => 'b' ) ) ) ) ),
@@ -367,6 +385,12 @@ if ( class_exists( 'ZipArchive' ) ) {
 		$r = $plan( $zip( 'malo.zip', $base( $more ) ) );
 		check( 400 === $stat( $r ) && false !== strpos( $msg( $r ), 'no se puede usar' ), "D10: $what: el .zip entero se rechaza: " . $msg( $r ) );
 	}
+	// El .svg y el .eot no se copian: basta la fuente, y un .svg se abre solo en el navegador con lo que traiga.
+	$z    = $base( array( 'font/ferre.svg' => '<svg xmlns="http://www.w3.org/2000/svg" xmlns:x="http://www.w3.org/2000/svg"><x:script>alert(1)</x:script></svg>', 'font/ferre.eot' => 'x', 'css/animation.css' => 'body{display:none}' ) );
+	$look = new ReflectionMethod( $A, 'archive' );
+	if ( PHP_VERSION_ID < 80100 ) $look->setAccessible( true );
+	$got  = $look->invoke( null, array( 'name' => 'svg.zip', 'path' => get_attached_file( $zip( 'svg.zip', $z ) ) ) );
+	check( is_array( $got ) && array( 'config.json', 'css/ferre.css', 'font/ferre.woff' ) === array_values( array_intersect( array( 'config.json', 'css/ferre.css', 'font/ferre.woff' ), array_keys( $got['files'] ) ) ) && 3 === count( $got['files'] ), 'D10: sólo se copian la ficha, su CSS y la fuente: ' . $msg( $got ) );
 	check( 400 === $stat( $plan( $file( 'texto.zip', str_repeat( 'x', 200 ) ) ) ), 'D10: uno que no es .zip, no' );
 }
 
@@ -397,7 +421,7 @@ $G    = 'Digitalisimo_AI_Builder_Globals';
 $tool = $G::wrap( array( 'execute_callback' => function ( $in ) use ( $KIT ) { $d = json_decode( $GLOBALS['meta'][ $KIT ]['_elementor_global_variables'], true ); $d['data']['e-gv-1']['value'] = $in['operations'][0]['value']; $d['watermark']++; $GLOBALS['meta'][ $KIT ]['_elementor_global_variables'] = json_encode( $d ); return array( 'status' => 'ok' ); } ), 'elementor/manage-global-variable' )['execute_callback'];
 $in   = array( 'operations' => array( array( 'action' => 'update', 'id' => 'e-gv-1', 'value' => '#222' ) ) );
 $card = $with( function () use ( $G, $in ) { return $G::card( array( 'text' => 'Voy a cambiar los estilos' ), 'elementor/manage-global-variable', $in ); } );
-check( false !== strpos( $card['text'], '«marca»: no lo usa ninguna página' ) && ! empty( $card['server_input']['digitalisimo_seal'] ) && true === $card['undo'], 'D13: la tarjeta de una variable dice quién la usa y va sellada: ' . t_json( $card ) );
+check( false !== strpos( $card['text'], '«marca»: de #111 a #222 (no lo usa ninguna página)' ) && ! empty( $card['server_input']['digitalisimo_seal'] ) && true === $card['undo'], 'D13: la tarjeta de una variable dice el valor nuevo, quién la usa y va sellada: ' . t_json( $card ) );
 $bad  = $with( function () use ( $tool, $in ) { return $tool( $in + array( 'digitalisimo_seal' => 'otra' ) ); } );
 check( 412 === $stat( $bad ) && $vars === $GLOBALS['meta'][ $KIT ]['_elementor_global_variables'], 'D13: si cambiaron desde la tarjeta, no se escribe' );
 $r    = $with( function () use ( $tool, $in, $card ) { return $tool( $in + $card['server_input'] ); } );
@@ -421,7 +445,7 @@ foreach ( array( 'sólo ajustes: sigue pendiente' => array( 'Uno', 'autosave', f
 	$GLOBALS['meta'][ $auto ][ $CT::BASE_META ] = array( 'base' => $CT::design_of( $page ), 'suyo' => $CT::design_of( $auto ) );
 	$doc = new Digi_PW_Document( $page );
 	$with( function () use ( $PG, $doc, $auto, $page, $tree, $case ) {
-		$PG::before( $doc, array( 'settings' => array( 'post_status' => 'publish' ), 'elements' => array() ) );
+		$PG::before( $doc, array( 'settings' => array( 'post_status' => 'publish' ) ) + ( 'Uno' === $case[0] ? array() : array( 'elements' => array() ) ) );
 		wp_delete_post_revision( $auto );
 		check( isset( $GLOBALS['posts'][ $auto ] ), 'D14: al guardar no se borra lo confirmado hasta saber qué quedó' );
 		$GLOBALS['meta'][ $page ]['_elementor_data'] = $tree( $case[0] );
@@ -480,6 +504,180 @@ $with( function () use ( $CT, $page, $two, $me ) {
 		unset( $GLOBALS['posts'][ $auto ] );
 	}
 } );
+// La dueña ve lo pendiente en el editor, lo regresa como estaba y pulsa «Actualizar»: eso es descartarlo, y no vuelve.
+foreach ( array( 'lo veía' => array( '2026-01-01 00:00:09', $me, 'revision-v1' ), 'no lo veía (la página es más nueva)' => array( '2026-01-01 00:00:01', $me, 'autosave' ), 'guarda otra persona' => array( '2026-01-01 00:00:09', 7, 'autosave' ) ) as $what => $case ) {
+	foreach ( array( true, false ) as $deleted ) { // El constructor borra sólo el más nuevo: el suyo puede quedarse ahí.
+		$GLOBALS['meta'][ $page ]['_elementor_data'] = $two( array( 'a' => 'Uno' ) );
+		$GLOBALS['posts'][ $page ]->post_modified_gmt = '2026-01-01 00:00:05';
+		$auto = wp_insert_post( array( 'post_type' => 'revision', 'post_status' => 'inherit', 'post_title' => 'x' ) );
+		foreach ( array( 'post_parent' => $page, 'post_name' => $page . '-autosave-v1', 'post_author' => $case[1], 'post_modified_gmt' => $case[0] ) as $k => $v ) $GLOBALS['posts'][ $auto ]->$k = $v;
+		$GLOBALS['meta'][ $auto ] = array( '_elementor_data' => $two( array( 'a' => 'CONFIRMADO' ) ) );
+		$GLOBALS['meta'][ $auto ][ $CT::BASE_META ] = array( 'base' => $CT::design_of( $page ), 'suyo' => $CT::design_of( $auto ) );
+		$with( function () use ( $PG, $page, $auto, $deleted ) {
+			$doc = new Digi_PW_Document( $page );
+			$PG::before( $doc, array( 'settings' => array( 'post_status' => 'publish' ), 'elements' => array() ) );
+			if ( $deleted ) wp_delete_post_revision( $auto );
+			$PG::after( $doc );
+		} );
+		check( false !== strpos( (string) ( $GLOBALS['posts'][ $auto ]->post_name ?? '' ), $case[2] ), "D14: descartado en el editor, $what: " . t_json( $GLOBALS['posts'][ $auto ] ?? null ) );
+		if ( 'revision-v1' === $case[2] ) check( false !== strpos( $PG::told( $page )['texto'], 'Guardaste esta página desde el editor sin los cambios' ), 'D14: y a ella se le dice con sus palabras: ' . t_json( $PG::told( $page ) ) );
+		$GLOBALS['umeta'] = array();
+		unset( $GLOBALS['posts'][ $auto ] );
+	}
+}
+
+/* ---------------- D15 ---------------- */
+$poor = function ( callable $fn ) use ( $me, $keep, $with ) {
+	$GLOBALS['users'][ $me ]['caps'] = array_values( array_diff( $keep, array( 'unfiltered_html' ) ) );
+	try { return $with( $fn ); } finally { $GLOBALS['users'][ $me ]['caps'] = $keep; }
+};
+$js  = '<script>medir()</script>';
+$mk  = function ( $status ) use ( $js ) {
+	$id = wp_insert_post( array( 'post_type' => 'elementor_snippet', 'post_status' => $status, 'post_title' => 'GTM' ) );
+	$GLOBALS['meta'][ $id ] = array( '_elementor_code' => $js, '_elementor_location' => 'elementor_head', '_elementor_priority' => '1', '_elementor_conditions' => array( 'include/general' ) );
+	return $id;
+};
+$sn  = function ( $id ) { return serialize( array( $GLOBALS['posts'][ $id ]->post_status, $GLOBALS['meta'][ $id ] ) ); };
+$on  = $mk( 'publish' );
+$was = $sn( $on );
+$r   = $poor( function () use ( $K, $on ) { $can = $K::permission( array( 'action' => 'switch', 'id' => $on, 'on' => false ) ); return is_wp_error( $can ) ? $can : $K::execute( array( 'action' => 'switch', 'id' => $on, 'on' => false ) ); } );
+check( ! is_wp_error( $r ) && 'draft' === get_post( $on )->post_status && $js === $GLOBALS['meta'][ $on ]['_elementor_code'], 'D15: apagar un código no lo toca: ' . $msg( $r ) . $sn( $on ) );
+$off = $sn( $on );
+$z   = $poor( function () use ( $K, $r ) { $can = $K::permission( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) ); return is_wp_error( $can ) ? $can : $K::execute( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) ); } );
+check( 403 === $stat( $z ) && $off === $sn( $on ), 'D15: volver a encenderlo al deshacer, no: ' . $msg( $z ) );
+foreach ( array( 'encender' => array( 'action' => 'switch', 'id' => $on, 'on' => true ), 'cambiar' => array( 'action' => 'update', 'id' => $on, 'priority' => 3 ), 'crear' => array( 'action' => 'create', 'title' => 'x', 'code' => $js ) ) as $what => $in ) {
+	$n = count( $GLOBALS['posts'] );
+	$z = $poor( function () use ( $K, $in ) { $can = $K::permission( $in ); return is_wp_error( $can ) ? $can : $K::execute( $in ); } );
+	check( 403 === $stat( $z ) && $off === $sn( $on ) && $n === count( $GLOBALS['posts'] ), "D15: $what, no: " . $msg( $z ) );
+}
+$z = $K::execute( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) );
+check( ! is_wp_error( $z ) && $was === $sn( $on ), 'D15: quien sí puede, lo deshace idéntico: ' . $msg( $z ) );
+$r = $poor( function () use ( $K, $on ) { $can = $K::permission( array( 'action' => 'delete', 'id' => $on ) ); return is_wp_error( $can ) ? $can : $K::execute( array( 'action' => 'delete', 'id' => $on ) ); } );
+check( ! is_wp_error( $r ) && $js === $GLOBALS['meta'][ $on ]['_elementor_code'], 'D15: quitarlo tampoco lo toca: ' . $msg( $r ) );
+$z = $poor( function () use ( $K, $r ) { $can = $K::permission( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) ); return is_wp_error( $can ) ? $can : $K::execute( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) ); } );
+check( 403 === $stat( $z ) && 'trash' === get_post( $on )->post_status, 'D15: ni sacarlo de la papelera encendido: ' . $msg( $z ) );
+// El CSS que ya estaba.
+$css = '.menu > li{color:red}';
+$GLOBALS['meta'][ $KIT ]['_elementor_page_settings'] = array( 'button_text_color' => '#ffffff', 'custom_css' => $css );
+$GLOBALS['meta'][ $bare ]['_elementor_page_settings'] = array( 'custom_css' => $css );
+$old = array( $kit(), serialize( $GLOBALS['meta'][ $bare ] ) );
+foreach ( array( 'el diseño general' => array( 'settings' => array( 'button_text_color' => '#445566' ) ), 'una página' => array( 'post_id' => $bare, 'settings' => array( 'hide_title' => true ) ) ) as $what => $in ) {
+	$n = $GLOBALS['d_saves'];
+	$z = $poor( function () use ( $D, $in ) { $can = $D::permission( array( 'action' => 'set' ) + $in ); return is_wp_error( $can ) ? $can : $D::execute( array( 'action' => 'set' ) + $in ); } );
+	check( 403 === $stat( $z ) && false !== strpos( $msg( $z ), '«CSS»' ) && $n === $GLOBALS['d_saves'] && array( $kit(), serialize( $GLOBALS['meta'][ $bare ] ) ) === $old, "D15: $what que ya tiene CSS se niega antes de escribir: " . $msg( $z ) );
+}
+$GLOBALS['meta'][ $KIT ]['_elementor_page_settings'] = array( 'button_text_color' => '#ffffff', 'custom_css' => 'a{color:red}' );
+$was = $kit();
+$r   = $poor( function () use ( $D ) { $can = $D::permission( array( 'action' => 'set', 'settings' => array( 'button_text_color' => '#445566' ) ) ); return is_wp_error( $can ) ? $can : $D::execute( array( 'action' => 'set', 'settings' => array( 'button_text_color' => '#445566' ) ) ); } );
+check( ! is_wp_error( $r ) && 'a{color:red}' === $GLOBALS['meta'][ $KIT ]['_elementor_page_settings']['custom_css'], 'D15: si no se daña nada, se hace: ' . $msg( $r ) );
+$GLOBALS['meta'][ $KIT ]['_elementor_page_settings']['custom_css'] = $css;
+$mid = $kit();
+$z   = $poor( function () use ( $D, $r ) { $can = $D::permission( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) ); return is_wp_error( $can ) ? $can : $D::execute( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) ); } );
+check( 403 === $stat( $z ) && $mid === $kit(), 'D15: y deshacerlo, si después alguien puso CSS, se niega antes de escribir: ' . $msg( $z ) );
+$GLOBALS['meta'][ $KIT ]['_elementor_page_settings']['custom_css'] = 'a{color:red}';
+$z   = $poor( function () use ( $D, $r ) { $can = $D::permission( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) ); return is_wp_error( $can ) ? $can : $D::execute( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) ); } );
+check( ! is_wp_error( $z ) && $was === $kit(), 'D15: y si no, queda idéntico: ' . $msg( $z ) );
+
+/* ---------------- D16 ---------------- */
+$GLOBALS['meta'][ $KIT ]['_elementor_page_settings'] = array(
+	'custom_colors'     => array( array( '_id' => 'marca01', 'title' => 'Azul marca', 'color' => '#0A3B7A' ), array( '_id' => 'suelto1', 'title' => 'Suelto', 'color' => '#111111' ) ),
+	'custom_typography' => array( array( '_id' => 'letra01', 'title' => 'Títulos', 'typography_font_family' => 'Lato' ) ),
+	'__globals__'       => array( 'button_text_color' => 'globals/colors?id=marca01', 'button_padding' => 'globals/typography?id=letra01' ),
+);
+$GLOBALS['d_kit']['custom_typography'] = $GLOBALS['d_kit']['system_typography'];
+unset( $GLOBALS['d_kit']['custom_typography']['default'] );
+$GLOBALS['d_kit']['custom_typography']['name'] = 'custom_typography';
+$GLOBALS['meta'][ $bare ]['_elementor_page_settings'] = array( '__globals__' => array( 'background_color' => 'globals/colors?id=marca01' ) );
+$memo = new ReflectionMethod( $D, 'controls' );
+$card = $with( function () use ( $D ) { return $D::card( array( 'action' => 'set', 'settings' => array( 'custom_colors' => array( array( '_id' => 'marca01', '_remove' => true ) ) ) ) ); } );
+check( ! empty( $card['ack'] ) && preg_match( '/lo usa el diseño general de todo tu sitio \(Color de letra de Botones\) y lo usa una página o plantilla \(«Sin ajustes»\), que quedarán sin él/u', $card['text'] ), 'D16: quitar un color que siguen los botones de todo el sitio: ' . t_json( $card ) );
+$card = $with( function () use ( $D ) { return $D::card( array( 'action' => 'set', 'settings' => array( 'custom_colors' => array( array( '_id' => 'marca01', 'color' => '#ff0000' ) ) ) ) ); } );
+check( empty( $card['ack'] ) && false !== strpos( $card['text'], 'lo usa el diseño general de todo tu sitio' ), 'D16: y cambiarlo: ' . $card['text'] );
+$card = $with( function () use ( $D ) { return $D::card( array( 'action' => 'set', 'settings' => array( 'custom_colors' => array( array( '_id' => 'suelto1', '_remove' => true ) ) ) ) ); } );
+check( empty( $card['ack'] ) && false !== strpos( $card['text'], 'no lo usa ninguna página' ), 'D16: uno que de verdad no usa nadie: ' . $card['text'] );
+$g = $with( function () use ( $run ) { return $run( 'digitalisimo-ia/builder-design', array( 'action' => 'get' ) ); } );
+check( 1 === ( array_column( $g['colores'], null, '_id' )['marca01']['en_el_diseno_general'] ?? 0 ), 'D16: el resumen también lo dice: ' . t_json( $g['colores'] ) );
+// Una variable dentro de una clase y de un estilo de fábrica: se nota en las páginas de esa clase.
+eval( 'namespace Elementor\Modules\GlobalClasses; class Global_Classes_Repository { public static function make() { return new self(); } public function all( $x = false ) { return $this; } public function get_items() { return new D_List( $GLOBALS["d_classes"] ); } public function get_order() { return new D_List( array_keys( $GLOBALS["d_classes"] ) ); } } class D_List { private $l; public function __construct( $l ) { $this->l = $l; } public function all() { return $this->l; } }' ); // phpcs:ignore
+eval( 'namespace Elementor\Modules\DefaultStyles; class Default_Styles_Repository { public static function make() { return new self(); } public function all( $x = false ) { return $GLOBALS["d_tags"]; } }' ); // phpcs:ignore
+$GLOBALS['d_classes'] = array( 'g-boton' => array( 'id' => 'g-boton', 'label' => 'boton', 'variants' => array( array( 'props' => array( 'color' => array( '$$type' => 'global-color-variable', 'value' => 'e-gv-1' ) ) ) ) ) );
+$GLOBALS['d_tags']    = array( 'h1' => array( 'props' => array( 'color' => array( 'value' => 'e-gv-1' ) ) ) );
+$GLOBALS['meta'][ $PAGE ]['_elementor_data'] = '[{"id":"a","settings":{"classes":{"value":["g-boton"]}}}]';
+$card = $with( function () use ( $G ) { return $G::card( array( 'text' => 'Voy a cambiar los estilos' ), 'elementor/manage-global-variable', array( 'operations' => array( array( 'action' => 'delete', 'id' => 'e-gv-1' ) ) ) ); } );
+check( false !== strpos( $card['text'], '«marca»: lo llevan la clase «boton» y el estilo de fábrica de «h1», y así lo usa una página o plantilla («Contacto»)' ) && false !== strpos( $card['final'] ?? '', 'sin ese valor' ), 'D16: una variable que está en una clase: ' . t_json( $card ) );
+$GLOBALS['meta'][ $PAGE ]['_elementor_data'] = '[]';
+$late = new WP_Error( 'late', 'late', array( 'status' => 409 ) );
+$part = new ReflectionMethod( $G, 'part' );
+$hash = new ReflectionMethod( $G, 'hash' );
+$stt  = new ReflectionMethod( $G, 'state' );
+if ( PHP_VERSION_ID < 80100 ) foreach ( array( $part, $hash, $stt ) as $m ) $m->setAccessible( true );
+$z = $with( function () use ( $G, $late, $KIT, $part, $hash, $stt ) { return $G::undo_check( array( 'what' => 'variables', 'id_kit' => $KIT, 'ids' => array( 'e-gv-1' ), 'was' => array( 'items' => array() ), 'now' => $hash->invoke( null, $part->invoke( null, 'variables', $stt->invoke( null, 'variables' ), array(), array( 'e-gv-1' ) ) ) ), $late ); } );
+check( 409 === $stat( $z ) && false !== strpos( $msg( $z ), 'la clase «boton»' ), 'D16: deshacer su creación, si una clase ya la lleva, se niega: ' . $msg( $z ) );
+
+/* ---------------- D17 ---------------- */
+$GLOBALS['d_kit']['page_title_selector']         = $c( 'page_title_selector', 'text', 'settings-layout' );
+$GLOBALS['d_kit']['stretched_section_container'] = $c( 'stretched_section_container', 'text', 'settings-layout' );
+$GLOBALS['d_kit']['default_generic_fonts']       = $c( 'default_generic_fonts', 'text', 'global-typography' );
+$GLOBALS['d_kit']['texto_en_css']                = $c( 'texto_en_css', 'text', 'settings-layout', array( 'selectors' => array( '{{WRAPPER}}' => 'x: {{VALUE}}' ) ) );
+$bare2 = clone $GLOBALS['posts'][ $KIT ]; // Los controles se recuerdan por documento: el mismo kit con otro número.
+$bare2->ID = max( array_keys( $GLOBALS['posts'] ) ) + 1;
+$GLOBALS['posts'][ $bare2->ID ] = $bare2;
+$GLOBALS['meta'][ $bare2->ID ]  = array( '_elementor_page_settings' => array( 'button_text_color' => '#ffffff' ) );
+$GLOBALS['d_kit_id'] = $bare2->ID;
+$was = serialize( $GLOBALS['meta'][ $bare2->ID ] );
+$evil = 'Lato";}body{display:none}.x{a:"';
+foreach ( array( 'la letra' => array( 'system_typography' => array( array( '_id' => 'text', 'typography_font_family' => $evil ) ) ), 'el selector del título' => array( 'page_title_selector' => 'h1{}body' ), 'el de las secciones' => array( 'stretched_section_container' => '.a;}body{x:y' ), 'las letras de respaldo' => array( 'default_generic_fonts' => $evil ), 'un texto que va al CSS' => array( 'texto_en_css' => '1;}body{display:none' ), 'escapes' => array( 'texto_en_css' => '\\7d body' ) ) as $what => $set ) {
+	$z = $D::execute( array( 'action' => 'set', 'settings' => $set ) );
+	check( 400 === $stat( $z ) && $was === serialize( $GLOBALS['meta'][ $bare2->ID ] ), "D17: $what no cierra una regla: " . $msg( $z ) );
+}
+foreach ( array( array( 'system_typography' => array( array( '_id' => 'text', 'typography_font_family' => 'Lato' ) ) ), array( 'page_title_selector' => 'h1.entry-title, .page > h1' ), array( 'default_generic_fonts' => 'Sans-serif' ) ) as $set ) {
+	$z = $D::execute( array( 'action' => 'set', 'settings' => $set ) );
+	check( ! is_wp_error( $z ), 'D17: lo normal, sí: ' . $msg( $z ) );
+}
+$z = $D::execute( array( 'action' => 'set', 'settings' => array( 'active_breakpoints' => array() ) ) );
+check( ! empty( $z['sin_cambios'] ), 'D17: ninguna pantalla aparte es como de fábrica, no un cambio: ' . $msg( $z ) );
+$GLOBALS['d_kit_id'] = $KIT;
+
+/* ---------------- D18 ---------------- */
+$long = '<script>/*' . str_repeat( 'a', 61000 ) . '*/ location="x" </script>';
+$z    = $K::execute( array( 'action' => 'create', 'title' => 'Largo', 'code' => $long ) );
+check( 400 === $stat( $z ) && false !== strpos( $msg( $z ), 'no se podría ver entero' ), 'D18: un código que no cabe en la tarjeta no se pone desde aquí: ' . $msg( $z ) );
+$old = $mk( 'draft' );
+$GLOBALS['meta'][ $old ]['_elementor_code'] = '<script>/*' . str_repeat( 'a', 90000 ) . '*/ location="x" </script>';
+$card = $with( function () use ( $K, $old ) { return $K::card( array( 'action' => 'switch', 'id' => $old, 'on' => true ) ); } );
+check( false !== strpos( $card['final'], 'no cabe entero' ) && false !== strpos( t_json( $card['details'] ), 'location=' ) && preg_match( '/Falta en medio/', t_json( $card['details'] ) ), 'D18: y uno que ya estaba enseña el final y dice cuánto falta: ' . $card['final'] );
+$twin = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Contacto' ) );
+$GLOBALS['meta'][ $old ]['_elementor_code']       = $js;
+$GLOBALS['meta'][ $old ]['_elementor_conditions'] = array( 'include/singular/page/' . $PAGE );
+$card = $with( function () use ( $K, $old, $twin ) { return $K::card( array( 'action' => 'update', 'id' => $old, 'where' => array( $twin ) ) ); } );
+$z    = $K::execute( array( 'action' => 'update', 'id' => $old, 'where' => array( $twin ) ) );
+check( $card && false !== strpos( $card['text'], '(número ' . $twin . ')' ) && false !== strpos( $card['text'], '(número ' . $PAGE . ')' ) && array( 'include/singular/page/' . $twin ) === $GLOBALS['meta'][ $old ]['_elementor_conditions'], 'D18: dos páginas que se llaman igual no se confunden: ' . t_json( $card ) . $msg( $z ) );
+$GLOBALS['meta'][ $old ]['_elementor_conditions'] = array();
+$z = $K::execute( array( 'action' => 'update', 'id' => $old, 'where' => 'todo' ) );
+check( ! empty( $z['sin_cambios'] ), 'D18: sin condiciones ya es todo el sitio: ' . $msg( $z ) );
+$kind = new ReflectionMethod( $K, 'code_kind' );
+if ( PHP_VERSION_ID < 80100 ) $kind->setAccessible( true );
+check( false !== strpos( $kind->invoke( null, '<img src=x onerror=alert(1)>' ), 'JavaScript' ) && 'HTML o texto' === $kind->invoke( null, '<p>Hola</p>' ) && 'etiquetas que no se ven (meta)' === $kind->invoke( null, '<meta name="google-site-verification" content="abc">' ), 'D18: un onerror es un programa' );
+// Un cambio que se cortó a la mitad conserva su copia: se puede regresar, y se dice.
+$half = $mk( 'publish' );
+$was  = $sn( $half );
+$snap = new ReflectionMethod( $K, 'snapshot' );
+$add  = new ReflectionMethod( $K, 'add' );
+if ( PHP_VERSION_ID < 80100 ) foreach ( array( $snap, $add ) as $m ) $m->setAccessible( true );
+$cut  = $add->invoke( null, array( 'kind' => 'switch', 'post' => $half, 'title' => 'GTM', 'was' => $snap->invoke( null, $half ), 'pending' => 1 ) );
+$GLOBALS['meta'][ $half ]['_elementor_code'] = '';
+list( $card, $done, $sent ) = $chat( $kn, array( 'action' => 'undo', 'change_id' => $cut ), $codes );
+check( ! empty( $card['ack'] ) && false !== strpos( $card['text'], 'se quedó a la mitad' ) && 'ok' === ( $done['status'] ?? '' ) && $was === $sn( $half ), 'D18: uno que se cortó se recupera de su copia: ' . t_json( $card ?? $sent ) . t_json( $done ) . $sn( $half ) );
+// Deshacer una fuente que ya es la de todo el sitio avisa como quitarla.
+$font_id = wp_insert_post( array( 'post_type' => 'elementor_font', 'post_status' => 'publish', 'post_title' => 'Fina' ) );
+$GLOBALS['meta'][ $font_id ]['elementor_font_files'] = array( array( 'font_weight' => '400' ) );
+$GLOBALS['meta'][ $KIT ]['_elementor_page_settings'] = array( 'system_typography' => array( array( '_id' => 'text', 'title' => 'Texto', 'typography_font_family' => 'Fina' ) ) );
+$add2 = new ReflectionMethod( $A, 'add' ); $h2 = new ReflectionMethod( $A, 'hash' );
+if ( PHP_VERSION_ID < 80100 ) foreach ( array( $add2, $h2 ) as $m ) $m->setAccessible( true );
+$fid  = $add2->invoke( null, array( 'kind' => 'add_font', 'post' => $font_id, 'type' => 'elementor_font', 'title' => 'Fina', 'pending' => 0, 'now' => $h2->invoke( null, array( array( 'font_weight' => '400' ) ) ) ) );
+$ev   = $with( function () use ( $an, $fid ) { return t_ask( $an, array( 'action' => 'undo', 'change_id' => $fid ) ); } );
+$card = t_card( $ev );
+check( ! empty( $card['ack'] ) && false !== strpos( $card['text'], 'diseño general de todo tu sitio' ), 'D18: deshacer una fuente que ya usa todo el sitio lo avisa, con casilla: ' . t_json( $card ?? $ev ) );
 foreach ( glob( $GLOBALS['d_up'] . '/*' ) as $f ) unlink( $f );
 rmdir( $GLOBALS['d_up'] );
 @unlink( sys_get_temp_dir() . '/digi-fuera-' . getmypid() . '.woff' );
