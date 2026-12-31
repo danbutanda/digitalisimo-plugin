@@ -84,6 +84,8 @@ if ( modes.includes( 'pendiente' ) ) {
 	expect( /siguen guardados sin publicar/.test( page.ok?.pending_note || '' ) && find( page.arbol, 'dih0002' )?.settings.title !== undefined, 'update-page-settings no lo borra, y lo dice', page.ok || page.error );
 	let seen = await mcp( 'digitalisimo-ia/page-widgets', { action: 'get', post_id: post, element_id: 'dih0002', control: 'title' } );
 	expect( /CONFIRMADO/.test( JSON.stringify( seen.ok ) ), 'y el Asistente lo sigue viendo', seen.ok || seen.error );
+	const list0 = await mcp( 'digitalisimo-ia/dynamic-list', { action: 'add', post_id: post } );
+	expect( /siguen sin publicar/.test( list0.error || '' ), 'dynamic-list, por el MCP, dice por qué no escribe encima', list0.error || list0.ok );
 	let up = await probe( 'actualizar', { post, otra: 1, ajustes: { hide_title: '' } } );
 	expect( up.ok && ! /CONFIRMADO/.test( up.publica ) && up.revisiones.some( ( r ) => /autosave/.test( r[ 1 ] ) && r[ 4 ] ) && ! up.aviso, 'otra persona pulsa «Actualizar» sin cambiar el diseño: sigue pendiente', up );
 	up = await probe( 'actualizar', { post, otra: 1, cambia: { 'Diseño': 'Rediseñado' } } );

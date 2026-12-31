@@ -551,7 +551,8 @@ final class Digitalisimo_AI_Builder_Design extends Digitalisimo_AI_Builder_Tool 
 				}
 			}
 		}
-		if ( self::hash( $now ) !== self::hash( $want ) || false !== $exact ) {
+		$again = '' !== $fell || self::hash( $now ) !== self::hash( $want );
+		if ( $again || false !== $exact ) {
 			// El constructor (o la limpieza de WordPress) dejó otra cosa, o no llegó a guardar: queda lo del plan, y nada más.
 			if ( $want || $existed ) {
 				update_metadata( 'post', $id, self::META, wp_slash( $want ) );
@@ -569,7 +570,10 @@ final class Digitalisimo_AI_Builder_Design extends Digitalisimo_AI_Builder_Tool 
 		} elseif ( self::template_of( $id ) !== $template ) {
 			update_metadata( 'post', $id, '_wp_page_template', wp_slash( $template ) );
 		}
-		self::fresh_css( $id, $changed );
+		// Rehacer las hojas de los puntos de quiebre tarda: el constructor ya lo hizo al guardar, salvo si no llegó a hacerlo o si
+		// lo que cambia es que ya no hay uno propio.
+		$screens = preg_grep( '/^(viewport_(?!md$|lg$)|active_breakpoints$)/', $changed );
+		self::fresh_css( $id, $screens && ( $again || array_diff( $screens, array_keys( $want ) ) || in_array( 'active_breakpoints', $screens, true ) ) );
 		if ( self::hash( $now ) !== self::hash( $want ) ) {
 			// Ni directo: algo impide guardar. Se regresa lo de antes y se dice.
 			if ( $existed ) {
@@ -578,7 +582,7 @@ final class Digitalisimo_AI_Builder_Design extends Digitalisimo_AI_Builder_Tool 
 				delete_metadata( 'post', $id, self::META );
 			}
 			self::reread_post( $id );
-			self::fresh_css( $id, $changed );
+			self::fresh_css( $id, (bool) $screens );
 			$ok = self::hash( self::stored( $id ) ) === self::hash( $before );
 			return new WP_Error( self::ERR . 'save_failed', 'El sitio no dejó guardar esos ajustes' . ( '' !== $fell ? ' (' . self::clip( $fell, 160 ) . ')' : '' ) . '. ' . ( $ok ? 'Regresé lo que había.' : 'No pude confirmar cómo quedaron: revísalos antes de repetir.' ), array( 'status' => 500, 'state' => $ok ? 'restored' : 'unknown' ) );
 		}
@@ -599,7 +603,7 @@ final class Digitalisimo_AI_Builder_Design extends Digitalisimo_AI_Builder_Tool 
 	}
 
 	/** El CSS que sale de esos ajustes se vuelve a generar: el de esa página o, en el kit, el de todo el sitio. */
-	private static function fresh_css( $id, array $changed ) {
+	private static function fresh_css( $id, $sheets ) {
 		$plugin = self::plugin();
 		try {
 			if ( class_exists( '\Elementor\Core\Files\CSS\Post' ) ) {
@@ -607,7 +611,7 @@ final class Digitalisimo_AI_Builder_Design extends Digitalisimo_AI_Builder_Tool 
 			}
 			delete_metadata( 'post', $id, '_elementor_element_cache' );
 			if ( self::is_kit( $id ) ) {
-				if ( preg_grep( '/^(viewport_|active_breakpoints$)/', $changed ) && is_callable( array( '\Elementor\Core\Breakpoints\Manager', 'compile_stylesheet_templates' ) ) ) {
+				if ( $sheets && is_callable( array( '\Elementor\Core\Breakpoints\Manager', 'compile_stylesheet_templates' ) ) ) {
 					if ( isset( $plugin->breakpoints ) && method_exists( $plugin->breakpoints, 'refresh' ) ) {
 						$plugin->breakpoints->refresh();
 					}
