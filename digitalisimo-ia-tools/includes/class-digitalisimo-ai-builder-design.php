@@ -324,9 +324,11 @@ final class Digitalisimo_AI_Builder_Design extends Digitalisimo_AI_Builder_Tool 
 			return self::error( 'css', 'Eso no es sólo CSS (lleva etiquetas): el código va con digitalisimo-ia/builder-code. No cambié nada.' );
 		}
 		if ( ! current_user_can( 'unfiltered_html' ) ) {
+			// WordPress 7.2 cambia el orden de los atributos al limpiar: eso no es perder nada.
+			$tidy = function ( $v ) { return is_string( $v ) ? Digitalisimo_AI_Assistant_Tools::sort_attributes( $v ) : $v; };
 			foreach ( $changed as $key ) {
 				$new = $checked['settings'][ $key ] ?? null;
-				if ( self::hash( map_deep( $new, function ( $v ) { return is_string( $v ) ? wp_kses_post( $v ) : $v; } ) ) !== self::hash( $new ) ) {
+				if ( self::hash( map_deep( $new, function ( $v ) use ( $tidy ) { return is_string( $v ) ? $tidy( wp_kses_post( $v ) ) : $v; } ) ) !== self::hash( map_deep( $new, $tidy ) ) ) {
 					return self::forbidden( 'Tu usuario no puede guardar código ni caracteres especiales en «' . self::label_of( $key, $controls ) . '». Pídeselo a quien administra el sitio.' );
 				}
 			}
@@ -517,6 +519,12 @@ final class Digitalisimo_AI_Builder_Design extends Digitalisimo_AI_Builder_Tool 
 		$template = self::template_of( $id );
 		$fell     = '';
 		$plugin   = self::plugin();
+		if ( self::is_kit( $id ) && '' !== self::kit_draft( $id ) ) {
+			// Al guardar, el constructor borra lo que alguien dejó a medias en el editor: pasa al historial de esos ajustes.
+			$draft = wp_get_post_autosave( $id );
+			$GLOBALS['wpdb']->update( $GLOBALS['wpdb']->posts, array( 'post_name' => (int) $id . '-revision-v1' ), array( 'ID' => (int) $draft->ID ) ); // phpcs:ignore WordPress.DB
+			clean_post_cache( (int) $draft->ID );
+		}
 		try {
 			$doc = $plugin->documents->get( $id, false );
 			// Un arreglo vacío no se guarda (`! empty( $data['settings'] )`): lo deja la meta de abajo.
@@ -971,7 +979,7 @@ final class Digitalisimo_AI_Builder_Design extends Digitalisimo_AI_Builder_Tool 
 			$text .= ' Ojo: ' . self::join( $plan['others'] ) . ( count( $plan['others'] ) > 1 ? ' tienen' : ' tiene' ) . ' cambios sin publicar en esa página; no se pierden.';
 		}
 		if ( '' !== $plan['draft'] ) {
-			$text .= ' Ojo: ' . $plan['draft'] . ' dejó cambios sin publicar en estos mismos ajustes, en el editor: al guardar esto, el constructor los quita.';
+			$text .= ' Ojo: ' . $plan['draft'] . ' dejó cambios sin publicar en estos mismos ajustes, en el editor: al guardar esto dejan de estar a la mano y pasan al historial.';
 		}
 		$card = array( 'text' => trim( $text ), 'undo' => strlen( (string) wp_json_encode( $plan['before'] ) ) <= self::COPY_MAX, 'details' => array_slice( $rows, 0, 150 ) );
 		$css  = in_array( 'custom_css', $plan['changed'], true );
@@ -982,7 +990,7 @@ final class Digitalisimo_AI_Builder_Design extends Digitalisimo_AI_Builder_Tool 
 			$card['ack_label'] = self::CODE_ACK;
 		} elseif ( $used || '' !== $plan['draft'] ) {
 			$card['ack']       = true;
-			$card['ack_label'] = $used ? 'Sí, quiero quitarlo aunque haya páginas que lo usan.' : 'Sí, aunque se pierdan esos cambios sin publicar.';
+			$card['ack_label'] = $used ? 'Sí, quiero quitarlo aunque haya páginas que lo usan.' : 'Sí, aunque esos cambios sin publicar pasen al historial.';
 		}
 		return $card;
 	}
