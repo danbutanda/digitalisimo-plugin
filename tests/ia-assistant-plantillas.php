@@ -27,6 +27,8 @@
  *   T22 (B8) sin la pieza del contenido, también al poner condiciones; T23 (B9, I5) las puertas de atrás del constructor;
  *   T24 (I2, I7) lo que trae un archivo: todos sus servidores, y sin HTML libre; T25 (I4) vacío no es contenido ni logo;
  *   T26 los menores.
+ * De los pendientes menores (2026-12-31): T27 ventanas que sí se pueden cerrar o que no tapan; T28 selectores válidos;
+ *   T29 lo que la tarjeta callaba; T30 insertar sin HTML libre donde hay enlaces con «&».
  * Falla con el código de 5c80765a: la herramienta no existe. Uso: php tests/ia-assistant-plantillas.php
  */
 $tool = 'content-tool';
@@ -574,5 +576,95 @@ $GLOBALS['posts'][ $aut ]->post_modified_gmt = '2020-01-01 00:00:00';
 check( ! $has( $card_of( array( 'action' => 'turn_off', 'template_id' => $loop ) )['text'], 'Página al día' ), 'T27: un autoguardado más viejo que la página no es trabajo sin publicar' );
 $GLOBALS['posts'][ $aut ]->post_modified_gmt = '2027-06-01 00:00:00';
 check( $has( $card_of( array( 'action' => 'turn_off', 'template_id' => $loop ) )['text'], 'Página al día' ), 'T27: uno más nuevo, sí' );
+
+/* ---------------- T27: ventanas que sí se pueden cerrar, o que no tapan ---------------- */
+$R    = 'Digitalisimo_AI_Popup_Rules';
+$bar  = array( 'close_button' => '', 'overlay' => '', 'vertical_position' => 'top' );
+$note = array( $box( 'bb', array( $w( 'heading', array( 'title' => 'Envío gratis esta semana' ) ), $w( 'button', array( 'text' => 'Ver más' ) ) ) ) );
+foreach ( array(
+	'arriba, sin fondo y corta'            => array( $bar, $note, true ),
+	'abajo'                                => array( array( 'vertical_position' => 'bottom' ) + $bar, $note, true ),
+	'con un alto fijo bajo'                => array( $bar + array( 'height_type' => 'custom', 'height' => array( 'unit' => 'px', 'size' => 80 ) ), $note, true ),
+	'en medio'                             => array( array( 'vertical_position' => 'center' ) + $bar, $note, false ),
+	'en medio sólo en celular'             => array( $bar + array( 'vertical_position_mobile' => 'center' ), $note, false ),
+	'con fondo oscuro que no la cierra'    => array( array( 'overlay' => 'yes', 'prevent_close_on_background_click' => 'yes' ) + $bar, $note, false ),
+	'que no deja bajar por la página'      => array( $bar + array( 'prevent_scroll' => 'yes' ), $note, false ),
+	'de toda la pantalla'                  => array( $bar + array( 'height_type' => 'fit_to_screen' ), $note, false ),
+	'alta en celular'                      => array( $bar + array( 'height_type' => 'custom', 'height' => array( 'unit' => 'px', 'size' => 80 ), 'height_mobile' => array( 'unit' => 'vh', 'size' => 90 ) ), $note, false ),
+	'con CSS propio, que no se sabe'       => array( $bar + array( 'custom_css' => 'selector{height:100vh}' ), $note, false ),
+	'con una foto'                         => array( $bar, array( $w( 'image', array() ) ), false ),
+	'con un texto muy largo'               => array( $bar, array( $w( 'text-editor', array( 'editor' => str_repeat( 'Mucho texto. ', 60 ) ) ) ), false ),
+	'con una caja alta'                    => array( $bar, array( array( 'settings' => array( 'min_height' => array( 'unit' => 'vh', 'size' => 100 ) ) ) + $note[0] ), false ),
+) as $what => $case ) check( $case[2] === ( '' !== $R::way_out( $case[0], $case[1] ) ), "T27: una barra $what: " . ( $case[2] ? 'se puede' : 'no' ) );
+$quit = $w( 'button', array( '__dynamic__' => array( 'link' => '[elementor-tag id="a" name="popup" settings="' . rawurlencode( '{"action":"close"}' ) . '"]' ) ) );
+$tpl  = $make( 'section', 'Con cierre', array( $quit ), 'publish' );
+check( '' !== $R::way_out( $shut, array( $w( 'template', array( 'template_id' => (string) $tpl ) ) ) ), 'T27: el cierre dentro de una plantilla enlazada vale' );
+check( '' !== $R::way_out( $shut, array( array( 'widgetType' => 'global', 'templateID' => $tpl ) + $w( 'button', array() ) ) ), 'T27: y dentro de un widget global' );
+$GLOBALS['posts'][ $tpl ]->post_status = 'draft';
+check( '' === $R::way_out( $shut, array( $w( 'template', array( 'template_id' => (string) $tpl ) ) ) ), 'T27: si esa plantilla está apagada no se pinta: no cuenta' );
+// Encendida y sin cierre: menos lugares sí; más, no.
+$win7 = $make( 'popup', 'Sin cierre', array( $text ), 'publish', array( 'include/general' ) );
+$GLOBALS['meta'][ $win7 ]['_elementor_page_settings'] = $shut;
+$GLOBALS['meta'][ $win7 ]['_elementor_popup_display_settings'] = array( 'triggers' => array( 'click' => 'yes', 'click_times' => 1 ), 'timing' => array( 'times' => 'yes', 'times_times' => 3 ) );
+foreach ( array( 'con una excepción más' => array( 'include/general', 'exclude/singular/page' ), 'sólo en las entradas, con la misma excepción' => array( 'include/singular/post', 'exclude/singular/page' ) ) as $what => $list ) check( ! is_wp_error( $r = $mcp( array( 'action' => 'conditions', 'template_id' => $win7, 'conditions' => $list ) ) ), "T27: dejarla en menos lugares ($what) sí: " . $msg( $r ) );
+check( 'no_way_out' === $code_of( $mcp( array( 'action' => 'conditions', 'template_id' => $win7, 'conditions' => array( 'include/general' ) ) ) ), 'T27: quitarle la excepción, no' );
+foreach ( array( array( array( 'include/singular/page/5' ), array( 'include/singular/page' ), true ), array( array( 'include/singular/page' ), array( 'include/singular/page/5' ), false ), array( array( 'include/singular/post' ), array( 'include/general', 'exclude/singular/page' ), false ), array( array( 'include/singular/pagex' ), array( 'include/singular/page' ), false ), array( array(), array( 'include/general', 'exclude/singular/page' ), true ) ) as $case ) check( $case[2] === $P::within( $case[0], $case[1] ), 'T27: ' . t_json( $case ) );
+foreach ( array( array( array( 'times' => 50 ), false ), array( array( 'times' => 2 ), true ), array( array( 'times' => 2, 'period' => 'day' ), false ) ) as $case ) check( $case[1] === ! is_wp_error( $r = $mcp( array( 'action' => 'settings', 'template_id' => $win7, 'rules' => array( 'times' => $case[0] ) ) ) ), 'T27: ' . ( $case[1] ? 'bajarle' : 'subirle' ) . ' las veces: ' . t_json( $case[0] ) . $msg( $r ) );
+foreach ( array(
+	array( array( 'schedule' => array( 'start_date' => '', 'end_date' => '2027-02-01 10:00', 'timezone' => 'site' ) ), array( 'schedule' => array( 'start_date' => '', 'end_date' => '2027-03-01 10:00', 'timezone' => 'site' ) ), true ),
+	array( array( 'schedule' => array( 'start_date' => '', 'end_date' => '2027-02-01 10:00', 'timezone' => 'site' ) ), array( 'schedule' => array( 'start_date' => '', 'end_date' => '2027-01-15 10:00', 'timezone' => 'site' ) ), false ),
+	array( array( 'devices' => array( 'devices' => array( 'desktop' ) ) ), array( 'devices' => array( 'devices' => array( 'desktop', 'mobile' ) ) ), true ),
+	array( array( 'page_views' => array( 'views' => 5 ) ), array( 'page_views' => array( 'views' => 2 ) ), true ),
+	array( array(), array( 'times' => array( 'times' => 1 ) ), false ),
+) as $case ) check( $case[2] === $R::is_looser( $case[0], $case[1] ), 'T27: ¿saldría más? ' . t_json( $case ) );
+
+/* ---------------- T28: selectores válidos ---------------- */
+foreach ( array( 'a[href="/oferta"]', "a[href='/a.5?x=1&y=2']", '.md\\:x', '.w-1\\/2 > a', '[data-x="a:b" i]', '#\\31 23' ) as $sel ) check( $R::is_selector( $sel ), "T28: «{$sel}» sí" );
+foreach ( array( 'a[href=/oferta]', 'a[href="/x]', '.a\\', 'a[href="</script>"]', 'a["/x"]', '.md:x\\ ', '/x/', 'body\\', 'a[href="x"]"', '.a{color:red}' ) as $sel ) check( ! $R::is_selector( $sel ), "T28: «{$sel}» no" );
+$r = $mcp( array( 'action' => 'settings', 'template_id' => $vent = $make( 'popup', 'Con selector', array( $text ), 'draft' ), 'settings' => array( 'open_selector' => '.md\\:x, a[href="/oferta"]' ) ) );
+check( ! is_wp_error( $r ) && '.md\\:x, a[href="/oferta"]' === $GLOBALS['meta'][ $vent ]['_elementor_page_settings']['open_selector'], 'T28: y se guarda tal cual, con su barra: ' . $msg( $r ) . t_json( $GLOBALS['meta'][ $vent ]['_elementor_page_settings'] ?? null ) );
+
+/* ---------------- T29: lo que la tarjeta calla ---------------- */
+$GLOBALS['shop'] = 77;
+$sea = $make( 'archive', 'Buscador', array( $text ), 'draft' );
+$c   = $card_of( array( 'action' => 'conditions', 'template_id' => $sea, 'conditions' => array( 'include/archive/search' ) ) );
+check( $has( $c['text'], 'la búsqueda de productos no entra ahí' ), 'T29: los resultados de búsqueda no incluyen la de productos: ' . $c['text'] );
+$GLOBALS['shop'] = -1;
+$c   = $card_of( array( 'action' => 'conditions', 'template_id' => $sea, 'conditions' => array( 'include/archive/search' ) ) );
+check( ! $has( $c['text'], 'productos' ), 'T29: sin tienda no se habla de productos: ' . $c['text'] );
+$code = $make( 'loop-item', 'Tarjeta alterna', array( $w( 'html', array( 'html' => '<script>x()</script>' ) ) ), 'publish' );
+$loop = function ( $on ) use ( $w, $code, $text ) { return array( $text, $w( 'loop-grid', array( 'template_id' => '', 'alternate_template' => $on, 'alternate_templates' => array( array( '_id' => 'a', 'template_id' => (string) $code ) ) ) ) ); };
+foreach ( array( 'yes' => true, '' => false ) as $on => $says ) {
+	$one = $make( 'archive', 'Listado ' . $on, $loop( $on ), 'draft', array( 'include/archive' ) );
+	$c   = $card_of( array( 'action' => 'turn_on', 'template_id' => $one ) );
+	check( $says === $has( $c['text'], 'Lleva código' ) && $says === ! empty( $c['ack'] ), 'T29: el código de una plantilla alterna ' . ( $says ? 'se dice y pide casilla' : 'apagada en ese listado no cuenta' ) . ': ' . $c['text'] );
+}
+$c = $card_of( array( 'action' => 'import', 'json' => t_json( array( 'type' => 'popup', 'title' => 'Traída', 'version' => '0.4', 'content' => array( $text ), 'page_settings' => array(), 'display_settings' => array( 'triggers' => array( 'page_load' => 'yes' ) ) ) ) ) );
+check( $has( $c['text'], 'Cuándo sale, cuántas veces' ), 'T29: al importar una ventana se dice que sus reglas no vienen: ' . $c['text'] );
+$pie = $make( 'footer', 'Pie', array( $text ), 'publish', array( 'include/general' ) );
+$c   = $card_of( array( 'action' => 'rename', 'template_id' => $pie, 'title' => 'Otro' ) );
+check( $has( $c['text'], 'al pie de página «Pie»' ) && ! preg_match( '/\b(de|a) el pie/', $c['text'] ), 'T29: «al pie», no «a el pie»: ' . $c['text'] );
+$c   = $card_of( array( 'action' => 'settings', 'template_id' => $pie, 'settings' => array( 'custom_css' => 'x' ) ) );
+$r   = $mcp( array( 'action' => 'insert', 'template_id' => $pie, 'post_id' => $page = $make( 'page', 'Hoja', array( $text ), 'draft' ), 'place' => array( 'at' => 'end' ) ) );
+$c   = $card_of( array( 'action' => 'insert', 'template_id' => $pie, 'post_id' => $page, 'place' => array( 'at' => 'end' ) ) );
+check( $has( $c['text'], 'una copia del pie de página' ), 'T29: «una copia del pie»: ' . $c['text'] );
+
+/* ---------------- T30: insertar sin HTML libre ---------------- */
+$had = $GLOBALS['users'][1]['caps'];
+$url = array( 'url' => 'https://wa.me/52?text=hola&x=1' );
+$pag = $make( 'page', 'Con enlace', array( $box( 'cc', array( array( 'id' => 'wa00001' ) + $w( 'heading', array( 'title' => 'Hola', 'link' => $url ) ), array( 'id' => 'ht00001' ) + $w( 'html', array( 'html' => '<iframe src="https://m.test/?a=1&b=2"></iframe>' ) ) ) ) ), 'draft' );
+$GLOBALS['posts'][ $pag ]->post_type = 'page';
+$old = json_decode( $GLOBALS['meta'][ $pag ]['_elementor_data'], true );
+$GLOBALS['users'][1]['caps'] = array_values( array_diff( $had, array( 'unfiltered_html' ) ) );
+$sec = $make( 'section', 'Aviso', array( $text ), 'publish' );
+$r   = $mcp( array( 'action' => 'insert', 'template_id' => $sec, 'post_id' => $pag, 'place' => array( 'at' => 'end' ) ) );
+$now = json_decode( $GLOBALS['meta'][ $pag ]['_elementor_data'], true );
+check( ! is_wp_error( $r ) && 2 === count( $now ) && $old[0] === $now[0], 'T30: se pone la copia y lo que ya estaba queda idéntico: ' . $msg( $r ) . t_json( $now ) );
+$r   = $mcp( array( 'action' => 'undo', 'change_id' => is_array( $r ) ? $r['change_id'] : '' ) );
+check( ! is_wp_error( $r ) && $old === json_decode( $GLOBALS['meta'][ $pag ]['_elementor_data'], true ), 'T30: y deshacer también: ' . $msg( $r ) );
+$bad = $make( 'section', 'Con mapa', array( $w( 'html', array( 'html' => '<iframe src="https://m.test/"></iframe>' ) ) ), 'publish' );
+$r   = $mcp( array( 'action' => 'insert', 'template_id' => $bad, 'post_id' => $pag, 'place' => array( 'at' => 'end' ) ) );
+check( 'sanitized' === $code_of( $r ) && $old === json_decode( $GLOBALS['meta'][ $pag ]['_elementor_data'], true ), 'T30: una con código sigue sin poder: ' . $msg( $r ) );
+$GLOBALS['users'][1]['caps'] = $had;
 
 echo "OK: $checks comprobaciones\n";

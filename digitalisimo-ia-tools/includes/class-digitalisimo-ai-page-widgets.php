@@ -3538,12 +3538,12 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		$entry = $plan['entry'];
 		$piece = self::piece_words( $entry['widget'] ?? '', (string) ( $entry['name'] ?? '' ) );
 		$says  = array(
-			'add'       => 'Voy a quitar ' . $piece . ', que agregué a ' . (string) $entry['where'] . '.',
+			'add'       => 'Voy a quitar ' . $piece . ', que agregué ' . self::al( (string) $entry['where'] ) . '.',
 			'duplicate' => 'Voy a quitar la copia de ' . $piece . ' que hice en ' . (string) $entry['where'] . '.',
 			'remove'    => 'Voy a devolver ' . $piece . ' a su lugar en ' . (string) $entry['where'] . ', con lo que tenía.',
 			'move'      => 'Voy a regresar ' . $piece . ' a donde estaba en ' . (string) $entry['where'] . '.',
 			'restore'   => 'Voy a dejar ' . (string) $entry['where'] . ' con el diseño que tenía antes de regresar a una versión anterior.',
-			'configure' => 'Voy a dejar ' . $piece . ' de ' . (string) $entry['where'] . ' como estaba antes de mi cambio.',
+			'configure' => 'Voy a dejar ' . $piece . ' ' . self::del( (string) $entry['where'] ) . ' como estaba antes de mi cambio.',
 		);
 		return array( 'text' => ( $says[ (string) ( $entry['action'] ?? '' ) ] ?? 'Voy a dejar ' . (string) $entry['where'] . ' como estaba antes de ese cambio.' ) . ( ! empty( $entry['global'] ) ? self::global_after_undo( (int) $entry['global'], (int) ( $entry['post'] ?? 0 ) ) : '' ) . ( '' !== (string) ( $plan['kept_secrets'] ?? '' ) ? ' Ojo: ' . $plan['kept_secrets'] : '' ), 'undo' => false ) + ( ! empty( $plan['code_back'] ) ? array( 'final' => 'Al deshacerlo vuelve código que se ejecuta en tu sitio y en el navegador de tus visitantes. Confírmalo sólo si sabes de dónde viene.', 'ack' => true, 'ack_label' => 'Sí, quiero que ese código vuelva.' ) : array( 'server_input' => array( 'plan_seal' => self::seal( $plan ) ) ) );
 	}

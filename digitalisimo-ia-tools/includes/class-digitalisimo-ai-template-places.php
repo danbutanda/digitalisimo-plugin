@@ -405,8 +405,46 @@ final class Digitalisimo_AI_Template_Places {
 		return $one ? '«' . self::clip( wp_strip_all_tags( (string) $one->get_label() ), 60 ) . '»' : 'un lugar que este sitio ya no reconoce («' . self::clip( $text, 60 ) . '»)';
 	}
 
-	/** Si la lista habla de «todas las páginas», las que no cuentan como tales: una frase, o ''. */
+	/** ¿La lista nueva no pasa de los lugares de la de antes? Lo que no se sabe comparar cuenta como que sí pasa. */
+	public static function within( array $new, array $old ) {
+		$in = function ( $one, $of ) {
+			list( $one, $of ) = array( substr( $one, 8 ), substr( $of, 8 ) );
+			return $one === $of || 'general' === $of || 0 === strpos( $one, $of . '/' );
+		};
+		$pick = function ( array $list, $type ) { return array_filter( $list, function ( $one ) use ( $type ) { return 0 === strpos( $one, $type . '/' ); } ); };
+		foreach ( $pick( $new, 'include' ) as $one ) {
+			if ( ! array_filter( $pick( $old, 'include' ), function ( $of ) use ( $in, $one ) { return $in( $one, $of ); } ) ) {
+				return false;
+			}
+		}
+		// Una excepción de antes tiene que seguir (o ser más ancha), salvo que ya no quede ningún lugar.
+		foreach ( $pick( $new, 'include' ) ? $pick( $old, 'exclude' ) : array() as $one ) {
+			if ( ! array_filter( $pick( $new, 'exclude' ), function ( $of ) use ( $in, $one ) { return $in( $one, $of ); } ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** La búsqueda de productos es de la tienda, no de «los resultados de búsqueda»: una frase para la tarjeta, o ''. */
+	private static function shop_search( array $list ) {
+		if ( ! function_exists( 'wc_get_page_id' ) || (int) wc_get_page_id( 'shop' ) < 1 ) {
+			return '';
+		}
+		if ( preg_grep( '#^(include|exclude)/archive(/search)?$#', $list ) && ! preg_grep( '#/(product_search|product_archive|woocommerce)$#', $list ) ) {
+			return 'la búsqueda de productos no entra ahí: cuenta como parte de la tienda.';
+		}
+		return preg_grep( '#^(include|exclude)/(woocommerce|product_archive|woocommerce/product_archive)$#', $list ) ? 'eso incluye también la búsqueda de productos.' : '';
+	}
+
+	/** Lo que la lista no dice y conviene saber: qué páginas no cuentan como tales y de quién es la búsqueda de productos. */
 	public static function not_pages( array $list ) {
+		$out = array_filter( array( self::not_counted( $list ), self::shop_search( $list ) ) );
+		return implode( ' Y ', $out );
+	}
+
+	/** Si la lista habla de «todas las páginas», las que no cuentan como tales: una frase, o ''. */
+	private static function not_counted( array $list ) {
 		if ( ! preg_grep( '#^(include|exclude)/singular(/page)?$#', $list ) ) {
 			return '';
 		}

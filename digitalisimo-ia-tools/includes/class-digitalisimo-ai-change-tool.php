@@ -541,6 +541,15 @@ abstract class Digitalisimo_AI_Change_Tool {
 		}
 	}
 
+	/** «de la cabecera» y «del pie de página»; «a la cabecera» y «al pie de página». */
+	protected static function del( $name ) {
+		return 0 === strpos( (string) $name, 'el ' ) ? 'd' . $name : 'de ' . $name;
+	}
+
+	protected static function al( $name ) {
+		return 0 === strpos( (string) $name, 'el ' ) ? 'a' . substr( (string) $name, 1 ) : 'a ' . $name;
+	}
+
 	/** Un diseño con lo intacto de vuelta: lo saneado, salvo los valores de `$same` (kept_values()). */
 	protected static function give_back( array $tree, array $same ) {
 		foreach ( $tree as $i => $el ) {

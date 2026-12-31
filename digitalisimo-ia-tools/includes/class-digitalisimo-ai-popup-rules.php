@@ -225,7 +225,13 @@ final class Digitalisimo_AI_Popup_Rules {
 	/** ¿Es un selector que el navegador entiende y que apunta a algo concreto? «a[» rompe el código de la página; «body», se abre con todo. */
 	public static function is_selector( $text ) {
 		$text = trim( (string) $text );
-		if ( '' === $text || strlen( $text ) > 200 || ! preg_match( '/^[\p{L}\p{N}_\-#.,\s>+~:*="\'()\[\]^$|]+$/u', $text ) || preg_match( '/^[,>+~]|[,>+~#.:]$|,\s*,|[#.](?![\p{L}_\-])/u', $text ) ) {
+		if ( strlen( $text ) > 200 ) {
+			return false;
+		}
+		// Lo que va entre comillas («[href="/oferta"]») y un signo escapado («.md\:x») valen por una letra; lo demás se revisa igual.
+		$text = (string) preg_replace( '/=\s*(?:"[^"\\\\<>\r\n]*"|\'[^\'\\\\<>\r\n]*\')(?=\s*(?:[iI]\s*)?\])/u', '=x', $text );
+		$text = (string) preg_replace( '/\\\\(?:[0-9a-fA-F]{1,6}\s?|[^0-9a-fA-F\s<>])/u', 'x', $text );
+		if ( '' === $text || ! preg_match( '/^[\p{L}\p{N}_\-#.,\s>+~:*="\'()\[\]^$|]+$/u', $text ) || preg_match( '/^[,>+~]|[,>+~#.:]$|,\s*,|[#.](?![\p{L}_\-])/u', $text ) ) {
 			return false;
 		}
 		foreach ( array( '[]', '()' ) as $pair ) {
@@ -270,22 +276,139 @@ final class Digitalisimo_AI_Popup_Rules {
 		if ( (float) ( $settings['close_automatically'] ?? 0 ) > 0 && $soon( 'close_automatically' ) ) {
 			return 'sola';
 		}
-		if ( self::closes( $tree ) ) {
+		$pieces = self::pieces( $tree );
+		if ( self::closes( $pieces ) ) {
 			return 'pieza';
+		}
+		if ( self::is_bar( $settings, $pieces ) ) {
+			return 'barra';
 		}
 		$size = is_array( $settings['height'] ?? null ) ? $settings['height'] : array();
 		$full = 'fit_to_screen' === ( $settings['height_type'] ?? 'auto' ) || ( 'custom' === ( $settings['height_type'] ?? 'auto' ) && 'vh' === ( $size['unit'] ?? '' ) && (float) ( $size['size'] ?? 0 ) >= 95 );
 		return 'yes' === (string) ( $settings['overlay'] ?? 'yes' ) && 'yes' !== (string) ( $settings['prevent_close_on_background_click'] ?? '' ) && ! $full ? 'fuera' : '';
 	}
 
-	/** ¿Alguna de esas piezas la cierra? Un enlace o botón con la acción de cerrar, o un formulario que la cierra al enviarse. */
-	private static function closes( array $tree ) {
+	/** Todas las piezas, también las de las plantillas y los widgets globales que lleve enlazados y se vean (encendidos). @return array[] */
+	private static function pieces( array $tree, $depth = 0 ) {
+		$out = array();
 		foreach ( $tree as $el ) {
-			$set = is_array( $el ) && is_array( $el['settings'] ?? null ) ? $el['settings'] : array();
+			if ( ! is_array( $el ) ) {
+				continue;
+			}
+			$out[] = $el;
+			$out   = array_merge( $out, self::pieces( (array) ( $el['elements'] ?? array() ), $depth ) );
+			$type  = (string) ( $el['widgetType'] ?? '' );
+			$link  = in_array( $type, array( 'template', 'digitalisimo-template' ), true ) ? ( $el['settings']['template_id'] ?? 0 ) : ( in_array( $type, array( 'global', 'digitalisimo-global' ), true ) ? ( $el['templateID'] ?? 0 ) : 0 );
+			$link  = is_scalar( $link ) ? (int) $link : 0;
+			if ( $link && $depth < 3 && 'publish' === get_post_status( $link ) ) {
+				$raw  = get_post_meta( $link, '_elementor_data', true );
+				$more = is_string( $raw ) ? json_decode( $raw, true ) : $raw;
+				$out  = array_merge( $out, self::pieces( is_array( $more ) ? $more : array(), $depth + 1 ) );
+			}
+		}
+		return $out;
+	}
+
+	/** Piezas que en una barra de aviso no pasan de unos renglones. Una imagen, un formulario o un listado, no se sabe. */
+	const SHORT = '/^(?:digitalisimo-)?(?:heading|text-editor|button|icon|divider|countdown|social-icons|template|global)$/';
+
+	/**
+	 * ¿Es una barra de aviso? Pegada arriba o abajo, sin fondo oscuro (el sitio se sigue pudiendo usar) y baja en cualquier
+	 * pantalla. Ante la duda, no: una alta sin cómo cerrarse taparía el sitio en un celular.
+	 */
+	private static function is_bar( array $settings, array $pieces ) {
+		if ( 'yes' === (string) ( $settings['overlay'] ?? 'yes' ) || 'yes' === (string) ( $settings['prevent_scroll'] ?? '' ) || '' !== trim( (string) ( $settings['custom_css'] ?? '' ) ) ) {
+			return false;
+		}
+		$at = (string) ( $settings['vertical_position'] ?? 'center' );
+		foreach ( $settings as $key => $value ) {
+			if ( 0 === strpos( (string) $key, 'vertical_position' ) && '' !== $value && ! in_array( $value, array( 'top', 'bottom' ), true ) ) {
+				return false;
+			}
+		}
+		$tall = 'custom' === (string) ( $settings['height_type'] ?? 'auto' );
+		if ( ! in_array( $at, array( 'top', 'bottom' ), true ) || ! in_array( (string) ( $settings['height_type'] ?? 'auto' ), array( 'auto', 'custom' ), true ) || ( $tall && empty( $settings['height']['size'] ) ) || ! self::is_low( $settings, $tall ? 160 : 0 ) ) {
+			return false;
+		}
+		$letters = 0;
+		foreach ( $pieces as $el ) {
+			$set  = is_array( $el['settings'] ?? null ) ? $el['settings'] : array();
+			$type = (string) ( $el['widgetType'] ?? '' );
+			if ( ( '' !== $type && ! preg_match( self::SHORT, $type ) ) || '' !== trim( (string) ( is_scalar( $set['custom_css'] ?? '' ) ? ( $set['custom_css'] ?? '' ) : '' ) ) || in_array( $set['_position'] ?? ( $set['position'] ?? '' ), array( 'fixed', 'absolute' ), true ) || 'full' === ( $set['height'] ?? '' ) || in_array( $set['size'] ?? '', array( 'large', 'xl', 'xxl' ), true ) || ! self::is_low( $set, 160 ) ) {
+				return false;
+			}
+			// Un título ocupa el triple que un texto corrido.
+			$text     = trim( wp_strip_all_tags( implode( ' ', array_filter( array( $set['title'] ?? '', $set['editor'] ?? '', $set['text'] ?? '' ), 'is_string' ) ) ) );
+			$letters += strlen( $text ) * ( preg_match( '/heading$/', $type ) ? 3 : 1 ) + ( '' !== $type ? 10 : 0 );
+			if ( preg_match( '/<(?:br|p|li|h[1-6]|img|table|iframe|video)\b/i', (string) ( is_string( $set['editor'] ?? '' ) ? ( $set['editor'] ?? '' ) : '' ) ) ) {
+				$letters += 20 * preg_match_all( '/<(?:br|p|li|h[1-6])\b/i', (string) $set['editor'] ) + 1000 * preg_match_all( '/<(?:img|table|iframe|video)\b/i', (string) $set['editor'] );
+			}
+		}
+		return $letters <= 300;
+	}
+
+	/** ¿Ninguna medida de alto de esos ajustes pasa de lo que cabe en una barra? `$height`: el máximo en px de un alto. */
+	private static function is_low( array $settings, $height ) {
+		foreach ( $settings as $key => $value ) {
+			if ( ! is_array( $value ) || ! preg_match( '/height|padding|margin|gap|space|size|entrance_offset/', (string) $key ) || preg_match( '/width|background|radius|image|line_height/', (string) $key ) ) {
+				continue;
+			}
+			$sizes = array_filter( array_intersect_key( $value, array_flip( array( 'size', 'top', 'bottom', 'row' ) ) ), function ( $v ) { return '' !== $v && null !== $v && 0.0 !== (float) $v; } );
+			if ( ! $sizes ) {
+				continue;
+			}
+			$px = array( '' => 1, 'px' => 1, 'em' => 16, 'rem' => 16, '%' => 4 )[ (string) ( $value['unit'] ?? 'px' ) ] ?? 0; // Lo demás (vh, a la medida) no se sabe.
+			foreach ( $sizes as $size ) {
+				if ( ! $px || ! is_numeric( $size ) || abs( (float) $size ) * $px > ( false !== strpos( (string) $key, 'height' ) ? $height : 48 ) ) {
+					return false;
+				}
+			}
+		}
+		return true;
+	}
+
+	/** ¿Alguna de esas piezas la cierra? Un enlace o botón con la acción de cerrar, o un formulario que la cierra al enviarse. */
+	private static function closes( array $pieces ) {
+		foreach ( $pieces as $el ) {
+			$set = is_array( $el['settings'] ?? null ) ? $el['settings'] : array();
 			if ( 'close' === ( $set['popup_action'] ?? '' ) && in_array( 'popup', (array) ( $set['submit_actions'] ?? array() ), true ) ) {
 				return true;
 			}
-			if ( preg_match( '/%22action%22%3A%22(?:close|toggle)%22|"action":"popup_close"|popup(?:%3A|:)close/', (string) wp_json_encode( $set ) ) || self::closes( (array) ( is_array( $el ) ? ( $el['elements'] ?? array() ) : array() ) ) ) {
+			if ( preg_match( '/%22action%22%3A%22(?:close|toggle)%22|"action":"popup_close"|popup(?:%3A|:)close/', (string) wp_json_encode( $set ) ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** ¿Con esos límites saldría más que con los de antes? Quitar uno, subir las veces, alargar las fechas… Lo que no se sabe comparar, sí. */
+	public static function is_looser( array $now, array $next ) {
+		foreach ( $now as $group => $old ) {
+			$new = $next[ $group ] ?? null;
+			if ( null === $new ) {
+				return true;
+			}
+			if ( $new === $old ) {
+				continue;
+			}
+			$same = function ( ...$keys ) use ( $old, $new ) { foreach ( $keys as $key ) { if ( ( $old[ $key ] ?? '' ) !== ( $new[ $key ] ?? '' ) ) { return false; } } return true; };
+			$num  = function ( $key ) use ( $old, $new ) { return array( (float) ( $old[ $key ] ?? 0 ), (float) ( $new[ $key ] ?? 0 ) ); };
+			$sub  = function ( $key ) use ( $old, $new ) { return ! array_diff( (array) ( $new[ $key ] ?? array() ), (array) ( $old[ $key ] ?? array() ) ); };
+			$ok   = false;
+			if ( 'times' === $group ) {
+				list( $had, $has ) = $num( 'times' );
+				$ok                = $same( 'period', 'count' ) && $has >= 1 && ( $has <= $had );
+			} elseif ( 'page_views' === $group || 'sessions' === $group ) {
+				list( $had, $has ) = $num( 'page_views' === $group ? 'views' : 'sessions' );
+				$ok                = $has >= $had;
+			} elseif ( 'devices' === $group || 'sources' === $group ) {
+				$ok = $sub( $group );
+			} elseif ( 'schedule' === $group ) {
+				$a  = array( self::date( $old['start_date'] ?? '' ), self::date( $new['start_date'] ?? '' ) );
+				$b  = array( self::date( $old['end_date'] ?? '', true ), self::date( $new['end_date'] ?? '', true ) );
+				$ok = $same( 'timezone' ) && ( ! $a[0] || ( $a[1] && $a[1] >= $a[0] ) ) && ( ! $b[0] || ( $b[1] && $b[1] <= $b[0] ) );
+			}
+			if ( ! $ok ) {
 				return true;
 			}
 		}

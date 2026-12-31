@@ -177,7 +177,7 @@ trait Digitalisimo_AI_Page_More {
 		$copy  = array( 'settings' => $node['settings'] ?? array() ) + self::global_copy( $node['id'], 0, $node );
 		$plan += array( 'title' => $title, 'piece' => (string) $node['id'], 'changed' => array(), 'settings' => array(), 'after' => self::put_node( $plan['tree'], $node['id'], $copy ), 'before' => array(), 'controls' => array() );
 		$plan['expect'] = self::expect( array( 'other' => array( (string) $node['id'] ) ) );
-		$plan['says']   = 'Voy a hacer global la pieza ' . $plan['name'] . ' de ' . self::where( $plan['post'] ) . ', con el nombre «' . $title . '». Se verá igual; desde ahí la puedes poner en otras páginas y, al cambiarla, cambia en todas.';
+		$plan['says']   = 'Voy a hacer global la pieza ' . $plan['name'] . ' ' . self::del( self::where( $plan['post'] ) ) . ', con el nombre «' . $title . '». Se verá igual; desde ahí la puedes poner en otras páginas y, al cambiarla, cambia en todas.';
 		return $plan;
 	}
 
@@ -194,7 +194,7 @@ trait Digitalisimo_AI_Page_More {
 		// Los ajustes que guardaba la copia pueden no ser los de la plantilla (que es la que se ve): cuentan sólo en esa pieza.
 		$diff           = self::diff( $plan['tree'], $plan['after'] );
 		$plan['expect'] = self::expect( array( 'other' => array( $node['id'] ), 'settings' => array_intersect_key( $diff['settings'], array( $node['id'] => 1 ) ) ) );
-		$plan['says']   = 'Voy a separar la pieza «' . self::clip( $one['post']->post_title, 60 ) . '» de ' . self::where( $plan['post'] ) . ' de su widget global. Se verá igual, pero ya no cambiará cuando cambies el global. Las demás copias siguen enlazadas.';
+		$plan['says']   = 'Voy a separar la pieza «' . self::clip( $one['post']->post_title, 60 ) . '» ' . self::del( self::where( $plan['post'] ) ) . ' de su widget global. Se verá igual, pero ya no cambiará cuando cambies el global. Las demás copias siguen enlazadas.';
 		return $plan;
 	}
 
@@ -249,7 +249,7 @@ trait Digitalisimo_AI_Page_More {
 		$post = $plan['post'];
 		$one  = is_numeric( $input['revision_id'] ?? null ) ? get_post( (int) $input['revision_id'] ) : null;
 		if ( ! $one || 'revision' !== $one->post_type || (int) $one->post_parent !== (int) $post->ID ) {
-			return self::error( 'revision', 'No encontré esa versión de ' . self::where( $post ) . ': las hay con action list y what revisions.', 404 );
+			return self::error( 'revision', 'No encontré esa versión ' . self::del( self::where( $post ) ) . ': las hay con action list y what revisions.', 404 );
 		}
 		if ( false !== strpos( (string) $one->post_name, 'autosave' ) ) {
 			return self::error( 'revision', (int) $one->post_author === (int) get_current_user_id() ? 'Ésos ya son tus cambios sin publicar: se publican con elementor/publish-document. No cambié nada.' : 'Ésos son los cambios sin publicar de otra persona: sólo ella los puede publicar. No cambié nada.', 409 );

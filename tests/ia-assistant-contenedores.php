@@ -9,7 +9,7 @@
  *       es la de cuando se leyó; K5 si otro complemento falla en CADA guardado, lo de antes se devuelve directo a la base;
  *   K6  widgets globales (guardar, poner una copia, cambiar en todas, separar) y versiones guardadas de una página;
  *   K9  quitar una caja lista lo que lleva y nombra lo delicado; un widget global sólo se configura; deshacer uno que otra
- *       página ya tiene pendiente no lo borra; K10 quien no tiene `unfiltered_html` hace todo eso igual, o se niega antes;
+ *       página ya tiene pendiente no lo borra; K10 quien no tiene `unfiltered_html` hace todo eso igual, y el código de otra persona queda idéntico;
  *   K7  dynamic-list dice por el MCP por qué se niega; K8 la caja de autor con la foto sin `id` (Elements).
  * Falla con 5c80765a. Uso: php tests/ia-assistant-contenedores.php
  */
@@ -311,15 +311,13 @@ foreach ( array(
 	foreach ( array( $g7 => true, $g8 => false ) as $id => $clean ) {
 		$old = k_raw( $id );
 		$r   = $raw( $in + array( 'post_id' => $id ) + ( 'restore' === $in['action'] ? array( 'revision_id' => $rv[ $id ] ) : array() ) );
-		$gone = 'restore' === $in['action']; // Sin la pieza con código no hay nada que dañar… salvo al deshacer, que no lo regresa.
-		if ( $clean || $gone ) {
-			check( ! is_wp_error( $r ) && $old !== k_raw( $id ), "K10: $what, sin ese permiso, en una página sin código: " . k_msg( $r ) );
-			$z = $raw( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) );
-			check( $clean ? ! is_wp_error( $z ) && $old === k_raw( $id ) : is_wp_error( $z ) && k_status( $z ) < 500, "K10: $what: deshacer lo deja idéntico, o se niega antes: " . k_msg( $z ) );
-			$GLOBALS['meta'][ $id ]['_elementor_data'] = $old;
-		} else {
-			check( is_wp_error( $r ) && k_status( $r ) >= 400 && k_status( $r ) < 500 && $old === k_raw( $id ), "K10: $what donde otra persona puso código: se niega antes de escribir: " . k_msg( $r ) );
-		}
+		// Con código de otra persona al lado también se puede: queda byte por byte. Recuperar una versión sin él lo quita, y eso no lo regresa ella.
+		$gone = 'restore' === $in['action'] && ! $clean;
+		check( ! is_wp_error( $r ) && $old !== k_raw( $id ), "K10: $what, sin ese permiso: " . k_msg( $r ) );
+		check( $clean || $gone || false !== strpos( k_raw( $id ), '{"html":"<script>pixel()<\\/script>"}' ), "K10: $what: el código de otra persona queda idéntico: " . k_raw( $id ) );
+		$z = $raw( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) );
+		check( ! $gone ? ! is_wp_error( $z ) && $old === k_raw( $id ) : is_wp_error( $z ) && k_status( $z ) < 500, "K10: $what: deshacer lo deja idéntico, o se niega antes: " . k_msg( $z ) . k_raw( $id ) );
+		$GLOBALS['meta'][ $id ]['_elementor_data'] = $old;
 	}
 }
 $GLOBALS['users'][ $who ]['caps'] = $all;
