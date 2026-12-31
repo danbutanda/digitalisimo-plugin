@@ -19,6 +19,11 @@ namespace {
 	function home_url( $p = '' ) { return 'https://tienda.test' . $p; }
 	function mails_to( $to ) { return array_values( array_filter( $GLOBALS['mails'], function ( $m ) use ( $to ) { return $m['to'] === $to; } ) ); }
 	function near( $a, $b ) { return abs( (int) $a - (int) $b ) <= 120; }
+	/** That many calendar months later, on the last day when that month is shorter: strtotime() spills 31 Dec + 6 months into July. */
+	function months_later( $t, $n ) {
+		$next = strtotime( '+' . (int) $n . ' months', strtotime( gmdate( 'Y-m-01 H:i:s', (int) $t ) . ' UTC' ) );
+		return strtotime( '+' . ( min( (int) gmdate( 'j', (int) $t ), (int) gmdate( 't', $next ) ) - 1 ) . ' days', $next );
+	}
 	function provisioned( $domain, $domain_product = 20 ) {
 		$o = digi_order( array( new Digi_Test_Item( 14693, 'Web Hosting Starter' ), new Digi_Test_Item( $domain_product, 'Dominio', 1, array( 'Dominio' => $domain ) ) ), array( 'email' => 'ana@' . $domain ) );
 		$o->update_status( 'processing' ); digi_run_queue();
@@ -77,7 +82,7 @@ namespace {
 	check( $after === (int) $P::svc( $s, 'expires' ) && 1 === count( get_option( $P::MANUAL_LOG ) ) && 1 === count( $GLOBALS['hooked'] ), 'El doble envío del formulario (misma clave) no extiende dos veces' );
 	$r1 = $P::manual_payment( $s, array( 'months' => 1, 'method' => 'transfer' ) );
 	$r2 = $P::manual_payment( $s, array( 'months' => 1, 'method' => 'transfer' ) );
-	check( ! is_wp_error( $r1 ) && false === $r1['duplicate'] && true === $r2['duplicate'] && near( (int) $P::svc( $s, 'expires' ), strtotime( '+1 month', $after ) ), 'Sin clave, los mismos datos dos veces seguidas extienden una sola vez (un mes)' );
+	check( ! is_wp_error( $r1 ) && false === $r1['duplicate'] && true === $r2['duplicate'] && near( (int) $P::svc( $s, 'expires' ), months_later( $after, 1 ) ), 'Sin clave, los mismos datos dos veces seguidas extienden una sola vez (un mes)' );
 	$e = $P::manual_payment( $s, array( 'months' => 5, 'method' => 'cash' ) );
 	check( is_wp_error( $e ) && 'digitalisimo_hosting_invalid_value' === $e->code, 'Un periodo que no existe no se registra' );
 	check( is_wp_error( $P::manual_payment( $s, array( 'method' => 'tarjeta' ) ) ) && is_wp_error( $P::manual_payment( $s, array( 'method' => 'cash', 'amount' => 'mucho' ) ) ), 'Un medio o un monto inválidos no se registran' );
@@ -99,7 +104,7 @@ namespace {
 	check( 'suspended' === $P::svc( $s2, 'status' ) && 'suspended' === $GLOBALS['webuzo']['users']['suspendido']['status'], 'Preparación: suspendido por falta de pago' );
 	$r = $P::manual_payment( $s2, array( 'months' => 6, 'method' => 'deposit', 'key' => 'dep1' ) );
 	digi_run_queue( true, 200 );
-	check( ! is_wp_error( $r ) && 'active' === $P::svc( $s2, 'status' ) && '' === $GLOBALS['webuzo']['users']['suspendido']['status'] && near( (int) $P::svc( $s2, 'expires' ), strtotime( '+6 month', $exp2 ) ), 'Un servicio suspendido se reactiva en Webuzo y vence seis meses después' );
+	check( ! is_wp_error( $r ) && 'active' === $P::svc( $s2, 'status' ) && '' === $GLOBALS['webuzo']['users']['suspendido']['status'] && near( (int) $P::svc( $s2, 'expires' ), months_later( $exp2, 6 ) ), 'Un servicio suspendido se reactiva en Webuzo y vence seis meses después' );
 	$GLOBALS['queue'] = array();
 	$P::daily( $exp2 + 20 * DAY_IN_SECONDS );
 	check( ! array_filter( $GLOBALS['queue'], function ( $q ) { return 'digitalisimo_hosting_suspend' === $q['hook']; } ), 'Y la revisión diaria ya no lo suspende' );
@@ -140,9 +145,9 @@ namespace {
 	$before = (int) $P::svc( $s, 'expires' );
 	$r = Executor::run( 'settings', array( 'action' => 'manual-payment', 'service' => $s, 'method' => 'deposit', 'months' => 3, 'amount' => 450, 'request_id' => 'mcp-1' ) );
 	$entry = get_option( Executor::LOG )[0];
-	check( is_array( $r ) && near( (int) $P::svc( $s, 'expires' ), strtotime( '+3 month', $before ) ) && 'ok' === $entry['result'] && array( 'manual_payment', 'method_deposit', 'months_3', 'amount_450_00', 'domain_skipped' ) === $entry['keys'] && $s === $entry['product'], 'MCP: registra el pago y la bitácora de escrituras anota medio, periodo y monto' );
+	check( is_array( $r ) && near( (int) $P::svc( $s, 'expires' ), months_later( $before, 3 ) ) && 'ok' === $entry['result'] && array( 'manual_payment', 'method_deposit', 'months_3', 'amount_450_00', 'domain_skipped' ) === $entry['keys'] && $s === $entry['product'], 'MCP: registra el pago y la bitácora de escrituras anota medio, periodo y monto' );
 	$r = Executor::run( 'settings', array( 'action' => 'manual-payment', 'service' => $s, 'method' => 'deposit', 'months' => 3, 'amount' => 450, 'request_id' => 'mcp-1' ) );
-	check( true === $r['duplicate'] && near( (int) $P::svc( $s, 'expires' ), strtotime( '+3 month', $before ) ) && 'duplicate' === get_option( Executor::LOG )[0]['result'], 'MCP: la misma clave no extiende dos veces' );
+	check( true === $r['duplicate'] && near( (int) $P::svc( $s, 'expires' ), months_later( $before, 3 ) ) && 'duplicate' === get_option( Executor::LOG )[0]['result'], 'MCP: la misma clave no extiende dos veces' );
 
 	echo "Hosting, pago manual: {$GLOBALS['checks']} comprobaciones correctas.\n";
 }
