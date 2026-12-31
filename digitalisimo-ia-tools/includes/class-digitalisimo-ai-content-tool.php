@@ -377,7 +377,7 @@ abstract class Digitalisimo_AI_Content_Tool extends Digitalisimo_AI_Sealed_Tool 
 		return self::error( 'filtered', $bare !== (string) $text && self::would_save( $field, $bare, $post_id ) === $bare ? self::MAIL_HIDDEN : $why );
 	}
 
-	const MAIL_HIDDEN = 'Un correo entre «<» y «>» no se ve en la página: el navegador lo toma por una etiqueta, y al guardar desde tu usuario WordPress lo quitaría. Escribe el correo sin esos signos. No cambié nada.';
+	const MAIL_HIDDEN = 'Un correo escrito entre los signos de menor y mayor que no se ve en la página: el navegador lo toma por una etiqueta, y al guardar desde tu usuario WordPress lo quitaría. Escribe el correo sin esos signos. No cambié nada.';
 
 	const FILTERED = 'Al guardar, WordPress quitaría de ahí código que tu usuario no puede publicar, y quedaría distinto de lo que pides. No cambié nada.';
 }

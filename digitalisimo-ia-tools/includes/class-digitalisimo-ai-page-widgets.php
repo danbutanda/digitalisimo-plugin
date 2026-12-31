@@ -2736,7 +2736,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		);
 		$bare = $lost['mine'] ? Digitalisimo_AI_Assistant_Tools::bare_mails( $after ) : $after;
 		if ( $bare !== $after && '' === self::scrubbed( $bare, $mine, ...$before ) ) {
-			return 'Un correo entre «<» y «>» no se ve en la página: el navegador lo toma por una etiqueta, y al guardar desde tu usuario el sitio lo quitaría. Escribe el correo sin esos signos. No cambié nada.';
+			return 'Un correo escrito entre los signos de menor y mayor que no se ve en la página: el navegador lo toma por una etiqueta, y al guardar desde tu usuario el sitio lo quitaría. Escribe el correo sin esos signos. No cambié nada.';
 		}
 		if ( $lost['mine'] ) {
 			return 'Tu usuario no tiene permiso de HTML libre: al guardar, el sitio quitaría código o cambiaría direcciones u otros datos de esa pieza (' . self::join( array_slice( $lost['mine'], 0, 4 ) ) . '). No cambié nada. Pídeselo a un administrador del sitio.';

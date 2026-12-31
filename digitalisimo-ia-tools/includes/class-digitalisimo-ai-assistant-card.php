@@ -1758,7 +1758,8 @@ final class Digitalisimo_AI_Assistant_Card {
 			$out[] = 'Lleva código que se ejecutaría en tu página. Si no lo pediste tú, di que no.';
 		}
 		if ( $st['tagged'] ) {
-			$out[] = ( 1 === count( $st['tagged'] ) ? '«' . self::clip( $st['tagged'][0], 120 ) . '» no se verá' : self::join( array_map( function ( $one ) { return '«' . self::clip( $one, 120 ) . '»'; }, array_slice( $st['tagged'], 0, 4 ) ) ) . ' no se verán' ) . ' en la página: entre «<» y «>» el navegador lo toma por una etiqueta y lo oculta. Pide el correo sin esos signos.';
+			// Sin escribir los signos: los textos que vuelven al modelo se limpian de etiquetas y se iría la explicación.
+			$out[] = ( 1 === count( $st['tagged'] ) ? 'Este correo no se verá' : 'Estos correos no se verán' ) . ' en la página: ' . self::join( array_map( function ( $one ) { return self::clip( trim( $one, '<>' ), 120 ); }, array_slice( $st['tagged'], 0, 4 ) ) ) . '. Va entre los signos de menor y mayor que, y el navegador lo toma por una etiqueta. Pídelo sin esos signos.';
 		}
 		if ( $st['invisible'] ) {
 			$out[] = 'Lleva letras invisibles o muchos espacios seguidos. Si no lo pediste tú, di que no.';

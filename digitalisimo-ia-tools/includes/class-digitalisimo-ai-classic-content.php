@@ -869,7 +869,7 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 		}
 		$bare = Digitalisimo_AI_Assistant_Tools::bare_mails( $text );
 		if ( $bare !== $text && (string) wp_kses_post( $bare ) === self::amp( $bare ) ) {
-			return self::error( 'unsafe', 'un correo entre «<» y «>» no se ve en la página: el navegador lo toma por una etiqueta. Escríbelo sin esos signos: «' . self::clip( $bare, 300 ) . '».' );
+			return self::error( 'unsafe', 'un correo escrito entre los signos de menor y mayor que no se ve en la página: el navegador lo toma por una etiqueta. Escríbelo sin esos signos: «' . self::clip( $bare, 300 ) . '».' );
 		}
 		return self::error( 'unsafe', 'lo nuevo trae código o etiquetas que el sitio no permite aquí (' . self::removed( $text ) . '): no lo guardo. Así sí se puede guardar: «' . self::clip( $safe, 300 ) . '».' );
 	}
