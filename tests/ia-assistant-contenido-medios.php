@@ -533,6 +533,23 @@ t_ask( $NAME, $pide2 + array( 'page' => 2 ) );
 $sent  = t_sent()['datos'];
 remove_filter( 'digitalisimo_ai_unused_seconds', $nada );
 check( array() === $sent['archivos'] && false !== strpos( $sent['nota'], 'no alcancé a volver a comprobarlos' ), 'R1: y si no da tiempo de comprobarlos, no se nombran: ' . t_json( $sent ) );
+// El consejo recorre los mismos archivos: con «la misma página y un limit menor» salían otros y ésos quedaban sin revisar.
+foreach ( array( array( 2, 5 ), array( 3, 4 ), array( 2, 7 ), array( 4, 3 ), array( 2, 2 ) ) as $caso ) {
+	add_filter( 'digitalisimo_ai_unused_seconds', $nada );
+	t_ask( $NAME, array( 'page' => $caso[0], 'limit' => $caso[1] ) + $pide2 );
+	$nota = (string) ( t_sent()['datos']['nota'] ?? '' );
+	remove_filter( 'digitalisimo_ai_unused_seconds', $nada );
+	t_ask( $NAME, array( 'page' => $caso[0], 'limit' => $caso[1] ) + $pide2 );
+	$toca  = array_column( t_sent()['datos']['archivos'], 'media_id' );
+	$salen = array();
+	preg_match( '/limit (\d+)/', $nota, $tope );
+	preg_match_all( '/page (\d+)|, (\d+)(?=,| y page)/', $nota, $pags );
+	foreach ( array_filter( array_merge( $pags[1], $pags[2] ) ) as $una_pag ) {
+		t_ask( $NAME, array( 'page' => (int) $una_pag, 'limit' => (int) ( $tope[1] ?? 0 ) ) + $pide2 );
+		$salen = array_merge( $salen, array_column( t_sent()['datos']['archivos'] ?? array(), 'media_id' ) );
+	}
+	check( $toca && (int) ( $tope[1] ?? 99 ) < $caso[1] && ! array_diff( $toca, $salen ), 'R1: el consejo para los que faltaron (page ' . $caso[0] . ', limit ' . $caso[1] . ') pasa por los mismos archivos: ' . $nota );
+}
 unset( $GLOBALS['posts'][ $tarde ], $GLOBALS['meta'][ $tarde ] );
 $fresh();
 $db->db_down = true;

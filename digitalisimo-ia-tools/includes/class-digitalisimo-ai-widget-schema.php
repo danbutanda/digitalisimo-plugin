@@ -485,10 +485,13 @@ final class Digitalisimo_AI_Widget_Schema {
 
 	/** ¿Ese ajuste lleva puesta una clave viva (de un servicio, o la dirección secreta de un webhook)? */
 	public static function live_secret( $key, $value, $control = null ) {
+		if ( self::is_webhook( $key, $control ) ) {
+			return '' !== self::webhook_host( $key, $value, $control ); // La misma pregunta que se hace la tarjeta: con o sin «https://».
+		}
 		if ( ! is_string( $value ) || strlen( trim( $value ) ) < 8 || preg_match( '/\s/', trim( $value ) ) ) {
 			return false;
 		}
-		return self::is_webhook( $key, $control ) ? (bool) preg_match( '#^https?://[^/?\#]+[/?\#].#i', $value ) : self::is_secret( $key, $control );
+		return self::is_secret( $key, $control );
 	}
 
 	/** Los tipos de control donde alguien escribe una clave. Una lista de opciones, un interruptor o un color no la guardan. */

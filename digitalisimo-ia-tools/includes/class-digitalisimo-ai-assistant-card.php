@@ -444,13 +444,13 @@ final class Digitalisimo_AI_Assistant_Card {
 		);
 	}
 
-	/** Los correos que lleva la entrada, sin repetir (para nombrarlos en el aviso). */
+	/** Los correos que lleva la entrada, sin repetir (para nombrarlos en el aviso). «usuario:clave@servidor» de una dirección no es uno: ahí se leía la clave. */
 	private static function emails( $value, array &$out = array() ) {
 		if ( is_array( $value ) ) {
 			foreach ( $value as $item ) {
 				self::emails( $item, $out );
 			}
-		} elseif ( is_string( $value ) && preg_match_all( '/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i', $value, $m ) ) {
+		} elseif ( is_string( $value ) && preg_match_all( '/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i', (string) preg_replace( '#//[^\s/?\#"\'<>]*@#', '//', $value ), $m ) ) {
 			foreach ( $m[0] as $mail ) {
 				$out[ strtolower( $mail ) ] = $mail;
 			}

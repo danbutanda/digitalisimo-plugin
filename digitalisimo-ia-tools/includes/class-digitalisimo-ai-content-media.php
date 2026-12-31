@@ -325,7 +325,7 @@ final class Digitalisimo_AI_Content_Media extends Digitalisimo_AI_Content_Tool {
 				$late = empty( $seen['fresh'] ) ? self::used_since( $rows ) : array( 0, 0 );
 				$out['revisados'] = count( $all );
 				$out['sin_usar']  = count( $left ) - $late[0];
-				$out['nota']      = ( $late[0] ? ( 1 === $late[0] ? 'Dejé fuera uno que ya se usa' : 'Dejé fuera ' . $late[0] . ' que ya se usan' ) . ' desde que empecé a revisar. ' : '' ) . ( $late[1] ? 'A ' . $late[1] . ' no alcancé a volver a comprobarlos y no los nombro: pide esta misma página con un limit menor. ' : '' ) . 'Son los que no encontré en uso entre los ' . count( $all ) . ' revisados' . ( count( $all ) >= self::SCAN ? ' (los más nuevos; para los de antes, pide otra vez con before)' : '' ) . '. ' . self::UNSEEN;
+				$out['nota']      = ( $late[0] ? ( 1 === $late[0] ? 'Dejé fuera uno que ya se usa' : 'Dejé fuera ' . $late[0] . ' que ya se usan' ) . ' desde que empecé a revisar. ' : '' ) . ( $late[1] ? 'A ' . $late[1] . ' no alcancé a volver a comprobarlos y no los nombro: ' . self::fewer( $page, $limit ) . ' ' : '' ) . 'Son los que no encontré en uso entre los ' . count( $all ) . ' revisados' . ( count( $all ) >= self::SCAN ? ' (los más nuevos; para los de antes, pide otra vez con before)' : '' ) . '. ' . self::UNSEEN;
 			} else {
 				$more = count( $all ) > $page * $limit;
 				$rows = array_slice( $all, ( $page - 1 ) * $limit, $limit );
@@ -336,6 +336,17 @@ final class Digitalisimo_AI_Content_Media extends Digitalisimo_AI_Content_Tool {
 			$out['siguiente'] = 'Hay más: page ' . ( $page + 1 ) . '.';
 		}
 		return $out;
+	}
+
+	/** Cómo pedir los mismos archivos de menos en menos: la misma página con otro limit son otros. */
+	private static function fewer( $page, $limit ) {
+		if ( $limit < 2 ) {
+			return 'repite la misma llamada.';
+		}
+		$less  = (int) ceil( $limit / 2 );
+		$pages = range( intdiv( ( $page - 1 ) * $limit, $less ) + 1, (int) ceil( $page * $limit / $less ) );
+		$last  = array_pop( $pages );
+		return 'pide esos mismos con limit ' . $less . ', page ' . implode( ', ', $pages ) . ' y page ' . $last . '.';
 	}
 
 	/**

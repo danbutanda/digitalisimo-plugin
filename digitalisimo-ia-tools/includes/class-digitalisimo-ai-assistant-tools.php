@@ -2286,6 +2286,8 @@ final class Digitalisimo_AI_Assistant_Tools {
 			foreach ( $value as $key => $item ) {
 				if ( is_string( $key ) && self::is_secret( $key ) && is_scalar( $item ) && '' !== (string) $item && ! is_bool( $item ) && ! self::names_a_setting( $key, $item, $value, $tool ) ) {
 					$value[ $key ] = self::MASK;
+				} elseif ( is_string( $key ) && '' !== self::webhook_shown( $key, $item ) ) {
+					$value[ $key ] = self::webhook_shown( $key, $item );
 				} else {
 					$value[ $key ] = self::mask( $item, $depth + 1, $tool );
 				}
@@ -2309,6 +2311,17 @@ final class Digitalisimo_AI_Assistant_Tools {
 
 	public static function is_secret( $key ) {
 		return (bool) preg_match( self::SECRET_KEYS, (string) $key ) && ! preg_match( self::PUBLIC_KEYS, (string) $key );
+	}
+
+	/** La dirección de un webhook es su clave: se dice a qué servidor va y nada más. '' si no lleva nada que tapar o es de este sitio. */
+	private static function webhook_shown( $key, $value ) {
+		if ( ! is_string( $value ) || false === stripos( (string) $key, 'webhook' ) ) {
+			return '';
+		}
+		require_once __DIR__ . '/class-digitalisimo-ai-widget-schema.php';
+		$host = Digitalisimo_AI_Widget_Schema::webhook_host( $key, $value );
+		$bare = strtolower( (string) preg_replace( '#^[^/]*//#', '', $host ) );
+		return '' === $host || strtolower( (string) wp_parse_url( home_url( '/' ), PHP_URL_HOST ) ) === $bare ? '' : $host . '/' . self::MASK;
 	}
 
 	/** Quita de un texto las claves de proveedor configuradas y lo que tiene forma de clave de API. */
@@ -2473,6 +2486,8 @@ final class Digitalisimo_AI_Assistant_Tools {
 			return $out;
 		}
 		if ( is_string( $value ) ) {
+			$safe  = self::webhook_shown( $key, $value );
+			$value = '' !== $safe ? $safe : $value;
 			self::inspect( $value, (string) $key, $st );
 			return self::visible( $value, $st );
 		}
