@@ -155,13 +155,17 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			add_filter( 'digitalisimo_ai_assistant_draft_mode', array( __CLASS__, 'draft_mode' ), 20, 4 );
 			add_filter( 'digitalisimo_ai_assistant_verify', array( __CLASS__, 'verify' ), 10, 3 );
 			add_filter( 'digitalisimo_ai_widget_dynamic_tag', array( __CLASS__, 'dynamic_tag' ), 10, 3 );
+			add_filter( 'digitalisimo_ai_widget_foreign_tag', array( __CLASS__, 'foreign_tag' ), 10, 2 );
 			add_filter( 'wp_register_ability_args', array( __CLASS__, 'publish_args' ), 20, 2 );
+			add_filter( 'post_updated', array( __CLASS__, 'keep_pending' ), 99, 3 );
 		}
 	}
 
 	/**
-	 * `elementor/publish-document` publica el autoguardado de la persona sin mirar si la página cambió después de él: lo de
-	 * antes borraba lo de ahora. Si es más viejo que la página, se queda en su historial y se dice.
+	 * `elementor/publish-document` publica el autoguardado de la persona sin mirar si el DISEÑO de la página cambió después:
+	 * lo de antes borraba lo de ahora. Si es de esta herramienta y se hizo sobre otro diseño, se queda en el historial y se
+	 * dice. Un cambio del título, la contraseña o el autor no cuenta, y sin huella (cambios de antes o de otras
+	 * herramientas) publica como siempre.
 	 */
 	public static function publish_args( $args, $name = '' ) {
 		if ( 'elementor/publish-document' !== $name || ! is_array( $args ) || ! is_callable( $args['execute_callback'] ?? null ) ) {
@@ -169,31 +173,80 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		}
 		$inner = $args['execute_callback'];
 		if ( isset( $args['output_schema']['properties'] ) && is_array( $args['output_schema']['properties'] ) ) {
-			$args['output_schema']['properties']['old_changes'] = array( 'type' => 'string', 'description' => 'Present when your pending changes were older than the page and were not published.' );
+			$args['output_schema']['properties']['old_changes'] = array( 'type' => 'string', 'description' => 'Present when your pending changes were made on an older design of the page and were not published.' );
 		}
 		$args['execute_callback'] = static function ( ...$params ) use ( $inner ) {
 			$post_id = is_array( $params[0] ?? null ) ? (int) ( $params[0]['post_id'] ?? 0 ) : 0;
-			$old     = $post_id > 0 && current_user_can( 'edit_post', $post_id ) && self::shelve_old_autosave( $post_id );
+			$old     = $post_id > 0 && current_user_can( 'edit_post', $post_id ) && self::shelve_old_design( $post_id );
 			$result  = call_user_func_array( $inner, $params );
 			if ( $old && is_array( $result ) ) {
-				$result['old_changes'] = 'Tenías cambios sin publicar más viejos que la página (alguien la cambió después): no se publicaron, para no borrar lo de ahora. Siguen en el historial de la página, en el editor.';
+				$result['old_changes'] = 'Tenías cambios sin publicar hechos sobre un diseño anterior de la página (alguien la rediseñó después): no se publicaron, para no borrar lo de ahora. Siguen en el historial de la página, en el editor.';
 			}
 			return $result;
 		};
 		return $args;
 	}
 
-	/** El autoguardado de esta persona, si es de antes de lo último que se guardó en la página, pasa a ser una revisión más. */
-	private static function shelve_old_autosave( $post_id ) {
+	/** En el autoguardado: la huella del diseño de la página sobre el que se hizo, y la del suyo como lo dejó esta herramienta. */
+	const BASE_META = '_digitalisimo_ai_base';
+
+	private static function own_autosave( $post_id ) {
+		$auto = function_exists( 'wp_get_post_autosave' ) ? wp_get_post_autosave( (int) $post_id, get_current_user_id() ) : false;
+		return $auto ? $auto : null;
+	}
+
+	/**
+	 * ¿Sobre qué diseño de la página se hizo ese autoguardado? '' si no se sabe: lo hizo otra herramienta, o ésta y después
+	 * otra lo volvió a escribir (WordPress reutiliza el mismo autoguardado de cada persona).
+	 */
+	private static function base_of( $autosave_id ) {
+		$mark = function_exists( 'get_metadata' ) ? get_metadata( 'post', (int) $autosave_id, self::BASE_META, true ) : '';
+		return is_array( $mark ) && (string) ( $mark['suyo'] ?? '' ) === self::design_of( $autosave_id ) ? (string) ( $mark['base'] ?? '' ) : '';
+	}
+
+	/** ¿Ese autoguardado es de un diseño que la página ya no tiene? */
+	private static function is_outdated( $autosave_id, $post_id ) {
+		$base = self::base_of( $autosave_id );
+		return '' !== $base && self::design_of( $post_id ) !== $base;
+	}
+
+	/** El autoguardado de esta persona, si se hizo sobre otro diseño de la página, pasa a ser una revisión más. */
+	private static function shelve_old_design( $post_id ) {
 		self::reread_post( $post_id );
-		$page = get_post( $post_id );
-		$auto = function_exists( 'wp_get_post_autosave' ) ? wp_get_post_autosave( $post_id, get_current_user_id() ) : false;
-		if ( ! $page || ! $auto || (string) $auto->post_modified_gmt >= (string) $page->post_modified_gmt || ! isset( $GLOBALS['wpdb'] ) ) {
+		$auto = self::own_autosave( $post_id );
+		if ( ! $auto || ! self::is_outdated( $auto->ID, $post_id ) || ! isset( $GLOBALS['wpdb'] ) ) {
 			return false;
 		}
-		$GLOBALS['wpdb']->update( $GLOBALS['wpdb']->posts, array( 'post_name' => $post_id . '-revision-v1' ), array( 'ID' => (int) $auto->ID ) ); // phpcs:ignore WordPress.DB
+		$GLOBALS['wpdb']->update( $GLOBALS['wpdb']->posts, array( 'post_name' => (int) $post_id . '-revision-v1' ), array( 'ID' => (int) $auto->ID ) ); // phpcs:ignore WordPress.DB
+		self::reread_post( $post_id );
 		clean_post_cache( (int) $auto->ID );
 		return true;
+	}
+
+	/**
+	 * Cambiar el título, la contraseña o el autor de una página la hace más nueva que sus autoguardados, y el constructor
+	 * deja de reconocer los cambios que alguien ya confirmó. Si el diseño sigue siendo aquél sobre el que se hicieron, siguen
+	 * pendientes.
+	 */
+	public static function keep_pending( $post_id, $after = null, $before = null ) {
+		if ( ! is_object( $after ) || ! is_object( $before ) || 'revision' === ( $after->post_type ?? '' ) || ! isset( $GLOBALS['wpdb'] ) || ! method_exists( $GLOBALS['wpdb'], 'get_results' ) || ! method_exists( $GLOBALS['wpdb'], 'esc_like' ) || 'builder' !== (string) get_post_meta( (int) $post_id, '_elementor_edit_mode', true ) ) {
+			return;
+		}
+		$db   = $GLOBALS['wpdb'];
+		$rows = (array) $db->get_results( $db->prepare( "SELECT ID, post_modified_gmt FROM {$db->posts} WHERE post_parent = %d AND post_type = 'revision' AND post_name LIKE %s AND post_modified_gmt > %s AND post_modified_gmt <= %s", (int) $post_id, $db->esc_like( (int) $post_id . '-autosave' ) . '%', (string) $before->post_modified_gmt, (string) $after->post_modified_gmt ) ); // phpcs:ignore WordPress.DB
+		foreach ( $rows as $row ) {
+			$base = self::base_of( $row->ID );
+			if ( '' !== $base && self::design_of( $post_id ) === $base ) {
+				self::newer_than( $row->ID, (string) $after->post_modified_gmt );
+			}
+		}
+	}
+
+	/** Pone la fecha de un autoguardado un segundo después de ésa. */
+	private static function newer_than( $autosave_id, $gmt ) {
+		$next = gmdate( 'Y-m-d H:i:s', strtotime( $gmt . ' UTC' ) + 1 );
+		$GLOBALS['wpdb']->update( $GLOBALS['wpdb']->posts, array( 'post_modified_gmt' => $next, 'post_modified' => get_date_from_gmt( $next ) ), array( 'ID' => (int) $autosave_id ) ); // phpcs:ignore WordPress.DB
+		wp_cache_delete( (int) $autosave_id, 'posts' );
 	}
 
 	/** Un borrador que creó esta conversación se arma sin tarjeta, como con las herramientas del constructor. */
@@ -439,6 +492,11 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		try {
 			$doc = method_exists( $docs, 'get_doc_or_auto_save' ) ? $docs->get_doc_or_auto_save( (int) $post_id, get_current_user_id() ) : null;
 			$doc = $doc ? $doc : $docs->get( (int) $post_id, false );
+			// Lo pendiente se hizo sobre un diseño que la página ya no tiene: se trabaja sobre la página de hoy.
+			$auto = $doc && method_exists( $doc, 'get_post' ) ? (int) $doc->get_post()->ID : (int) $post_id;
+			if ( $auto !== (int) $post_id && self::is_outdated( $auto, $post_id ) ) {
+				$doc = $docs->get( (int) $post_id, false );
+			}
 		} catch ( \Throwable $e ) {
 			return null;
 		}
@@ -568,6 +626,13 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		if ( ! $doc || ! class_exists( self::MUTATOR ) ) {
 			return self::error( 'no_document', 'No pude abrir ese documento con el constructor. No cambié nada.', 409 );
 		}
+		// ¿Se suma a lo que ya estaba pendiente, o es un autoguardado nuevo sobre el diseño de hoy?
+		$added = method_exists( $doc, 'get_post' ) && (int) $doc->get_post()->ID !== (int) $post_id;
+		self::$adding = $added ? self::design_of( $doc->get_post()->ID ) : '';
+		if ( ! $added ) {
+			self::shelve_old_design( $post_id );
+			$doc = self::builder_doc( $post_id );
+		}
 		try {
 			$saved = call_user_func( array( self::MUTATOR, 'instance' ) )->save_as_draft( $doc, $tree, true );
 		} catch ( \Throwable $e ) {
@@ -581,6 +646,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			return self::error( 'save_failed', 'El constructor no guardó ese documento (tu usuario no puede editarlo con él). No cambié nada.', 409 );
 		}
 		self::keep_newer( $post_id, $saved );
+		self::mark_base( $post_id, $saved, $added );
 		// El CSS y la caché de ESE documento los quita el propio guardado del constructor (Document::save()): no se vacía
 		// la caché de todo el sitio por una pieza.
 		$now = self::tree( $post_id );
@@ -600,11 +666,28 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		$page = get_post( (int) $post_id );
 		$auto = get_post( (int) $auto->ID );
 		if ( $page && $auto && (string) $auto->post_modified_gmt <= (string) $page->post_modified_gmt ) {
-			$next = strtotime( $page->post_modified_gmt . ' UTC' ) + 1;
-			$GLOBALS['wpdb']->update( $GLOBALS['wpdb']->posts, array( 'post_modified_gmt' => gmdate( 'Y-m-d H:i:s', $next ), 'post_modified' => get_date_from_gmt( gmdate( 'Y-m-d H:i:s', $next ) ) ), array( 'ID' => (int) $auto->ID ) ); // phpcs:ignore WordPress.DB
+			self::newer_than( $auto->ID, (string) $page->post_modified_gmt );
 			self::reread_post( $post_id );
 		}
 	}
+
+	/** Anota en el autoguardado sobre qué diseño de la página se hizo (BASE_META). Si se sumó a lo de otra herramienta, no se sabe. */
+	private static function mark_base( $post_id, $saved, $added ) {
+		$auto = is_object( $saved ) && method_exists( $saved, 'get_post' ) ? (int) $saved->get_post()->ID : 0;
+		if ( ! $auto || $auto === (int) $post_id || ! function_exists( 'update_metadata' ) ) {
+			return;
+		}
+		$mark = get_metadata( 'post', $auto, self::BASE_META, true );
+		$base = $added ? ( is_array( $mark ) && self::$adding === (string) ( $mark['suyo'] ?? '' ) ? (string) $mark['base'] : '' ) : self::design_of( $post_id );
+		if ( '' === $base ) {
+			delete_metadata( 'post', $auto, self::BASE_META );
+			return;
+		}
+		update_metadata( 'post', $auto, self::BASE_META, array( 'base' => $base, 'suyo' => self::design_of( $auto ) ) );
+	}
+
+	/** @var string El diseño del autoguardado justo antes de sumarle un cambio. */
+	private static $adding = '';
 
 	/**
 	 * Después de un guardado que falló o que no dejó lo esperado, lo que de verdad quedó, leído de la base: `before` (nada
@@ -1519,6 +1602,11 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 	/** Los espacios de nombres del constructor y los nuestros. */
 	const OWN_SPACES = array( 'Elementor\\Core\\', 'Elementor\\Modules\\', 'Elementor\\Includes\\', 'ElementorPro\\Modules\\', 'Digitalisimo\\Elements\\', 'Digitalisimo\\Store\\' );
 
+	/** ¿Esa etiqueta dinámica es de otro complemento? (filtro `digitalisimo_ai_widget_foreign_tag`) */
+	public static function foreign_tag( $foreign, $name = '' ) {
+		return $foreign || (bool) self::foreign_tags( array( sprintf( '[elementor-tag id="x" name="%s" settings="%%7B%%7D"]', preg_replace( '/[^A-Za-z0-9_\-]/', '', (string) $name ) ) ) );
+	}
+
 	/** Las etiquetas dinámicas que no son del constructor ni nuestras. @return string[] */
 	private static function foreign_tags( array $settings ) {
 		$plugin = self::plugin();
@@ -2198,33 +2286,25 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		$wash = function ( $value ) use ( &$wash ) {
 			return is_array( $value ) ? array_map( $wash, $value ) : ( is_string( $value ) ? wp_kses_post( $value ) : $value );
 		};
-		$lost = Digitalisimo_AI_Classic_Content::lost( $after, $wash( $after ), $mine );
+		$lost = Digitalisimo_AI_Classic_Content::lost( $after, $wash( $after ), $mine, true );
 		if ( $lost['mine'] ) {
-			return 'Tu usuario no tiene permiso de HTML libre: al guardar, el sitio quitaría código de esa pieza (' . self::join( array_slice( $lost['mine'], 0, 4 ) ) . '). No cambié nada. Pídeselo a un administrador del sitio.';
+			return 'Tu usuario no tiene permiso de HTML libre: al guardar, el sitio quitaría o cambiaría código de esa pieza (' . self::join( array_slice( $lost['mine'], 0, 4 ) ) . '). No cambié nada. Pídeselo a un administrador del sitio.';
 		}
-		$other = array_merge( $lost['code'], $lost['other'] );
-		return $other ? 'Tu usuario no tiene permiso de HTML libre, y guardar esta página desde él borraría contenido de otras piezas (' . self::join( array_slice( $other, 0, 4 ) ) . '). No cambié nada. Pídeselo a un administrador del sitio.' : '';
+		if ( $lost['code'] ) {
+			return 'Tu usuario no tiene permiso de HTML libre, y guardar esta página desde él borraría código de otras piezas (' . self::join( array_slice( $lost['code'], 0, 4 ) ) . '). No cambié nada. Pídeselo a un administrador del sitio.';
+		}
+		return $lost['other'] ? 'Tu usuario no tiene permiso de HTML libre, y guardar esta página desde él cambiaría el CSS o el código de otras piezas (' . self::join( array_slice( $lost['other'], 0, 4 ) ) . '). No cambié nada. Pídeselo a un administrador del sitio.' : '';
 	}
 
 	/** Una pieza sin las claves vivas que tenga puestas, para el registro de deshacer: [ la copia, cómo se llaman ]. */
 	private static function without_secrets( array $node ) {
 		$names = array();
-		$walk  = function ( $value, $key = '' ) use ( &$walk, &$names ) {
-			if ( is_array( $value ) ) {
-				foreach ( $value as $k => $one ) {
-					$value[ $k ] = $walk( $one, is_string( $k ) ? $k : $key );
-				}
-				return $value;
-			}
-			if ( Digitalisimo_AI_Widget_Schema::live_secret( $key, $value ) ) {
-				$names[] = str_replace( '_', ' ', (string) $key );
-				return self::GONE;
-			}
-			return $value;
-		};
-		$clean = function ( array $el ) use ( &$clean, $walk ) {
+		$clean = function ( array $el ) use ( &$clean, &$names ) {
+			$widget   = 'widget' === ( $el['elType'] ?? '' ) ? self::widget( $el['widgetType'] ?? '' ) : null;
+			$controls = $widget && ! self::is_atomic( $widget ) ? self::controls_of( $widget ) : array();
+			$controls = is_wp_error( $controls ) ? array() : $controls;
 			if ( isset( $el['settings'] ) && is_array( $el['settings'] ) ) {
-				$el['settings'] = $walk( $el['settings'] );
+				$el['settings'] = self::hide_secrets( $el['settings'], $controls, $names );
 			}
 			if ( ! empty( $el['elements'] ) && is_array( $el['elements'] ) ) {
 				$el['elements'] = array_map( function ( $kid ) use ( $clean ) { return is_array( $kid ) ? $clean( $kid ) : $kid; }, $el['elements'] );
@@ -2233,6 +2313,39 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		};
 		$node = $clean( $node );
 		return array( $node, array_values( array_unique( $names ) ) );
+	}
+
+	/** Unos ajustes con sus claves vivas cambiadas por GONE, según el control de cada uno. */
+	private static function hide_secrets( array $settings, array $controls, array &$names ) {
+		foreach ( $settings as $key => $value ) {
+			$control = is_array( $controls[ $key ] ?? null ) ? $controls[ $key ] : null;
+			if ( is_array( $value ) ) {
+				$fields = $control && 'repeater' === (string) ( $control['type'] ?? '' ) ? Digitalisimo_AI_Widget_Schema::fields( $control ) : array();
+				foreach ( $value as $i => $item ) {
+					if ( is_array( $item ) && $fields ) {
+						$settings[ $key ][ $i ] = self::hide_secrets( $item, $fields, $names );
+					}
+				}
+			} elseif ( Digitalisimo_AI_Widget_Schema::live_secret( (string) $key, $value, $control ) ) {
+				$label            = $control ? trim( wp_strip_all_tags( (string) ( $control['label'] ?? '' ) ) ) : '';
+				$names[]          = '«' . self::clip( '' !== $label ? $label : str_replace( '_', ' ', (string) $key ), 40 ) . '»';
+				$settings[ $key ] = self::GONE;
+			}
+		}
+		return $settings;
+	}
+
+	/** De una pieza, las claves que deshacer no podría regresar: al quitarla, todas; al configurarla, las que se cambian. */
+	private static function lost_secrets( array $plan ) {
+		if ( ! in_array( $plan['action'], array( 'remove', 'configure' ), true ) ) {
+			return array();
+		}
+		$node = $plan['node'];
+		if ( 'configure' === $plan['action'] ) {
+			$node['elements'] = array_values( array_filter( (array) ( $node['elements'] ?? array() ), function ( $kid ) use ( $plan ) { return in_array( (string) ( $kid['id'] ?? '' ), (array) ( $plan['diff']['removed'] ?? array() ), true ); } ) );
+			$node['settings'] = array_intersect_key( (array) ( $node['settings'] ?? array() ), array_flip( (array) $plan['changed'] ) );
+		}
+		return self::without_secrets( $node )[1];
 	}
 
 	/** Lo que va en el registro en lugar de una clave viva. */
@@ -2495,9 +2608,9 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			$entry  = array( 'post' => (int) $post->ID, 'action' => $action, 'element' => (string) $plan['element'], 'widget' => (string) $plan['widget'], 'name' => (string) $plan['name'], 'where' => self::where( $post ), 'pending' => 1, 'print' => self::print_of( $input ), 'tree_was' => self::hash( $plan['tree'] ), 'old_format' => $plan['old_format'] ? 1 : 0 );
 			if ( 'configure' === $action || 'remove' === $action ) {
 				// Sin las claves vivas que tenga puestas: el registro vive en las opciones del sitio.
-				list( $copy, $hidden ) = self::without_secrets( $plan['node'] );
-				$entry['node_was']     = self::hash( $plan['node'] );
-				$entry['hidden']       = $hidden;
+				list( $copy )      = self::without_secrets( $plan['node'] );
+				$entry['node_was'] = self::hash( $plan['node'] );
+				$entry['hidden']   = self::lost_secrets( $plan );
 				$entry                += 'configure' === $action ? array( 'before' => $copy ) : array( 'removed' => $copy, 'from' => array( 'parent' => $plan['at']['parent'], 'index' => $plan['at']['index'] ) );
 			} else {
 				$entry += array( 'piece' => (string) $plan['piece'] );
@@ -2531,6 +2644,12 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 					return self::error( 'save_failed', $why . ( $returned ? ' Devolví la página a como estaba.' : ' La página está como estaba: no cambié nada.' ), $returned || ! is_wp_error( $saved ) ? 500 : 409 );
 				}
 				if ( 'after' !== $state ) {
+					$left = self::tree( (int) $post->ID );
+					if ( 'move' === $action && ! is_wp_error( $left ) && ! self::locate( $left, (string) $plan['element'] ) ) {
+						// Se quería mover y se perdió: deshacer es devolverla a su lugar, y para eso hace falta la pieza.
+						list( $copy ) = self::without_secrets( $plan['node'] );
+						self::update_entry( $id, array( 'action' => 'remove', 'removed' => $copy, 'node_was' => self::hash( $plan['node'] ), 'hidden' => self::without_secrets( $plan['node'] )[1] ) );
+					}
 					return self::error( 'save_failed', $why . ' No quedó completo y no pude devolver la página a como estaba: la copia para deshacerlo sigue guardada (action undo, change_id ' . $id . '). Revisa la página antes de repetir.', 500 );
 				}
 				// Sí quedó: lo que falló fue otro complemento, después de guardar.
@@ -2588,7 +2707,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 				$note[]              = self::PENDING;
 			}
 			if ( ! empty( $entry['hidden'] ) ) {
-				$note[] = 'remove' === $action ? 'Llevaba puesta una clave de un servicio, que no se copió: si se deshace, hay que volver a escribirla.' : 'La clave de un servicio que lleva esa pieza no se copió para deshacer: deshacer la deja como esté.';
+				$note[] = self::secret_words( $entry['hidden'], $action );
 			}
 			if ( $plan['old_format'] ) {
 				$note[] = self::OLD_FORMAT;
@@ -2689,7 +2808,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			$before = self::with_secrets( $entry['before'], $here['node'] );
 			$after  = self::put_node( $tree, $element, $before );
 			$touch  = array_merge( self::ids_of( $here['node'] ), self::ids_of( $before ) );
-			$secret = ! empty( $entry['hidden'] ) ? 'La clave de un servicio que lleva esa pieza (' . self::join( (array) $entry['hidden'] ) . ') no se guarda para deshacer: quedó la que tiene ahora.' : '';
+			$secret = ! empty( $entry['hidden'] ) ? 'Lo que tenía antes en ' . self::join( (array) $entry['hidden'] ) . ' (la clave de un servicio) no se guardó para deshacer: queda lo que tiene ahora.' : '';
 		} else {
 			$from   = is_array( $entry['from'] ?? null ) ? $entry['from'] : array( 'parent' => '', 'index' => 0 );
 			$parent = (string) ( $from['parent'] ?? '' );
@@ -2703,7 +2822,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 				$back   = self::with_secrets( $entry['removed'], array() );
 				$after  = self::insert( $tree, $parent, (int) ( $from['index'] ?? 0 ), $back );
 				$touch  = self::ids_of( $back );
-				$secret = ! empty( $entry['hidden'] ) ? 'La pieza llevaba puesta la clave de un servicio (' . self::join( (array) $entry['hidden'] ) . '), que no se guarda para deshacer: hay que volver a escribirla.' : '';
+				$secret = ! empty( $entry['hidden'] ) ? 'La pieza vuelve sin ' . self::join( (array) $entry['hidden'] ) . ' (la clave de un servicio), que no se guardó para deshacer: hay que volver a escribirla.' : '';
 			} else {
 				// move: la pieza (o su envoltura) sigue donde la dejó el cambio.
 				$piece = self::locate( $tree, (string) ( $entry['piece'] ?? '' ) );
@@ -2828,6 +2947,10 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			$text = 'Voy a quitar la pieza ' . $plan['name'] . ' de ' . $where . '.' . ( '' !== $inside ? ' ' . $inside : '' );
 			$ack  = count( $diff['removed'] ) > 1 ? 'Sí, quiero quitarla con lo que tiene dentro.' : '';
 		}
+		$secret = self::lost_secrets( $plan );
+		if ( $secret ) {
+			$text .= ' Ojo: ' . self::secret_words( $secret, $action );
+		}
 		if ( $plan['live'] ) {
 			$text .= ' Queda guardado sin publicar: tus visitantes lo verán cuando lo publiques.';
 		}
@@ -2905,6 +3028,11 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		return implode( ' ', $parts );
 	}
 
+	/** Que deshacer no regresaría esa clave, dicho antes de hacer el cambio. */
+	private static function secret_words( array $names, $action ) {
+		return ( 'remove' === $action ? 'lleva puesta la clave de un servicio (' . self::join( $names ) . '). Esa clave no se copia: si después lo deshaces, la pieza vuelve sin ella y hay que escribirla otra vez.' : 'la clave de hoy en ' . self::join( $names ) . ' no se copia: si después lo deshaces, no regresa.' );
+	}
+
 	protected static function undo_card( array $plan ) {
 		$entry = $plan['entry'];
 		$says  = array(
@@ -2914,7 +3042,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			'move'      => 'Voy a regresar la pieza ' . (string) ( $entry['name'] ?? '' ) . ' a donde estaba en ' . (string) $entry['where'] . '.',
 			'configure' => 'Voy a dejar la pieza ' . (string) ( $entry['name'] ?? '' ) . ' de ' . (string) $entry['where'] . ' como estaba antes de mi cambio.',
 		);
-		return array( 'text' => $says[ (string) ( $entry['action'] ?? '' ) ] ?? 'Voy a dejar ' . (string) $entry['where'] . ' como estaba antes de ese cambio.', 'undo' => false, 'server_input' => array( 'plan_seal' => self::seal( $plan ) ) );
+		return array( 'text' => ( $says[ (string) ( $entry['action'] ?? '' ) ] ?? 'Voy a dejar ' . (string) $entry['where'] . ' como estaba antes de ese cambio.' ) . ( '' !== (string) ( $plan['kept_secrets'] ?? '' ) ? ' Ojo: ' . $plan['kept_secrets'] : '' ), 'undo' => false, 'server_input' => array( 'plan_seal' => self::seal( $plan ) ) );
 	}
 
 	/** «Título: «Hola», Columnas: «3»»: cada ajuste que cambia, con su nombre del panel. */
@@ -2942,7 +3070,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 				$rows[] = array( $label, self::change_words( $plan, $key, true ) );
 				$old    = $plan['before'][ $key ] ?? null;
 				if ( null !== $old && '__' !== substr( $key, 0, 2 ) ) {
-					$rows[] = array( $label . ' (hoy)', self::value_words( self::told( $key, $old ), Digitalisimo_AI_Widget_Schema::is_secret( $key ), 300 ) );
+					$rows[] = array( $label . ' (hoy)', self::value_words( self::told( $key, $old, $plan['controls'][ $key ] ?? null ), Digitalisimo_AI_Widget_Schema::is_secret( $key, $plan['controls'][ $key ] ?? null ), 300 ) );
 				}
 				continue;
 			}
@@ -3001,7 +3129,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		}
 		$list = self::list_diff( $plan, $key );
 		if ( null === $list ) {
-			$new = self::value_words( $plan['settings'][ $key ], Digitalisimo_AI_Widget_Schema::is_secret( $key ), $long ? 1200 : 60 );
+			$new = self::value_words( $plan['settings'][ $key ], Digitalisimo_AI_Widget_Schema::is_secret( $key, $plan['controls'][ $key ] ?? null ), $long ? 1200 : 60 );
 			$had = is_string( $plan['before'][ $key ] ?? null ) ? strlen( $plan['before'][ $key ] ) : 0;
 			$has = is_string( $plan['settings'][ $key ] ) ? strlen( $plan['settings'][ $key ] ) : $had;
 			if ( $had > 600 && $has < $had ) {
@@ -3036,11 +3164,11 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 	}
 
 	/** Un valor de hoy en la tarjeta: sin claves; los correos, enteros para la persona y tapados en lo que vuelve al modelo. */
-	private static function told( $key, $value ) {
-		if ( is_string( $value ) && ! Digitalisimo_AI_Widget_Schema::live_secret( $key, $value ) && class_exists( 'Digitalisimo_AI_Users' ) && method_exists( 'Digitalisimo_AI_Users', 'shown_text' ) ) {
+	private static function told( $key, $value, $control = null ) {
+		if ( is_string( $value ) && ! Digitalisimo_AI_Widget_Schema::live_secret( $key, $value, $control ) && class_exists( 'Digitalisimo_AI_Users' ) && method_exists( 'Digitalisimo_AI_Users', 'shown_text' ) ) {
 			return Digitalisimo_AI_Users::shown_text( $value );
 		}
-		return Digitalisimo_AI_Widget_Schema::seen( $key, $value );
+		return Digitalisimo_AI_Widget_Schema::seen( $key, $value, $control );
 	}
 
 	/** Lo que un dato pierde: los correos o las acciones que ya no están. */
@@ -3080,13 +3208,15 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			$text = '' === $text && is_array( $item ) && ! empty( $item['url'] ) ? basename( (string) $item['url'] ) : $text;
 			return '' !== $text ? '«' . self::clip( $text, 50 ) . '»' : 'el número ' . ( $i + 1 );
 		};
-		$a = array();
-		$b = array();
+		// Una foto puede estar dos veces en la misma galería: cada una cuenta.
+		$nth = function ( array $list, $key ) { $n = 1; while ( isset( $list[ $key . ( $n > 1 ? ' ×' . $n : '' ) ] ) ) { ++$n; } return $key . ( $n > 1 ? ' ×' . $n : '' ); };
+		$a   = array();
+		$b   = array();
 		foreach ( array_values( array_filter( (array) $old, 'is_array' ) ) as $i => $item ) {
-			$a[ $id( $item, $i ) ] = array( $item, $name( $item, $i ) );
+			$a[ $nth( $a, $id( $item, $i ) ) ] = array( $item, $name( $item, $i ) );
 		}
 		foreach ( array_values( array_filter( (array) $new, 'is_array' ) ) as $i => $item ) {
-			$b[ $id( $item, $i ) ] = array( $item, $name( $item, $i ) );
+			$b[ $nth( $b, $id( $item, $i ) ) ] = array( $item, $name( $item, $i ) );
 		}
 		$out    = array( 'removed' => array_values( array_column( array_diff_key( $a, $b ), 1 ) ), 'added' => array(), 'changed' => array(), 'order' => false, 'names' => array_values( array_column( $b, 1 ) ) );
 		$fields = 'repeater' === $type ? Digitalisimo_AI_Widget_Schema::fields( $plan['controls'][ $key ] ) : array();
@@ -3107,7 +3237,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 					continue;
 				}
 				$f      = (string) $f;
-				$diff[] = '__dynamic__' === $f ? 'dato automático: ' . implode( ', ', array_map( function ( $t ) { return self::tag_words( $t ); }, (array) ( $row[0][ $f ] ?? array() ) ) ) : self::field_label( $fields, $f ) . ': ' . self::value_words( $row[0][ $f ] ?? '', Digitalisimo_AI_Widget_Schema::is_secret( $f ) );
+				$diff[] = '__dynamic__' === $f ? 'dato automático: ' . implode( ', ', array_map( function ( $t ) { return self::tag_words( $t ); }, (array) ( $row[0][ $f ] ?? array() ) ) ) : self::field_label( $fields, $f ) . ': ' . self::value_words( $row[0][ $f ] ?? '', Digitalisimo_AI_Widget_Schema::is_secret( $f, $fields[ $f ] ?? null ) );
 			}
 			if ( $diff ) {
 				$out['changed'][] = $a[ $k ][1] . ' (' . implode( '; ', $diff ) . ')';

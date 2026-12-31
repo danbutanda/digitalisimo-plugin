@@ -327,12 +327,36 @@ abstract class Digitalisimo_AI_Change_Tool {
 		$db  = $GLOBALS['wpdb'];
 		$ids = (array) $db->get_col( $db->prepare( "SELECT a.ID FROM {$db->posts} a INNER JOIN {$db->posts} p ON p.ID = a.post_parent WHERE a.post_parent = %d AND a.post_type = 'revision' AND a.post_name LIKE %s AND a.post_modified_gmt > p.post_modified_gmt AND a.post_author = %d", (int) $post_id, $db->esc_like( (int) $post_id . '-autosave' ) . '%', (int) get_current_user_id() ) ); // phpcs:ignore WordPress.DB
 		foreach ( $ids as $id ) {
-			$draft = get_post_meta( (int) $id, '_elementor_data', true );
-			if ( $draft && $draft !== get_post_meta( (int) $post_id, '_elementor_data', true ) ) {
+			// Por lo que dicen, no por cómo están escritos: el constructor reordena al guardar.
+			$draft = self::design_of( $id );
+			if ( '' !== $draft && self::design_of( $post_id ) !== $draft ) {
 				return true;
 			}
 		}
 		return false;
+	}
+
+	/** La huella del diseño guardado en una página o en un autoguardado, sin lo que el constructor acomoda; '' si no tiene. */
+	public static function design_of( $id ) {
+		$raw  = function_exists( 'get_metadata' ) ? get_metadata( 'post', (int) $id, '_elementor_data', true ) : get_post_meta( (int) $id, '_elementor_data', true );
+		$tree = is_string( $raw ) ? json_decode( $raw, true ) : $raw;
+		if ( ! is_array( $tree ) || ! $tree ) {
+			return '';
+		}
+		$flat = function ( $value ) use ( &$flat ) {
+			if ( ! is_array( $value ) ) {
+				return $value;
+			}
+			if ( isset( $value['elType'] ) && empty( $value['isInner'] ) ) {
+				unset( $value['isInner'] );
+			}
+			$value = array_map( $flat, $value );
+			if ( $value && array_keys( $value ) !== range( 0, count( $value ) - 1 ) ) {
+				ksort( $value );
+			}
+			return $value;
+		};
+		return md5( (string) wp_json_encode( $flat( $tree ) ) );
 	}
 
 	/** Quién más tiene cambios suyos sin publicar en esa página, más nuevos que ella: sus nombres. @return string[] */

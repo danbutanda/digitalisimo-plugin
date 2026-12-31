@@ -302,6 +302,44 @@ if ( modes.includes( 'chat' ) ) {
 	await mcp( two.post, 'elementor/publish-document', { post_id: two.post } );
 	const late = await mcp( two.post, 'elementor/publish-document', { post_id: two.post }, { como: 1 } );
 	expect( find( late.publica, 'chb0001' ).settings.title === 'De quien administra' && late.ok?.old_changes, 'publicar un autoguardado más viejo que la página no borra lo de ahora, y se dice', late.ok || late.error );
+	// Sólo para quien inició sesión: quitar la pieza y deshacer no puede dejarla a la vista de todos.
+	const club = await api( '/chat', { paso: 'pagina' } );
+	const rule = { digitalisimo_visibility_enable: true, digitalisimo_visibility_to: 'show', digitalisimo_visibility_relation: 'all', digitalisimo_visibility_rules: [ { _id: 'r1', rule_key: 'authentication', rule_operator: 'is', rule_authentication_value: 'authenticated' } ] };
+	const put = await mcp( club.post, 'digitalisimo-ia/page-widgets', { action: 'configure', post_id: club.post, element_id: 'cha0001', settings: rule } );
+	const was = await api( '/chat', { paso: 'socios', post: club.post } );
+	const gone = await answer( club.post, await ask( club.post, { action: 'remove', post_id: club.post, element_id: 'cha0001' } ) );
+	const again = await answer( club.post, await ask( club.post, { action: 'undo', change_id: gone.resultado?.datos?.change_id || '' } ) );
+	const now = await api( '/chat', { paso: 'socios', post: club.post } );
+	expect( put.ok?.ok && ! was.visitante && was.socio && ! now.visitante && now.socio && same( again.arbol, was.arbol ), 'una pieza sólo para socios sigue siéndolo tras quitarla y deshacer', [ put.error, was.visitante, was.socio, now.visitante, now.socio ] );
+	// Confirmado, y después cambia la contraseña o el título: publicar publica lo confirmado.
+	const flow = await api( '/chat', { paso: 'pagina' } );
+	await sleep( 1500 );
+	await answer( flow.post, await ask( flow.post, { action: 'configure', post_id: flow.post, element_id: 'cha0001', settings: { title: 'CONFIRMADO' } } ) );
+	await sleep( 1500 );
+	const pass = await mcp( flow.post, 'digitalisimo-ia/post-manage', { action: 'password', post: String( flow.post ), password: 'abc' } );
+	const named = await api( '/chat', { paso: 'editar', post: flow.post, titulo: 'Otro título' } );
+	expect( find( named.arbol, 'cha0001' ).settings.title === 'CONFIRMADO', 'tras cambiar la contraseña y el título, lo confirmado sigue pendiente y se ve', [ pass.error, find( named.arbol, 'cha0001' ).settings ] );
+	let out1 = await mcp( flow.post, 'elementor/publish-document', { post_id: flow.post } );
+	expect( find( out1.publica, 'cha0001' ).settings.title === 'CONFIRMADO' && ! out1.ok?.old_changes, 'y publicar lo publica', out1.ok || out1.error );
+	// Lo que dejó otra herramienta, sin huella: como la versión publicada.
+	const plain = await api( '/chat', { paso: 'pagina' } );
+	await sleep( 1500 );
+	await api( '/chat', { paso: 'editar', post: plain.post } );
+	await sleep( 1500 );
+	await api( '/chat', { paso: 'editar', post: plain.post, titulo: 'Renombrada' } );
+	out1 = await mcp( plain.post, 'elementor/publish-document', { post_id: plain.post } );
+	expect( find( out1.publica, 'chb0001' ).settings.title === 'Del constructor', 'lo pendiente de otra herramienta se publica como siempre', out1.ok || out1.error );
+	// Deshecho lo pendiente, classic-content ya no se niega; y un código corto pide segundo paso ahí también.
+	const free = await mcp( plain.post, 'digitalisimo-ia/page-widgets', { action: 'configure', post_id: plain.post, element_id: 'cha0001', settings: { title: 'x' } } );
+	await mcp( plain.post, 'digitalisimo-ia/page-widgets', { action: 'undo', change_id: free.ok?.change_id || '' } );
+	const direct = ( value ) => mcp( plain.post, 'digitalisimo-ia/classic-content', { action: 'update', post_id: plain.post, element_id: 'chb0001', changes: [ { key: 'title', value } ] } );
+	const okay = await direct( 'Vacuna [COVID-19]' );
+	expect( okay.ok?.ok, 'deshecho lo pendiente, classic-content escribe, y unos corchetes no son un código corto', okay.error || okay.ok );
+	const code = await direct( 'Hola [digi_pw_rastro]' );
+	expect( code.ok?.needs_confirmation && code.rastro === 0, 'y un código corto pide segundo paso', code.error || code.ok );
+	const keys = await api( '/claves' );
+	console.log( `  claves (${ keys.widgets } widgets): ${ Object.entries( keys.claves || {} ).map( ( [ k, n ] ) => `${ k }×${ n }` ).join( ', ' ) }` );
+	expect( keys.widgets > 500 && keys.opciones_tapadas.length === 0 && ! Object.keys( keys.claves ).some( ( k ) => ! /\((text|textarea|password|hidden|url)\)$/.test( k ) || /label|placeholder|css|rule|condition|source/.test( k ) ), 'sólo cuentan como clave campos de texto de servicios; ninguna opción ni valor de fábrica', keys );
 	console.log( `chat: ${ bad.length ? bad.length + ' comprobaciones fallan' : 'todo bien' }` );
 	failed += bad.length;
 }

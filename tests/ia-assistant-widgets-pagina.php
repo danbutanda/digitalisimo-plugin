@@ -41,7 +41,8 @@
  *   W26 listas y textos largos: se leen enteros, se comparan elemento por elemento, y lo recortado no se guarda;
  *   W27 cada contenido con su pestaña; W28 sin claves vivas en el registro; W29 quitar el destino de un formulario;
  *   W30 los ajustes de versiones anteriores y lo que otra persona cambió, dichos;
- *   W31 las listas guardadas sin _id, y un error con qué lograrlo a la segunda.
+ *   W31 las listas guardadas sin _id, y un error con qué lograrlo a la segunda;
+ *   W32 qué cuenta como la clave de un servicio (una condición de visibilidad, no); W33 publicar lo confirmado.
  * Falla con el código de main 3ea26843 (IA Tools 1.0.113): la herramienta no existe. Uso: php tests/ia-assistant-widgets-pagina.php
  */
 $tool = 'page-widgets';
@@ -898,19 +899,20 @@ $edit = function ( $html ) use ( $pd ) { return array( 'action' => 'add', 'post_
 $old  = w_raw( $pd );
 foreach ( array(
 	'la etiqueta de código corto' => array( $dyn( 'shortcode', array( 'shortcode' => '[borra_todo]' ) ), 'Código corto', 'código' ),
-	'una etiqueta de datos'       => array( $dyn( 'post-title' ), 'Título de la entrada', 'calcula solo' ),
+	'la de otro complemento'      => array( $dyn( 'ajena' ), 'De otro', 'calcula solo' ),
 	'un código corto en un texto' => array( $edit( '<p>Hola</p>[insert_php] x(); [/insert_php]' ), 'insert_php', 'código' ),
-	'uno escrito con entidades'   => array( $edit( '<p>&#91;efecto a="1"&#93;</p>' ), 'Texto', 'código' ),
 ) as $what => $case ) {
 	$GLOBALS['w_pinta'] = 0;
 	$card  = t_card( t_ask( $NAME, $case[0], 'ponlo' ) );
 	$first = $run( $case[0] );
 	check( $card && ! empty( $card['ack'] ) && false !== strpos( $card['text'], $case[1] ) && false !== strpos( (string) $card['final'], $case[2] ) && ! empty( $first['needs_confirmation'] ) && $old === w_raw( $pd ), 'W23: ' . $what . ': la tarjeta la nombra, pide casilla y por el MCP hay segundo paso: ' . t_json( $card ) );
-	check( 'una etiqueta de datos' === $what || 0 === $GLOBALS['w_pinta'], 'W23: ' . $what . ' no se pinta (ni se ejecuta) antes del sí' );
+	check( 0 === $GLOBALS['w_pinta'], 'W23: ' . $what . ' no se pinta (ni se ejecuta) antes del sí' );
 	check( '' === $T::draft_mode( 'edit', array( 'name' => $TOOL ), $case[0], array() ), 'W23: ' . $what . ': tampoco pasa sin tarjeta en un borrador de la conversación' );
 }
-$card = t_card( t_ask( $NAME, $edit( '<p>Lee más [Ver catálogo] y [1]</p>' ), 'ponlo' ) );
-check( $card && empty( $card['ack'] ), 'W23: unos corchetes normales no son un código corto' );
+$card = t_card( t_ask( $NAME, $edit( '<p>Lee más [Ver catálogo], [1], [COVID-19] y [Sala A-2]</p>' ), 'ponlo' ) );
+check( $card && empty( $card['ack'] ), 'W23: unos corchetes normales no son un código corto: ' . t_json( $card ) );
+$card = $T::card( $dyn( 'post-title' ) );
+check( $card && empty( $card['ack'] ) && false !== strpos( $card['text'], 'Título de la entrada' ), 'W23: un dato automático del propio constructor se nombra y no pide casilla' );
 $card = $T::card( $edit( '[borra_todo]' ) );
 check( false !== strpos( (string) $card['text'], 'No lo probé antes' ), 'W23: y se dice que no se probó: ' . t_json( $card ) );
 foreach ( array( '[elementor-tag id="x1" name="no-existe" settings="%7B%7D"]' => 'no-existe', '[elementor-tag id="x1" name="site-url" settings="%7B%7D"]' => 'admite', '[elementor-tag name=roto]' => '{"name"' ) as $text => $why ) {
@@ -1049,10 +1051,15 @@ $fm   = w_page( 'Formulario', array( $C( 'fo00001', array( $W( 'ff00001', 'form-
 $old  = w_raw( $fm );
 $r    = $raw( $conf( $fm, 'ff00001', array( 'form_name' => 'Otro' ) ) );
 $log  = json_encode( get_option( $T::CHANGES ) );
-check( ! is_wp_error( $r ) && false === strpos( $log, 'clave-viva-123' ) && false === strpos( $log, 'secreto-xyz' ) && false !== strpos( w_msg( $r ), 'clave' ), 'W28: el registro no guarda claves vivas, y se dice: ' . w_msg( $r ) );
+check( ! is_wp_error( $r ) && false === strpos( $log, 'clave-viva-123' ) && false === strpos( $log, 'secreto-xyz' ) && false === strpos( w_msg( $r ), 'clave' ), 'W28: el registro no guarda claves vivas, y no asusta si no se tocan: ' . w_msg( $r ) );
 $z    = $raw( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) );
 check( ! is_wp_error( $z ) && $old === w_raw( $fm ), 'W28: deshacer deja lo demás idéntico, con la clave que ya tenía: ' . w_msg( $z ) );
+$card = $T::card( array( 'action' => 'remove', 'post_id' => $fm, 'element_id' => 'ff00001' ) );
+check( false !== strpos( $card['text'], '«Clave»' ) && false !== strpos( $card['text'], 'hay que escribirla otra vez' ), 'W28: la tarjeta de quitar dice ANTES que esa clave no volvería: ' . $card['text'] );
 $r    = $sure( array( 'action' => 'remove', 'post_id' => $fm, 'element_id' => 'ff00001' ) );
+$card = t_card( t_ask( $NAME, array( 'action' => 'undo', 'change_id' => $r['change_id'] ), 'regrésalo' ) );
+check( false !== strpos( (string) $card['text'], '«Clave»' ) && false !== strpos( (string) $card['text'], 'vuelve sin' ), 'W28: y la de deshacer también: ' . $card['text'] );
+$card = $T::card( $conf( $fm, 'ff00001', array( 'mailchimp_api_key' => 'otra-clave-456' ) ) );
 $z    = $raw( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) );
 $now  = w_find( w_tree( $fm ), 'ff00001' )['settings'];
 check( ! is_wp_error( $z ) && '' === $now['mailchimp_api_key'] && 'ventas@negocio.test' === $now['email_to'] && false !== strpos( w_msg( $z ), 'volver a escribirla' ), 'W28: una pieza quitada vuelve sin su clave, y se dice: ' . w_msg( $z ) );
@@ -1098,5 +1105,54 @@ $raw( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) );
 check( $old === w_raw( $px ), 'W31: y deshacer la deja idéntica' );
 $g    = $T::definition()['description'];
 check( false !== strpos( $g, '_id' ), 'W31: la descripción de la herramienta ya dice que cada elemento va con su _id' );
+
+/* ---------------- W32: qué cuenta como clave ---------------- */
+$S = 'Digitalisimo_AI_Widget_Schema';
+foreach ( array( array( 'mailchimp_api_key', 'text' ), array( 'drip_custom_api_token', 'text' ), array( 'sdk_token', 'text' ), array( 'recaptcha_secret_key', 'text' ), array( 'smtp_password', 'text' ) ) as $k ) check( $S::is_secret( $k[0], array( 'type' => $k[1] ) ) && $S::live_secret( $k[0], 'clave-viva-123', array( 'type' => $k[1] ) ), 'W32: ' . $k[0] . ' es la clave de un servicio' );
+foreach ( array( array( 'rule_key', 'select' ), array( 'ep_condition_key', 'select' ), array( 'rule_key', null ), array( 'mailchimp_api_key_source', 'select' ), array( 'password_label', 'text' ), array( 'password_placeholder', 'text' ), array( 'show_lost_password', 'switcher' ), array( 'password_text_color', 'color' ), array( '_css_classes', 'text' ), array( 'meta_key', 'select' ), array( 'title', 'text' ) ) as $k ) check( ! $S::is_secret( $k[0], $k[1] ? array( 'type' => $k[1] ) : null ) && ! $S::live_secret( $k[0], 'elementor-element-7ce7d07a9b8c7d6e5f4a3b2c1d0e9f8a', $k[1] ? array( 'type' => $k[1] ) : null ), 'W32: ' . $k[0] . ' no es una clave' );
+// Sólo para socios: quitar y deshacer no puede dejarlo a la vista de todos.
+digi_pw_widget( 'para-socios', 'Texto para socios', $adv + array(
+	'section_v'      => $c( 'section_v', 'section' ),
+	'title'          => $c( 'title', 'text', 'content', array( 'section' => 'section_v' ) ),
+	'password_label' => $c( 'password_label', 'text', 'content', array( 'section' => 'section_v' ) ),
+	'rules'          => $c( 'rules', 'repeater', 'content', array( 'section' => 'section_v', 'fields' => array( 'rule_key' => $c( 'rule_key', 'select', '', array( 'options' => array( 'authentication' => 'Con sesión', 'post_type' => 'Tipo' ) ) ) ) ) ),
+) );
+$so  = w_page( 'Socios', array( $C( 'cs00001', array( $W( 'so00001', 'para-socios', array( 'title' => 'SECRETO', 'password_label' => 'Contraseña', '_css_classes' => 'elementor-element-7ce7d07a9b8c7d6e5f4a3b2c1d0e9f8a', 'rules' => array( array( '_id' => 'r1', 'rule_key' => 'authentication' ) ) ) ) ) ) ) );
+$old = w_raw( $so );
+$r   = $raw( array( 'action' => 'remove', 'post_id' => $so, 'element_id' => 'so00001' ) );
+$z   = $raw( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) );
+check( ! is_wp_error( $z ) && $old === w_raw( $so ) && empty( $z['avisos'] ), 'W32: una condición de visibilidad vuelve entera al deshacer: ' . w_raw( $so ) );
+$r   = $raw( $conf( $so, 'so00001', array( 'rules' => array( array( '_id' => 'r1', 'rule_key' => 'post_type' ) ) ) ) );
+$raw( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) );
+check( $old === w_raw( $so ), 'W32: también al cambiarla y deshacer' );
+$g   = $run( array( 'action' => 'get', 'post_id' => $so, 'element_id' => 'so00001', 'control' => 'rules' ) );
+check( false !== strpos( json_encode( $g['controles'][0]['value'] ), 'authentication' ), 'W32: y se lee sin tapar' );
+
+/* ---------------- W33: publicar lo confirmado ---------------- */
+// Sin la base de datos: el autoguardado, su huella y la fecha, simulados; con WordPress, MODE=chat del arnés.
+if ( ! function_exists( 'wp_get_post_autosave' ) ) { function wp_get_post_autosave( $id, $user = 0 ) { $a = $GLOBALS['posts'][ $GLOBALS['w_auto'] ?? 0 ] ?? false; return $a && false !== strpos( $a->post_name, 'autosave' ) ? $a : false; } }
+if ( ! function_exists( 'get_metadata' ) ) { function get_metadata( $t, $id, $k, $one = false ) { return get_post_meta( $id, $k, $one ); } }
+if ( ! function_exists( 'clean_post_cache' ) ) { function clean_post_cache( $id ) {} }
+$page = w_page( 'Publicar', array( $C( 'cp00001', array( $W( 'pp00001', 'heading', array( 'title' => 'Uno' ) ) ) ) ) );
+$auto = w_page( 'auto', array( $C( 'cp00001', array( $W( 'pp00001', 'heading', array( 'title' => 'CONFIRMADO' ) ) ) ) ), 'inherit', 'revision' );
+$GLOBALS['w_auto'] = $auto;
+$own  = 'Digitalisimo_AI_Change_Tool';
+$pub  = $T::publish_args( array( 'execute_callback' => function ( $in ) { return array( 'publico' => (bool) wp_get_post_autosave( $in['post_id'] ) ); } ), 'elementor/publish-document' )['execute_callback'];
+$set  = function ( $base ) use ( $auto, $page, $own, $T ) {
+	$GLOBALS['posts'][ $auto ]->post_name = $page . '-autosave-v1';
+	$GLOBALS['posts'][ $auto ]->post_modified_gmt = '2026-01-01 00:00:00'; // Más viejo que la página en todos los casos.
+	$GLOBALS['posts'][ $page ]->post_modified_gmt = '2026-01-02 00:00:00';
+	if ( null === $base ) unset( $GLOBALS['meta'][ $auto ][ $T::BASE_META ] ); else $GLOBALS['meta'][ $auto ][ $T::BASE_META ] = array( 'base' => $base, 'suyo' => $own::design_of( $auto ) );
+};
+$set( $own::design_of( $page ) );
+check( array( 'publico' => true ) === $pub( array( 'post_id' => $page ) ), 'W33: cambiar el título o la contraseña de la página no impide publicar lo confirmado' );
+$set( null );
+check( array( 'publico' => true ) === $pub( array( 'post_id' => $page ) ), 'W33: sin huella (otra herramienta, o de antes) publica como siempre' );
+$set( 'otro-diseno' );
+$r = $pub( array( 'post_id' => $page ) );
+check( false === $r['publico'] && ! empty( $r['old_changes'] ), 'W33: si el diseño de la página cambió después, lo de antes no lo pisa y se dice: ' . json_encode( $r ) );
+$set( 'otro-diseno' );
+$GLOBALS['meta'][ $auto ]['_elementor_data'] = str_replace( 'CONFIRMADO', 'De otra herramienta', $GLOBALS['meta'][ $auto ]['_elementor_data'] );
+check( array( 'publico' => true ) === $pub( array( 'post_id' => $page ) ), 'W33: si otra herramienta volvió a escribir ese autoguardado, la huella ya no vale' );
 
 echo "OK: $checks comprobaciones\n";

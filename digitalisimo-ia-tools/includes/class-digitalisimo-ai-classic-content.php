@@ -380,6 +380,34 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 	/* El plan.                                                             */
 	/* ------------------------------------------------------------------ */
 
+	/** Los códigos cortos que un cambio agrega (la misma regla que page-widgets: Digitalisimo_AI_Widget_Schema::shortcodes()). */
+	private static function new_codes( array $plan ) {
+		if ( ! class_exists( 'Digitalisimo_AI_Widget_Schema' ) ) {
+			return array();
+		}
+		$old = array();
+		$new = array();
+		foreach ( (array) ( $plan['records'] ?? array() ) as $rec ) {
+			$old = array_merge( $old, Digitalisimo_AI_Widget_Schema::shortcodes( $rec['before'] ?? '' ) );
+			$new = array_merge( $new, Digitalisimo_AI_Widget_Schema::shortcodes( $rec['after'] ?? '' ) );
+		}
+		return array_values( array_unique( array_diff( $new, $old ) ) );
+	}
+
+	/** Un cambio que agrega un código corto es «cambio importante»: por el MCP, segundo paso. */
+	public static function kind_filter( $kind, $name = '', $input = array() ) {
+		$kind = parent::kind_filter( $kind, $name, $input );
+		if ( self::NAME !== (string) $name || 'write' !== $kind || ! is_array( $input ) || 'undo' === ( $input['action'] ?? '' ) ) {
+			return $kind;
+		}
+		try {
+			$plan = self::plan( $input );
+		} catch ( \Throwable $e ) {
+			return $kind;
+		}
+		return ! is_wp_error( $plan ) && self::new_codes( $plan ) ? 'destructive' : $kind;
+	}
+
 	/** Por el MCP, WordPress cambia cualquier negativa del permiso por un «sin permiso» sin motivo: éste lo dice execute(). */
 	public static function permission( $input = null ) {
 		$can = parent::permission( $input );
@@ -1225,19 +1253,20 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 	 * verdad desaparecerían; `other`: los widgets que cambiarían de otra forma.
 	 *
 	 * @param string[] $mine Las piezas del propio cambio: lo que pierdan va aparte, en `mine`.
+	 * @param bool     $by_sight Sólo lo que se notaría: un «<» o un «&» que quedan escritos con su entidad se ven igual.
 	 * @return array{code: string[], other: string[], mine: string[]}
 	 */
-	public static function lost( array $before, array $after, array $mine_ids = array() ) {
+	public static function lost( array $before, array $after, array $mine_ids = array(), $by_sight = false ) {
 		$out = array( 'code' => array(), 'other' => array(), 'mine' => array() );
 		self::walk(
 			$before,
-			function ( array $el ) use ( $after, $mine_ids, &$out ) {
+			function ( array $el ) use ( $after, $mine_ids, $by_sight, &$out ) {
 				// El elemento entero (settings, styles u otra propiedad suya) menos sus hijos, que se comparan por su cuenta.
 				$now  = self::find( $after, (string) ( $el['id'] ?? '' ) );
 				$mine = $el;
 				$then = is_array( $now ) ? $now : array();
 				unset( $mine['elements'], $then['elements'] );
-				if ( $now && self::same_text( $mine, $then ) ) {
+				if ( $now && ( $by_sight ? self::same_sight( $mine, $then ) : self::same_text( $mine, $then ) ) ) {
 					return;
 				}
 				$gone = self::vanished( $mine, $then );
@@ -1284,6 +1313,35 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 			return false;
 		}
 		return self::angles( $a ) === self::angles( $b ) && self::tag_norm( $a ) === self::tag_norm( $b );
+	}
+
+	/** ¿Se ven igual? Con las entidades resueltas; en CSS, JavaScript y códigos cortos, idénticos. */
+	private static function same_sight( $a, $b, $key = '' ) {
+		if ( is_array( $a ) && is_array( $b ) ) {
+			if ( array_keys( $a ) !== array_keys( $b ) ) {
+				return false;
+			}
+			foreach ( $a as $k => $v ) {
+				if ( ! self::same_sight( $v, $b[ $k ], is_string( $k ) && ! preg_match( '/css|javascript|(^|_)js($|_)|script|shortcode/i', $key ) ? $k : $key ) ) {
+					return false;
+				}
+			}
+			return true;
+		}
+		if ( $a === $b ) {
+			return true;
+		}
+		if ( ! is_string( $a ) || ! is_string( $b ) ) {
+			return is_scalar( $a ) && is_scalar( $b ) && (string) $a === (string) $b;
+		}
+		if ( preg_match( '/css|javascript|(^|_)js($|_)|script|shortcode/i', (string) $key ) || self::vanished( $a, $b ) ) {
+			return false;
+		}
+		$plain = function ( $text ) {
+			$text = html_entity_decode( html_entity_decode( $text, ENT_QUOTES | ENT_HTML5, 'UTF-8' ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+			return self::tag_norm( $text );
+		};
+		return $plain( $a ) === $plain( $b );
 	}
 
 	/** Las palabras de una clave: `customCss`, `mis_estilos` y `email_subject_2` dan custom/css, mis/estilos y email/subject. */
@@ -1583,6 +1641,10 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 		}
 		if ( self::self_editing( $post->ID ) ) {
 			$text .= ' ' . self::SELF_EDITING;
+		}
+		$codes = self::new_codes( $plan );
+		if ( $codes ) {
+			return array( 'text' => $text . ' Lleva un código corto que se ejecuta cada vez que alguien abre la página: ' . self::join( array_map( function ( $code ) { return '«' . self::clip( $code, 80 ) . '»'; }, array_slice( $codes, 0, 3 ) ) ) . '.', 'undo' => true, 'ack' => true, 'ack_label' => 'Sí, lo pedí yo y quiero que quede así.', 'final' => 'Esto lleva código que se ejecuta en tu sitio. Confírmalo sólo si lo pediste tú y sabes de dónde viene.' );
 		}
 		return array( 'text' => $text, 'undo' => true ) + ( isset( $plan['style'] ) ? array( 'details' => Digitalisimo_AI_Classic_Style::details( $plan['style'] ) ) : array() );
 	}

@@ -45,6 +45,7 @@ add_action( 'rest_api_init', function () {
 	register_rest_route( 'digi-pw/v1', '/lugar', array( 'methods' => 'POST', 'permission_callback' => $auth, 'callback' => 'digi_pw_in_place' ) );
 	register_rest_route( 'digi-pw/v1', '/call', array( 'methods' => 'POST', 'permission_callback' => $auth, 'callback' => 'digi_pw_one_call' ) );
 	register_rest_route( 'digi-pw/v1', '/encabezado', array( 'methods' => 'POST', 'permission_callback' => $auth, 'callback' => 'digi_pw_header' ) );
+	register_rest_route( 'digi-pw/v1', '/claves', array( 'methods' => 'GET', 'permission_callback' => $auth, 'callback' => 'digi_pw_secrets' ) );
 	register_rest_route( 'digi-pw/v1', '/chat', array( 'methods' => 'POST', 'permission_callback' => $auth, 'callback' => 'digi_pw_chat' ) );
 	register_rest_route( 'digi-pw/v1', '/log', array( 'methods' => 'GET', 'permission_callback' => $auth, 'callback' => 'digi_pw_log' ) );
 } );
@@ -1081,6 +1082,27 @@ function digi_pw_chat( WP_REST_Request $r ) {
 	} elseif ( 'mcp' === $step ) {
 		$res = wp_get_ability( (string) $r->get_param( 'herramienta' ) )->execute( (array) $r->get_param( 'entrada' ) );
 		$out = is_wp_error( $res ) ? array( 'error' => $res->get_error_message() ) : array( 'ok' => $res );
+	} elseif ( 'socios' === $step ) {
+		// Una pieza sólo para quien inició sesión: ¿la ve un visitante?
+		$doc = \Elementor\Plugin::$instance->documents->get_doc_or_auto_save( $post, get_current_user_id() );
+		$el  = digi_pw_find( $doc->get_elements_data(), 'cha0001' );
+		$me  = get_current_user_id();
+		foreach ( array( 'visitante' => 0, 'socio' => 1 ) as $who => $id ) {
+			wp_set_current_user( $id );
+			ob_start();
+			\Elementor\Plugin::$instance->elements_manager->create_element_instance( $el )->print_element();
+			$out[ $who ] = false !== strpos( (string) ob_get_clean(), (string) $el['settings']['title'] );
+		}
+		wp_set_current_user( $me );
+	} elseif ( 'editar' === $step ) {
+		// Algo que cambia la página sin tocar su diseño, o el diseño por la vía del constructor (otra herramienta).
+		if ( $r->get_param( 'titulo' ) ) {
+			wp_update_post( array( 'ID' => $post, 'post_title' => (string) $r->get_param( 'titulo' ) ) );
+		} else {
+			$doc  = \Elementor\Plugin::$instance->documents->get_doc_or_auto_save( $post, get_current_user_id() );
+			$tree = json_decode( str_replace( '"Dos"', '"Del constructor"', wp_json_encode( $doc->get_elements_data() ) ), true );
+			\Elementor\Core\Utils\Document\Document_Mutator::instance()->save_as_draft( $doc, $tree, true );
+		}
 	} elseif ( 'mensaje' === $step || 'respuesta' === $step ) {
 		$call = (array) $r->get_param( 'llamada' );
 		$GLOBALS['digi_pw_guion'] = 'mensaje' === $step ? array( array( 'text' => 'Va.', 'calls' => array( array( 'id' => 'toolu_' . wp_generate_password( 8, false ), 'name' => (string) $call['name'], 'input' => (array) $call['input'] ) ) ), 'Listo.' ) : array( 'Listo.' );
@@ -1113,4 +1135,38 @@ function digi_pw_chat( WP_REST_Request $r ) {
 	Digitalisimo_AI_Change_Tool::reread_post( $post );
 	$draft = \Elementor\Plugin::$instance->documents->get_doc_or_auto_save( $post, get_current_user_id() );
 	return $out + array( 'post' => $post, 'arbol' => digi_pw_canon( $draft ? $draft->get_elements_data() : array() ), 'publica' => digi_pw_canon( json_decode( (string) get_post_meta( $post, '_elementor_data', true ), true ) ), 'rastro' => (int) get_option( 'digi_pw_rastro', 0 ), 'editor' => \Closure::bind( function () { return $this->is_edit_mode; }, \Elementor\Plugin::$instance->editor, 'Elementor\Core\Editor\Editor' )(), 'php' => array_values( array_unique( $GLOBALS['digi_pw_errors'] ) ) );
+}
+
+/** Todos los ajustes que la herramienta toma por la clave de un servicio, con su control y en cuántos widgets: para verlos a ojo. */
+function digi_pw_secrets() {
+	$S    = 'Digitalisimo_AI_Widget_Schema';
+	$out  = array( 'claves' => array(), 'opciones_tapadas' => array() );
+	$look = function ( array $controls, $type ) use ( &$look, &$out, $S ) {
+		foreach ( $controls as $key => $c ) {
+			$kind = (string) ( $c['type'] ?? '' );
+			if ( 'repeater' === $kind ) {
+				$look( $S::fields( $c ), $type );
+				continue;
+			}
+			if ( $S::is_secret( $key, $c ) || $S::live_secret( $key, 'https://otro.test/' . str_repeat( 'a1', 20 ), $c ) ) {
+				$out['claves'][ $key . ' (' . $kind . ')' ][ $type ] = 1;
+			}
+			// Nada que se elija de una lista, ni un valor de fábrica, puede contar como clave.
+			foreach ( array_merge( array_keys( $S::options( $c ) ), array( $c['default'] ?? '' ) ) as $value ) {
+				if ( $S::live_secret( $key, is_scalar( $value ) ? (string) $value : '', $c ) ) {
+					$out['opciones_tapadas'][ $key . '=' . $value ] = 1;
+				}
+			}
+		}
+	};
+	$n = 0;
+	foreach ( \Elementor\Plugin::$instance->widgets_manager->get_widget_types() as $type => $widget ) {
+		try {
+			$look( $S::controls( $widget ), (string) $type );
+			++$n;
+		} catch ( \Throwable $e ) {
+			continue;
+		}
+	}
+	return array( 'widgets' => $n, 'claves' => array_map( 'count', $out['claves'] ), 'opciones_tapadas' => array_keys( $out['opciones_tapadas'] ) );
 }

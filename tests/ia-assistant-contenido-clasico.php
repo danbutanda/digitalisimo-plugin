@@ -666,4 +666,12 @@ $z     = Digitalisimo_AI_Classic_Content::execute( array( 'action' => 'undo', 'c
 check( is_wp_error( $z ) && false !== strpos( get_post_meta( $k_doc, '_elementor_data', true ), 'Dos' ), 'K15: ni deshace encima de lo pendiente' );
 $GLOBALS['wpdb'] = $k_was;
 
+/* ---------------- K16: un código corto en un texto ---------------- */
+require_once dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai-widget-schema.php';
+foreach ( array( 'Hola [efecto a="1"]' => true, 'Vacuna [COVID-19] y [Ver más]' => false ) as $k_text => $k_ticks ) {
+	$k_in['changes'] = array( array( 'key' => 'title', 'value' => $k_text ) );
+	$k_card          = Digitalisimo_AI_Classic_Content::card( $k_in );
+	check( $k_card && $k_ticks === ! empty( $k_card['ack'] ) && ( $k_ticks ? 'destructive' : 'write' ) === Digitalisimo_AI_Classic_Content::kind_filter( 'write', $TOOL, $k_in ), 'K16: «' . $k_text . '»: casilla ' . ( $k_ticks ? 'sí' : 'no' ) . ', con la misma regla que page-widgets: ' . t_json( $k_card ) );
+}
+
 echo "OK: $checks comprobaciones\n";
