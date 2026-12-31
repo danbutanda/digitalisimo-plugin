@@ -2012,6 +2012,52 @@ WordPress de verdad: `tests/playground/ia-assistant-contenido.sh` (sin red ni pr
   general: si sale por todo, se acepta sin leer.
 - «Dónde se usa» también encuentra una dirección dentro de un JSON guardado dentro de otro JSON.
 
+## Plantillas, condiciones y ventanas emergentes (2026-12-30)
+
+Última parte de Elements, mitad A (la mitad B, ajustes generales de diseño, código propio, fuentes, íconos, widgets
+globales y contenedores, va aparte). Esta sección se escribió antes de programar; lo que cambió va al final.
+
+**Inventario** (leído en `modules/theme-builder`, `modules/popup`, `modules/loop-builder`, `modules/woocommerce`,
+`modules/digitalisimo-design/theme-builder`, `digitalisimo-duplicator.php` y `elementor/includes/template-library`):
+
+| Lo que hace el constructor | Lo que podía el Asistente | Qué faltaba |
+|---|---|---|
+| Lista de plantillas con su estado y «instancias» | `list-site-parts`: cabecera, pie, entrada, página, archivo, búsqueda, 404, producto, tienda, ventanas y bucles; con las condiciones en código | secciones y páginas guardadas; quién gana de verdad y a quién tapa; dónde se usa cada una |
+| Crear de cualquier tipo | `manage-site-parts create`: borrador, condiciones sin comprobar; `[]` la ponía en todo el sitio | bucle con su fuente, secciones guardadas; condiciones por nombre y comprobadas |
+| Editar el contenido | `page-widgets`, `build-composition`, `manage-elements`, `classic-content`, `dynamic-list` | nada |
+| Duplicar, renombrar | nada | las dos |
+| Publicar, pasar a borrador | `publish-document` (sólo publicar, sin decir qué deja de verse) | apagar; decir conflictos y si es todo el sitio |
+| Papelera y restaurar | `manage-site-parts delete`: borraba PARA SIEMPRE, sin copia | papelera, restaurar, y no quedarse sin cabecera o pie |
+| Condiciones: incluir y excluir, por tipo, categoría, autor, página concreta, tienda… | guardaba cualquier texto; una mal escrita se guardaba y no hacía nada | catálogo, comprobación, frase llana, deshacer |
+| Prioridad manual (DIGITALÍSIMO, 1–99) | `update-page-settings` a ciegas | con su efecto dicho |
+| Ventanas: 7 disparadores y 9 reglas (`_elementor_popup_display_settings`) | nada: ni leerlas | todo |
+| Ventanas: tamaño, lugar, fondo, botón de cerrar, abrir con un selector… | `update-page-settings` sin esquema ni comprobación | esquema y comprobación |
+| Guardar una sección o la página como plantilla; insertarla | sólo enlazada, con el widget de plantilla | guardar e insertar la copia |
+| Exportar e importar | nada | el enlace a la pantalla de descarga; importar un JSON |
+
+**Una herramienta, `digitalisimo-ia/site-templates`** (`Digitalisimo_AI_Site_Templates`, hija de
+`Digitalisimo_AI_Content_Tool`), en un grupo a pedido nuevo, `plantillas`.
+
+- Leen: `list` (`what`: `templates`, `conditions` —los lugares donde puede ir ese tipo— o `popup` —disparadores y reglas
+  con sus campos—) y `get` (una plantilla: dónde se ve, dónde de verdad gana, qué la tapa, dónde se usa, sus ajustes).
+- Cambian: `create`, `save_section`, `insert`, `duplicate`, `rename`, `conditions`, `settings` (ajustes del documento y,
+  en una ventana, `triggers` y `rules`), `turn_on`, `turn_off`, `trash`, `restore`, `import` y `undo`.
+- **Condiciones**: `include/…` y `exclude/…`, como las guarda el constructor; lo último puede ser el nombre («Noticias»)
+  en vez del número. Se comprueban contra las condiciones registradas en el sitio y contra lo que ese tipo de plantilla
+  admite en el editor. Una lista vacía es «en ningún lado», nunca «en todo el sitio».
+- **Quién gana** (`winners()`): se calcula, para cada lugar que nombra alguna condición de esa ubicación, más todo el
+  sitio y la portada, con la misma prioridad del constructor y la manual. Con el antes y el después la tarjeta dice qué
+  plantilla deja de verse y dónde.
+- **Cabecera y pie**: si el cambio deja algún lugar sin ninguna, casilla y se dice. Si la cabecera que entra no lleva
+  logo y la que sale sí, no se hace: se dice cómo ponérselo.
+- **Código** (`page-widgets` decide qué lo es): lo que empieza o deja de correr al encender, apagar, mover de lugar,
+  insertar, importar o mandar a la papelera lleva casilla y segundo paso, también al deshacer.
+- **Escribir**: candado del documento (`cc_<post>`, el de las demás herramientas) y uno del registro de condiciones;
+  relectura; copia antes de escribir; se comprueba lo que quedó y, si no es lo pedido, se regresa. Cambiar el nombre, el
+  estado o las condiciones no mueve la fecha de modificación: los autoguardados de otros quedan como estaban.
+- **`manage-site-parts`** ya no se le ofrece al chat; por el MCP externo sigue, menos borrar para siempre y las
+  condiciones que no existen, que mandan aquí.
+
 ## Pendiente
 
 - «Crear mi sitio»: instalar WooCommerce desde la propia pantalla cuando se elige tienda (hoy se avisa y la tienda queda lista para cuando se active); deshacer la publicación con la copia guardada (`previous`); una página de ubicación con mapa (sin servicios de mapas externos); si PHP se corta justo después de que responde la IA de los textos, el reintento la vuelve a llamar (una consulta más); las tipografías del kit las carga el constructor como siempre (de Google Fonts, salvo que el sitio las tenga locales).
