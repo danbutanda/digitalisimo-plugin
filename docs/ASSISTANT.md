@@ -2290,8 +2290,8 @@ cuenta). La papelera no se vacía desde aquí.
 - El logo se reconoce por el widget del logo (si el sitio tiene uno) o por cualquier imagen o SVG con su foto en la cabecera.
 - Que una ventana se pueda cerrar se mira por sus ajustes y sus piezas; un CSS propio que esconda el botón no se detecta. Y al
   revés: una legítima que sólo se cierra con la pieza de un complemento ajeno, o con un código corto, se niega hasta que
-  tenga su botón o se cierre sola. Encenderla así se puede en el editor. Una barra de aviso se admite sin cierre si va pegada
-  arriba o abajo, sin fondo oscuro y es baja; su alto se estima por sus piezas y sus medidas, y ante la duda se niega.
+  tenga su botón o se cierre sola. Encenderla así se puede en el editor. Una barra de aviso se admite sin cierre sólo si es de
+  las conocidas y baja (`Popup_Bar`, abajo en «Los pendientes menores»); lo que no esté en la lista se niega.
 - El saneado simulado compara letra por letra: unos ajustes con HTML cuyos atributos no estén por orden alfabético (WordPress
   7.2 los ordena) se le niegan a quien no tiene HTML libre, aunque no se perdería nada. Se niega de más, nunca de menos.
 - La búsqueda de productos es de la tienda (`product_archive`), no de «los resultados de búsqueda» (`archive/search`): el
@@ -2316,29 +2316,51 @@ Lo que las revisiones dejaron anotado sin que perdiera datos, cerrado en una sol
   por su `_id`). Lo que se guarda es siempre o lo saneado o lo que ya estaba ahí. Una pieza nueva, copiada o traída (también con
   `save_global`, `unlink`, `restore` o al deshacer) se sanea y, si perdería algo, se niega antes. `publish-document` compara contra
   la página publicada y se niega si lo pendiente trae algo que ella no tiene. Lo usan `page-widgets`, `site-templates` (insertar) y
-  `dynamic-list`, que antes dañaba las demás piezas sin decirlo. `manage-elements`, `build-composition` y el editor siguen
+  `dynamic-list`, que antes dañaba las demás piezas sin decirlo y ahora también se niega antes de guardar y al deshacer (dos piezas con
+  el mismo id); un deshacer que no quedó igual contesta error y no se marca como hecho. `manage-elements`, `build-composition` y el editor siguen
   limpiando la página entera: son del constructor.
 - **`dynamic-list` y un complemento que falla al guardar**: se lee qué quedó (`after_crash()`): nada (422, con el motivo), sí quedó (se
   dice, con qué falló después) o no se sabe (500, con la copia guardada).
-- **Ventanas**: `Popup_Rules::way_out()` sigue las plantillas y widgets globales enlazados que estén encendidos, y `is_bar()` reconoce la
-  barra de aviso. A una sin cierre y encendida se le pueden quitar lugares (`Template_Places::within()`), no agregar; ni subirle las
-  veces, alargar sus fechas o abrirla a más dispositivos (`is_looser()`; lo que no se sabe comparar, se niega).
+- **Ventanas**: `Popup_Rules::way_out()` sigue las plantillas y widgets globales enlazados que estén encendidos. A una sin cierre y
+  encendida se le pueden quitar lugares (`Template_Places::within()`), no agregar; ni subirle las veces, alargar sus fechas, abrirla a
+  más dispositivos, hacerla salir antes (menos clics, segundos o desplazamiento) o de pantalla completa (`is_looser()`; lo que no se
+  sabe comparar, se niega).
+- **Una barra sin cierre es lista blanca** (`Digitalisimo_AI_Popup_Bar::fits()`): pegada arriba o abajo, sin fondo oscuro, de buen
+  ancho, sólo con piezas conocidas (título, texto, botón, ícono, divisor, redes, cuenta atrás y las cajas que las llevan) y cada ajuste
+  que mueve el alto conocido y acotado. La suma estimada no pasa de 160 px en ninguna pantalla. Se niega todo lo demás: el editor
+  nuevo con `styles` o clases, clases de CSS, códigos cortos, `style=` que no sea color o alineación, datos dinámicos, letra del sitio
+  (`__globals__`) y medidas de alto o de letra que no se pueden calcular (de un `clamp()` cuenta la mayor). La tarjeta dice que no tendrá botón para cerrarla.
+- **Una ventana ya encendida no se queda sin cierre por otro camino** (`Popup_Rules::traps()`): lo preguntan `publish-document` (que es
+  por donde sale a la vista lo que dejan `page-widgets`, `dynamic-list`, insertar, deshacer y restaurar), `update-page-settings`,
+  `classic-content`, `builder-design` y apagar una plantilla que traía el cierre. En el chat ni se propone; al guardar algo así sin
+  publicar, la tarjeta avisa «Así no se podrá publicar». A una que ya estaba mal no se le estorba: puede ser para arreglarla.
 - **Selectores**: `open_selector` admite texto entre comillas y signos escapados; los del diseño general se leen pieza por pieza
   (`Widget_Schema::is_css_selector()`), porque van tal cual en el CSS de todo el sitio.
 - **Quién lo usa**: una fuente cuenta por su nombre entero («Sans» no es «Open Sans») y un conjunto de íconos por los nombres de
-  sus íconos, no por su prefijo. Una página de más de 200 KB no viene en la tanda: se lee sola (filtro `digitalisimo_ai_design_uses_heavy`).
+  sus íconos, no por su prefijo. Se busca como sea que esté escrita (`font:` sin comillas, comentarios, escapes de CSS, `style=` sin
+  comillas, WPBakery) y ante la duda cuenta como usada. Una página de más de 200 KB no viene en la tanda: se lee sola (filtro `digitalisimo_ai_design_uses_heavy`).
+- **Nombres de fuentes sin espacios y con signos** (`L'Amour`, `A(B`): no se crean, porque los estilos atómicos sólo ponen comillas si
+  el nombre lleva espacio. Se sugiere uno con espacio o sin el signo; las que ya existen se leen, se eligen y se quitan.
 - **Nombres de fuentes** con «&», apóstrofo, paréntesis, «+», «/» o acentos combinados: van siempre entre comillas dobles y nunca llevan
   una, ni barra invertida, llaves o punto y coma. El constructor escribe el nombre en su `@font-face` como si fuera un título («&#038;»),
   así que `save_font()` lo corrige; si alguien vuelve a guardar esa fuente en su pantalla, el constructor lo escribe mal otra vez.
 - **Contenido**: «sin usar» vuelve a comprobar cada archivo antes de nombrarlo si la lista no se armó en esa misma petición; una
   página con sólo un video, una imagen o un dibujo no está «SIN contenido»; deshacer algo que regresa código lo dice, con casilla y
-  segundo paso (`Sealed_Tool::returned()`); un correo entre «<» y «>» no es código; y el registro ocupado se espera 12 segundos por
+  segundo paso, según CUÁL código regresa y no si ya había alguno (`Content_Parts::comes_back()`: también en `page-widgets`, patrones,
+  versiones de la página y widgets de barra lateral); un correo entre «<» y «>» no es código, pero el navegador lo oculta y la tarjeta lo
+  avisa; y el registro ocupado se espera 12 segundos por
   petición, no por escritura.
-- **«cuenta N»**: si otra persona se llama justo así, todas las herramientas preguntan y dicen que «@cuenta N» es siempre la del
-  número.
+- **«cuenta N»**: si otra persona se llama justo así, todas las herramientas preguntan. Con arroba es siempre el número: si esa cuenta
+  no existe o no sirve para ese papel, lo dicen y no buscan a nadie que se llame así.
+- **La dirección de un webhook es su clave**, con o sin `https://`, con usuario delante o en la ruta: en la tarjeta, sus avisos, la
+  bitácora y lo que vuelve al modelo sólo sale el servidor (`Tools::webhook_shown()`), y no se copia para deshacer.
 
 Sin hacer, y por qué: que quien no tiene HTML libre ponga un enlace NUEVO con «&» (habría que dejar pasar un dato sin sanear); corregir
-el nombre de la fuente en el propio constructor (es de Elements, no de IA Tools).
+el nombre de la fuente en el propio constructor, o que ponga comillas al de una pieza atómica (es de Elements, no de IA Tools): elegir ahí
+una fuente vieja como `L'Amour` sigue rompiendo esos estilos.
+
+Lo que una barra sin cierre no puede saber: el CSS propio del sitio, del tema o de un complemento, ni que después alguien cambie el diseño
+general o una fuente. Se mide lo que ella trae.
 
 ## Pendiente
 
