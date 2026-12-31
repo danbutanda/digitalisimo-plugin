@@ -28,10 +28,8 @@ final class Digitalisimo_AI_Pending_Guard {
 
 	/** @var array<int,int[]> Página => autoguardados que no se borraron en el guardado en curso. */
 	private static $kept = array();
-	/** @var int La página que se está guardando. */
-	private static $saving = 0;
-	/** @var array Sus ajustes de antes. */
-	private static $had = array();
+	/** @var array<int,array> Las páginas que se están guardando (una puede guardar otra en medio) => sus ajustes de antes. */
+	private static $saving = array();
 	/** @var bool Ya se decidió y ahora sí se borra. */
 	private static $dropping = false;
 	/** @var bool */
@@ -55,14 +53,12 @@ final class Digitalisimo_AI_Pending_Guard {
 	}
 
 	public static function before( $document, $data = array() ) {
-		self::$saving = 0;
-		$post         = self::main( $document );
+		$post = self::main( $document );
 		if ( ! $post || empty( $data['settings'] ) || ! function_exists( 'get_metadata' ) ) {
 			return;
 		}
-		self::$saving                = (int) $post->ID;
-		self::$kept[ self::$saving ] = array();
-		self::$had                   = self::settings_of( $post->ID );
+		self::$kept[ (int) $post->ID ]   = array();
+		self::$saving[ (int) $post->ID ] = self::settings_of( $post->ID );
 		if ( isset( $data['elements'] ) || ! in_array( (string) $post->post_status, array( 'publish', 'private' ), true ) ) {
 			return;
 		}
@@ -80,26 +76,26 @@ final class Digitalisimo_AI_Pending_Guard {
 
 	/** `pre_delete_post`: sólo mientras se guarda esa página, y sólo un autoguardado suyo con cambios confirmados. */
 	public static function keep( $delete, $post = null ) {
-		if ( null !== $delete || self::$dropping || ! self::$saving || ! is_object( $post ) || 'revision' !== ( $post->post_type ?? '' ) || (int) ( $post->post_parent ?? 0 ) !== self::$saving || false === strpos( (string) ( $post->post_name ?? '' ), '-autosave' ) ) {
+		if ( null !== $delete || self::$dropping || ! self::$saving || ! is_object( $post ) || 'revision' !== ( $post->post_type ?? '' ) || ! isset( self::$saving[ (int) ( $post->post_parent ?? 0 ) ] ) || false === strpos( (string) ( $post->post_name ?? '' ), '-autosave' ) ) {
 			return $delete;
 		}
 		$base = Digitalisimo_AI_Change_Tool::base_of( $post->ID );
 		if ( '' === $base || Digitalisimo_AI_Change_Tool::design_of( $post->ID ) === $base ) {
 			return $delete;
 		}
-		self::$kept[ self::$saving ][] = (int) $post->ID;
+		self::$kept[ (int) $post->post_parent ][] = (int) $post->ID;
 		return false;
 	}
 
 	public static function after( $document ) {
 		$post = self::main( $document );
 		$id   = $post ? (int) $post->ID : 0;
-		if ( ! $id || self::$saving !== $id ) {
+		if ( ! $id || ! isset( self::$saving[ $id ] ) ) {
 			return;
 		}
-		self::$saving = 0;
-		$kept         = self::$kept[ $id ] ?? array();
-		unset( self::$kept[ $id ] );
+		$had  = self::$saving[ $id ];
+		$kept = self::$kept[ $id ] ?? array();
+		unset( self::$kept[ $id ], self::$saving[ $id ] );
 		$now = $kept ? Digitalisimo_AI_Change_Tool::design_of( $id ) : '';
 		foreach ( array_unique( $kept ) as $auto ) {
 			$base = Digitalisimo_AI_Change_Tool::base_of( $auto );
@@ -110,7 +106,7 @@ final class Digitalisimo_AI_Pending_Guard {
 			} elseif ( $base !== $now ) {
 				self::archive( $id, $auto );
 			} else {
-				self::sync( $id, $auto );
+				self::sync( $id, $auto, $had );
 			}
 		}
 	}
@@ -124,8 +120,7 @@ final class Digitalisimo_AI_Pending_Guard {
 	 * Lo que sigue pendiente lleva su copia de los ajustes de la página, y publicarlo la pone entera: sin esto regresaría el
 	 * ajuste que alguien acaba de guardar. Sólo se le pasa lo que cambió y que ahí seguía como antes.
 	 */
-	public static function sync( $post_id, $auto, $had = null ) {
-		$had  = is_array( $had ) ? $had : self::$had;
+	public static function sync( $post_id, $auto, array $had ) {
 		$now  = self::settings_of( $post_id );
 		$mine = self::settings_of( $auto );
 		$out  = $mine;
