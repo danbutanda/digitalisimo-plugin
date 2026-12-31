@@ -8,6 +8,8 @@
 # Uso: bash tests/playground/ia-site-templates.sh      (un solo Playground a la vez en el servidor)
 #   CHROME_PATH    Chrome para las ventanas emergentes (por defecto google-chrome si está; sin él esa parte se salta y se dice)
 #   ONLY           sólo las partes cuyo nombre cumple esa expresión regular
+#   WHO=restringida   todo el ensayo como quien administra el sitio pero no tiene HTML libre (sin ella, esa persona sale en
+#                  la parte «sinhtml»)
 #   WOO=1          también con WooCommerce (hace falta reference/woocommerce.11.2.1.zip)
 #   OUT, TMPDIR    resultados (por defecto /var/tmp/digi-site-templates) y temporales de Playground
 #   PORT           puerto (9901); el bloque 9900–9909 es de este arnés
