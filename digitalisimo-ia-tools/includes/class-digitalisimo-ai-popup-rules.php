@@ -1,6 +1,8 @@
 <?php
 defined( 'ABSPATH' ) || exit;
 
+require_once __DIR__ . '/class-digitalisimo-ai-popup-bar.php';
+
 /**
  * Cuándo sale una ventana emergente (docs/ASSISTANT.md, «Plantillas, condiciones y ventanas emergentes»): sus
  * disparadores (`triggers`: al abrir, al bajar, al hacer clic, al salir…) y sus reglas (`rules`: cuántas veces, fechas,
@@ -280,12 +282,35 @@ final class Digitalisimo_AI_Popup_Rules {
 		if ( self::closes( $pieces ) ) {
 			return 'pieza';
 		}
-		if ( self::is_bar( $settings, $pieces ) ) {
+		if ( Digitalisimo_AI_Popup_Bar::fits( $settings, $tree ) ) {
 			return 'barra';
 		}
 		$size = is_array( $settings['height'] ?? null ) ? $settings['height'] : array();
 		$full = 'fit_to_screen' === ( $settings['height_type'] ?? 'auto' ) || ( 'custom' === ( $settings['height_type'] ?? 'auto' ) && 'vh' === ( $size['unit'] ?? '' ) && (float) ( $size['size'] ?? 0 ) >= 95 );
 		return 'yes' === (string) ( $settings['overlay'] ?? 'yes' ) && 'yes' !== (string) ( $settings['prevent_close_on_background_click'] ?? '' ) && ! $full ? 'fuera' : '';
+	}
+
+	/** @var array<int,array{on:bool,tree:array}> Plantillas como quedarían con el cambio que se está mirando (traps()). */
+	private static $instead = array();
+
+	/** Las piezas de la plantilla o del widget global que esa pieza enlaza: [] si está apagada (no se pinta), null si no enlaza nada. */
+	public static function linked( array $el ) {
+		$type = (string) ( $el['widgetType'] ?? '' );
+		$id   = in_array( $type, array( 'template', 'digitalisimo-template' ), true ) ? ( $el['settings']['template_id'] ?? 0 ) : ( in_array( $type, array( 'global', 'digitalisimo-global' ), true ) ? ( $el['templateID'] ?? 0 ) : 0 );
+		$id   = is_scalar( $id ) ? (int) $id : 0;
+		if ( ! $id ) {
+			return null;
+		}
+		if ( isset( self::$instead[ $id ] ) ) {
+			return self::$instead[ $id ]['on'] ? self::$instead[ $id ]['tree'] : array();
+		}
+		return 'publish' === get_post_status( $id ) ? self::stored( $id ) : array();
+	}
+
+	private static function stored( $id ) {
+		$raw  = get_post_meta( (int) $id, '_elementor_data', true );
+		$tree = is_string( $raw ) ? json_decode( $raw, true ) : $raw;
+		return is_array( $tree ) ? array_values( array_filter( $tree, 'is_array' ) ) : array();
 	}
 
 	/** Todas las piezas, también las de las plantillas y los widgets globales que lleve enlazados y se vean (encendidos). @return array[] */
@@ -297,81 +322,58 @@ final class Digitalisimo_AI_Popup_Rules {
 			}
 			$out[] = $el;
 			$out   = array_merge( $out, self::pieces( (array) ( $el['elements'] ?? array() ), $depth ) );
-			$type  = (string) ( $el['widgetType'] ?? '' );
-			$link  = in_array( $type, array( 'template', 'digitalisimo-template' ), true ) ? ( $el['settings']['template_id'] ?? 0 ) : ( in_array( $type, array( 'global', 'digitalisimo-global' ), true ) ? ( $el['templateID'] ?? 0 ) : 0 );
-			$link  = is_scalar( $link ) ? (int) $link : 0;
-			if ( $link && $depth < 3 && 'publish' === get_post_status( $link ) ) {
-				$raw  = get_post_meta( $link, '_elementor_data', true );
-				$more = is_string( $raw ) ? json_decode( $raw, true ) : $raw;
-				$out  = array_merge( $out, self::pieces( is_array( $more ) ? $more : array(), $depth + 1 ) );
-			}
+			$more  = $depth < 3 ? self::linked( $el ) : null;
+			$out   = $more ? array_merge( $out, self::pieces( $more, $depth + 1 ) ) : $out;
 		}
 		return $out;
 	}
 
-	/** Piezas que en una barra de aviso no pasan de unos renglones. Una imagen, un formulario o un listado, no se sabe. */
-	const SHORT = '/^(?:digitalisimo-)?(?:heading|text-editor|button|icon|divider|countdown|social-icons|template|global)$/';
-
 	/**
-	 * ¿Es una barra de aviso? Pegada arriba o abajo, sin fondo oscuro (el sitio se sigue pudiendo usar) y baja en cualquier
-	 * pantalla. Ante la duda, no: una alta sin cómo cerrarse taparía el sitio en un celular.
+	 * Por qué ese cambio dejaría una ventana ENCENDIDA (esa misma, o una que enlace esa plantilla) sin cómo cerrarla; '' si no.
+	 * Una que ya estaba así no se estorba: puede ser justo para arreglarla. Lo preguntan todos los que publican o escriben a la
+	 * vista: publicar un diseño, el texto de un widget, los ajustes de la página y apagar una plantilla.
+	 *
+	 * @param array $next Lo que cambia: `tree`, `settings` y/o `on`; lo que no trae, como está.
 	 */
-	private static function is_bar( array $settings, array $pieces ) {
-		if ( 'yes' === (string) ( $settings['overlay'] ?? 'yes' ) || 'yes' === (string) ( $settings['prevent_scroll'] ?? '' ) || '' !== trim( (string) ( $settings['custom_css'] ?? '' ) ) ) {
-			return false;
+	public static function traps( $id, array $next ) {
+		$id   = (int) $id;
+		$post = $id ? get_post( $id ) : null;
+		if ( ! $post || 'elementor_library' !== ( $post->post_type ?? '' ) ) {
+			return '';
 		}
-		$at = (string) ( $settings['vertical_position'] ?? 'center' );
-		foreach ( $settings as $key => $value ) {
-			if ( 0 === strpos( (string) $key, 'vertical_position' ) && '' !== $value && ! in_array( $value, array( 'top', 'bottom' ), true ) ) {
-				return false;
+		$set  = function ( $one ) { $now = get_post_meta( (int) $one, '_elementor_page_settings', true ); return is_array( $now ) ? $now : array(); };
+		$was  = array( 'on' => 'publish' === $post->post_status, 'tree' => self::stored( $id ) );
+		$will = array( 'on' => (bool) ( $next['on'] ?? $was['on'] ), 'tree' => is_array( $next['tree'] ?? null ) ? $next['tree'] : $was['tree'] );
+		$name = function ( $title ) { return 'la ventana «' . self::clip( (string) $title ) . '»'; };
+		if ( 'popup' === (string) get_post_meta( $id, '_elementor_template_type', true ) ) {
+			if ( ! $will['on'] || '' !== self::way_out( is_array( $next['settings'] ?? null ) ? $next['settings'] : $set( $id ), $will['tree'] ) ) {
+				return '';
+			}
+			return $was['on'] && '' === self::way_out( $set( $id ), $was['tree'] ) ? '' : $name( $post->post_title ) . ' ' . self::SHUT;
+		}
+		if ( $was === $will || ! function_exists( 'get_posts' ) ) {
+			return '';
+		}
+		foreach ( (array) get_posts( array( 'post_type' => 'elementor_library', 'post_status' => 'publish', 'posts_per_page' => 200, 'no_found_rows' => true, 'suppress_filters' => true, 'meta_key' => '_elementor_template_type', 'meta_value' => 'popup' ) ) as $popup ) { // phpcs:ignore WordPress.DB.SlowDBQuery
+			if ( ! is_object( $popup ) || 'popup' !== (string) get_post_meta( (int) $popup->ID, '_elementor_template_type', true ) ) {
+				continue;
+			}
+			$tree = self::stored( $popup->ID );
+			$had  = self::way_out( $set( $popup->ID ), $tree );
+			self::$instead = array( $id => $will );
+			try {
+				$has = '' === $had ? '' : self::way_out( $set( $popup->ID ), $tree );
+			} finally {
+				self::$instead = array();
+			}
+			if ( '' !== $had && '' === $has ) {
+				return $name( $popup->post_title ) . ', que lleva esa plantilla, ' . self::SHUT;
 			}
 		}
-		$tall = 'custom' === (string) ( $settings['height_type'] ?? 'auto' );
-		if ( ! in_array( $at, array( 'top', 'bottom' ), true ) || ! in_array( (string) ( $settings['height_type'] ?? 'auto' ), array( 'auto', 'custom' ), true ) || ( $tall && empty( $settings['height']['size'] ) ) || ! self::is_low( $settings, $tall ? 160 : 0 ) ) {
-			return false;
-		}
-		$letters = 0;
-		foreach ( $pieces as $el ) {
-			$set  = is_array( $el['settings'] ?? null ) ? $el['settings'] : array();
-			$type = (string) ( $el['widgetType'] ?? '' );
-			if ( ( '' !== $type && ! preg_match( self::SHORT, $type ) ) || '' !== trim( (string) ( is_scalar( $set['custom_css'] ?? '' ) ? ( $set['custom_css'] ?? '' ) : '' ) ) || in_array( $set['_position'] ?? ( $set['position'] ?? '' ), array( 'fixed', 'absolute' ), true ) || 'full' === ( $set['height'] ?? '' ) || in_array( $set['size'] ?? '', array( 'large', 'xl', 'xxl' ), true ) || ! self::is_low( $set, 160 ) ) {
-				return false;
-			}
-			// Un título ocupa el triple que un texto corrido, y una letra grande, lo que crece a lo ancho y a lo alto.
-			$grow = preg_match( '/heading$/', $type ) ? 3 : 1;
-			foreach ( $set as $key => $value ) {
-				if ( is_array( $value ) && preg_match( '/font_size/', (string) $key ) && is_numeric( $value['size'] ?? '' ) ) {
-					$grow = max( $grow, ( (float) $value['size'] * ( in_array( $value['unit'] ?? 'px', array( 'em', 'rem' ), true ) ? 16 : 1 ) / 16 ) ** 2 );
-				}
-			}
-			$text     = trim( wp_strip_all_tags( implode( ' ', array_filter( array( $set['title'] ?? '', $set['editor'] ?? '', $set['text'] ?? '' ), 'is_string' ) ) ) );
-			$letters += strlen( $text ) * $grow + ( '' !== $type ? 40 : 0 );
-			if ( preg_match( '/<(?:br|p|li|h[1-6]|img|table|iframe|video)\b/i', (string) ( is_string( $set['editor'] ?? '' ) ? ( $set['editor'] ?? '' ) : '' ) ) ) {
-				$letters += 20 * preg_match_all( '/<(?:br|p|li|h[1-6])\b/i', (string) $set['editor'] ) + 1000 * preg_match_all( '/<(?:img|table|iframe|video)\b/i', (string) $set['editor'] );
-			}
-		}
-		return $letters <= 300;
+		return '';
 	}
 
-	/** ¿Ninguna medida de alto de esos ajustes pasa de lo que cabe en una barra? `$height`: el máximo en px de un alto. */
-	private static function is_low( array $settings, $height ) {
-		foreach ( $settings as $key => $value ) {
-			if ( ! is_array( $value ) || ! preg_match( '/height|padding|margin|gap|space|size|entrance_offset/', (string) $key ) || preg_match( '/width|background|radius|image|line_height/', (string) $key ) ) {
-				continue;
-			}
-			$sizes = array_filter( array_intersect_key( $value, array_flip( array( 'size', 'top', 'bottom', 'row' ) ) ), function ( $v ) { return '' !== $v && null !== $v && 0.0 !== (float) $v; } );
-			if ( ! $sizes ) {
-				continue;
-			}
-			$px = array( '' => 1, 'px' => 1, 'em' => 16, 'rem' => 16, '%' => 4 )[ (string) ( $value['unit'] ?? 'px' ) ] ?? 0; // Lo demás (vh, a la medida) no se sabe.
-			foreach ( $sizes as $size ) {
-				if ( ! $px || ! is_numeric( $size ) || abs( (float) $size ) * $px > ( false !== strpos( (string) $key, 'height' ) ? $height : 48 ) ) {
-					return false;
-				}
-			}
-		}
-		return true;
-	}
+	const SHUT = 'quedaría encendida sin cómo cerrarla en un celular, y puede tapar el sitio: déjale su botón para cerrar (digitalisimo-ia/site-templates, settings {"close_button": "yes"}), o algo adentro que la cierre. Sin eso sólo se admite una barra de aviso baja, arriba o abajo: un texto corto y un botón, con la letra en px.';
 
 	/** ¿Alguna de esas piezas la cierra? Un enlace o botón con la acción de cerrar, o un formulario que la cierra al enviarse. */
 	private static function closes( array $pieces ) {
@@ -383,6 +385,53 @@ final class Digitalisimo_AI_Popup_Rules {
 			if ( preg_match( '/%22action%22%3A%22(?:close|toggle)%22|"action":"popup_close"|popup(?:%3A|:)close/', (string) wp_json_encode( $set ) ) ) {
 				return true;
 			}
+		}
+		return false;
+	}
+
+	/** ¿Saldría antes o por más motivos que con los disparadores de antes? Lo que no se sabe comparar, sí. */
+	public static function is_pushier( array $now, array $next ) {
+		$least = array( 'page_load' => 'delay', 'scrolling' => 'offset', 'click' => 'times', 'inactivity' => 'time' );
+		foreach ( $next as $group => $new ) {
+			$old = $now[ $group ] ?? null;
+			if ( null === $old ) {
+				return true;
+			}
+			if ( $new === $old ) {
+				continue;
+			}
+			$key = $least[ $group ] ?? '';
+			// Todo lo demás igual, y esa espera, mayor o igual.
+			if ( '' === $key || array_diff_key( $old, array( $key => 1 ) ) !== array_diff_key( $new, array( $key => 1 ) ) || ! is_numeric( $new[ $key ] ?? '' ) || (float) $new[ $key ] < (float) ( $old[ $key ] ?? 0 ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Los ajustes de una ventana que no cambian cuánto tapa ni cuánto estorba. */
+	const HARMLESS = '/^(?:post_title|post_status|template|preview_|digitalisimo_tb_priority$|close_button|icon_size|close_automatically|entrance_|exit_|_?box_shadow|border_(?:radius|color)|background_(?!image)|a11y_navigation|overlay_background_)/';
+
+	/** ¿Taparía o estorbaría más que con los ajustes de antes? Lo que no se sabe comparar, sí. */
+	public static function is_bigger( array $now, array $next ) {
+		foreach ( array_unique( array_merge( array_keys( $now ), array_keys( $next ) ) ) as $key ) {
+			$old = $now[ $key ] ?? null;
+			$new = $next[ $key ] ?? null;
+			if ( $old === $new || wp_json_encode( $old ) === wp_json_encode( $new ) || preg_match( self::HARMLESS, (string) $key ) ) {
+				continue;
+			}
+			// Un estorbo que se quita: el fondo oscuro, no dejar bajar, no dejar cerrar.
+			if ( preg_match( '/^(?:overlay|prevent_scroll|prevent_close_on_background_click|prevent_close_on_esc_key)$/', (string) $key ) && in_array( $new, array( '', 'no' ), true ) || 'avoid_multiple_popups' === $key && 'yes' === $new ) {
+				continue;
+			}
+			if ( 'height_type' === $key && 'fit_to_screen' === $old && in_array( $new, array( '', 'auto', null ), true ) ) {
+				continue;
+			}
+			$size = is_array( $old ) && is_array( $new ) && preg_match( '/^(?:width|height)(?:_|$)/', (string) $key ) && ( $old['unit'] ?? '' ) === ( $new['unit'] ?? '' ) && is_numeric( $old['size'] ?? '' ) && is_numeric( $new['size'] ?? '' );
+			if ( $size && (float) $new['size'] <= (float) $old['size'] && (float) $new['size'] > 0 ) {
+				continue;
+			}
+			return true;
 		}
 		return false;
 	}

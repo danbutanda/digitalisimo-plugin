@@ -674,4 +674,19 @@ foreach ( array( 'Hola [efecto a="1"]' => true, 'Vacuna [COVID-19] y [Ver más]'
 	check( $k_card && $k_ticks === ! empty( $k_card['ack'] ) && ( $k_ticks ? 'destructive' : 'write' ) === Digitalisimo_AI_Classic_Content::kind_filter( 'write', $TOOL, $k_in ), 'K16: «' . $k_text . '»: casilla ' . ( $k_ticks ? 'sí' : 'no' ) . ', con la misma regla que page-widgets: ' . t_json( $k_card ) );
 }
 
+/* ---------------- KP: un texto que dejaría alta y sin cierre una ventana encendida ---------------- */
+$k_bar = array( 'width' => array( 'size' => 100, 'unit' => 'vw' ), 'vertical_position' => 'bottom', 'horizontal_position' => 'center', 'close_button' => '', 'overlay' => '' );
+$k_px  = array( 'typography_typography' => 'custom', 'typography_font_size' => array( 'size' => 16, 'unit' => 'px' ) );
+$k_win = k_doc( 'popup', 'Aviso bajo', array( k_w( 'pp00001', 'heading', array( 'title' => 'Envío gratis' ) + $k_px ) ), 'publish', 'elementor_library' );
+$GLOBALS['meta'][ $k_win ]['_elementor_page_settings'] = $k_bar;
+$k_in  = array( 'action' => 'update', 'post_id' => $k_win, 'element_id' => 'pp00001', 'changes' => array( array( 'key' => 'title', 'value' => 'Envío gratis hoy' ) ) );
+$r     = Digitalisimo_AI_Classic_Content::execute( $k_in );
+check( is_array( $r ) && ! empty( $r['ok'] ), 'KP: un texto corto en una barra encendida, sí: ' . t_json( $r ) );
+$k_raw = get_post_meta( $k_win, '_elementor_data', true );
+$k_in['changes'][0]['value'] = trim( str_repeat( 'Mucho texto ', 60 ) );
+$r     = Digitalisimo_AI_Classic_Content::execute( $k_in );
+check( is_wp_error( $r ) && 409 === $r->get_error_data()['status'] && false !== strpos( $r->get_error_message(), 'sin cómo cerrarla' ) && $k_raw === get_post_meta( $k_win, '_elementor_data', true ), 'KP: uno que la llenaría, no, y no escribe: ' . ( is_wp_error( $r ) ? $r->get_error_message() : t_json( $r ) ) );
+get_post( $k_win )->post_status = 'draft';
+check( ! is_wp_error( Digitalisimo_AI_Classic_Content::execute( $k_in ) ), 'KP: apagada, sí' );
+
 echo "OK: $checks comprobaciones\n";

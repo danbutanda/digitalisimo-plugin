@@ -3,6 +3,7 @@ defined( 'ABSPATH' ) || exit;
 
 require_once __DIR__ . '/class-digitalisimo-ai-widget-schema.php';
 require_once __DIR__ . '/class-digitalisimo-ai-page-more.php';
+require_once __DIR__ . '/class-digitalisimo-ai-popup-rules.php';
 
 /**
  * Cualquier widget del constructor, con todos sus ajustes, desde el Asistente y el MCP (mandato del dueño del
@@ -221,6 +222,10 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			$args['execute_callback'] = static function ( ...$params ) use ( $inner ) {
 				$post_id = is_array( $params[0] ?? null ) ? (int) ( $params[0]['post_id'] ?? 0 ) : 0;
 				$had     = $post_id && current_user_can( 'edit_post', $post_id ) && self::own_pending( $post_id );
+				$trap    = $post_id && current_user_can( 'edit_post', $post_id ) && is_array( $params[0]['settings'] ?? null ) ? self::settings_trap( $post_id, $params[0]['settings'] ) : '';
+				if ( '' !== $trap ) {
+					return self::error( 'no_way_out', $trap, 409 );
+				}
 				$result  = call_user_func_array( $inner, $params );
 				if ( $had && is_array( $result ) ) {
 					$result['pending_note'] = self::own_pending( $post_id ) ? 'Estos ajustes ya se ven en el sitio. Tus demás cambios en esa página siguen guardados sin publicar: se publican con elementor/publish-document.' : trim( 'Estos ajustes ya se ven en el sitio. ' . self::archived_note( $post_id ) );
@@ -242,6 +247,10 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			$auto    = $may ? self::own_autosave( $post_id ) : null;
 			$real    = $auto && self::base_of( $auto->ID ) !== self::design_of( $auto->ID );
 			$old     = $may && self::shelve_old_design( $post_id ) && $real;
+			$trap    = $may ? self::publish_trap( $post_id, $auto && ! $old ? (int) $auto->ID : 0 ) : '';
+			if ( '' !== $trap ) {
+				return self::error( 'no_way_out', 'No lo publiqué. ' . $trap, 409 );
+			}
 			$draft   = $auto && ! $old && ! current_user_can( 'unfiltered_html' ) ? self::stored_tree( $auto->ID ) : array();
 			if ( $draft ) {
 				// Publicar copia el diseño entero a la página, y a esta persona se lo limpia otra vez: lo que la página ya tiene, igual.
@@ -261,6 +270,31 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			return $result;
 		};
 		return $args;
+	}
+
+	/** Por qué publicar eso (la página, con lo que esta persona tenga pendiente) dejaría una ventana encendida sin cómo cerrarla; '' si no. */
+	private static function publish_trap( $post_id, $auto ) {
+		$next = array( 'on' => true );
+		if ( $auto ) {
+			$next['tree'] = self::stored_tree( $auto );
+			$set          = get_metadata( 'post', $auto, '_elementor_page_settings', true );
+			$next        += is_array( $set ) && $set ? array( 'settings' => $set ) : array();
+		}
+		return self::trap_words( Digitalisimo_AI_Popup_Rules::traps( $post_id, $next ) );
+	}
+
+	/** Lo mismo de unos ajustes que se escriben a la vista: los de hoy con lo que cambia (null quita). */
+	private static function settings_trap( $post_id, array $sent ) {
+		$set  = get_post_meta( (int) $post_id, '_elementor_page_settings', true );
+		$next = array( 'settings' => array_filter( array_merge( is_array( $set ) ? $set : array(), $sent ), function ( $v ) { return null !== $v; } ) );
+		if ( is_string( $sent['post_status'] ?? null ) ) {
+			$next['on'] = 'publish' === $sent['post_status'];
+		}
+		return self::trap_words( Digitalisimo_AI_Popup_Rules::traps( $post_id, $next ) );
+	}
+
+	private static function trap_words( $trap ) {
+		return '' !== $trap ? 'Así ' . $trap . ' No cambié nada en el sitio.' : '';
 	}
 
 	/** El diseño como está escrito en la base, sin pasar por el constructor. */
@@ -2629,6 +2663,12 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		}
 		if ( 'remove' === $plan['action'] && '' !== self::scrubbed( array( $plan['node'] ), $mine ) ) {
 			$plan['warns'][] = 'Esa pieza tiene direcciones o código que tu usuario no puede volver a poner: si te arrepientes, tendrá que deshacerlo un administrador del sitio.';
+		}
+		if ( ! empty( $plan['live'] ) ) {
+			$trap = Digitalisimo_AI_Popup_Rules::traps( (int) $plan['post']->ID, array( 'tree' => $plan['after'] ) );
+			if ( '' !== $trap ) {
+				$plan['warns'][] = 'Así no se podrá publicar: ' . $trap;
+			}
 		}
 		if ( ! empty( $plan['others'] ) ) {
 			array_unshift( $plan['warns'], self::join( $plan['others'], ' y ' ) . ( count( $plan['others'] ) > 1 ? ' tienen' : ' tiene' ) . ' cambios sin publicar en esta misma página, que aquí no están: lo que se publique primero deja fuera lo otro.' );

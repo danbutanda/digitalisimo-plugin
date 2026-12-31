@@ -2,6 +2,7 @@
 defined( 'ABSPATH' ) || exit;
 
 require_once __DIR__ . '/class-digitalisimo-ai-classic-style.php';
+require_once __DIR__ . '/class-digitalisimo-ai-popup-rules.php';
 
 /**
  * El contenido de los widgets clásicos del constructor (los de siempre: título, texto, botón, imagen, lista de íconos…)
@@ -1230,6 +1231,11 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 		$got   = is_array( $check ) ? self::find( $check, $element ) : null;
 		if ( ! $got || wp_json_encode( $got['settings'] ?? array() ) !== wp_json_encode( $settings ) ) {
 			return self::error( 'save_failed', 'No pude armar el diseño nuevo sin tocar lo demás. No cambié nada.', 500 );
+		}
+		// Aquí se escribe a la vista: en una ventana encendida, un texto largo puede dejarla alta y sin cómo cerrarla.
+		$trap = Digitalisimo_AI_Popup_Rules::traps( (int) $post_id, array( 'tree' => $check ) );
+		if ( '' !== $trap ) {
+			return self::error( 'no_way_out', 'Así ' . $trap . ' No cambié nada.', 409 );
 		}
 		$post  = get_post( (int) $post_id );
 		$saved = function_exists( 'sanitize_meta' ) ? sanitize_meta( self::DATA, $new, 'post', (string) ( $post->post_type ?? '' ) ) : $new;

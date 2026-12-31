@@ -1,6 +1,7 @@
 <?php
 defined( 'ABSPATH' ) || exit;
 require_once __DIR__ . '/class-digitalisimo-ai-builder-tool.php';
+require_once __DIR__ . '/class-digitalisimo-ai-popup-rules.php';
 
 /**
  * Los ajustes generales de diseño del constructor (su «kit») y los de cada página, desde el Asistente y el MCP
@@ -379,6 +380,10 @@ final class Digitalisimo_AI_Builder_Design extends Digitalisimo_AI_Builder_Tool 
 		if ( is_wp_error( $dirty ) ) {
 			return $dirty;
 		}
+		$trap = $kit ? null : self::trapped( $id, $target );
+		if ( $trap ) {
+			return $trap;
+		}
 		$others = self::others_pending( $id );
 		return array(
 			'action'   => 'set',
@@ -416,6 +421,12 @@ final class Digitalisimo_AI_Builder_Design extends Digitalisimo_AI_Builder_Tool 
 			}
 		}
 		return true;
+	}
+
+	/** Esos ajustes se ven enseguida: por qué dejarían una ventana encendida sin cómo cerrarla, o null. */
+	private static function trapped( $id, array $target ) {
+		$trap = Digitalisimo_AI_Popup_Rules::traps( $id, array( 'settings' => $target ) );
+		return '' !== $trap ? self::error( 'no_way_out', 'Así ' . $trap . ' No cambié nada.', 409 ) : null;
 	}
 
 	/** ¿Alguien dejó cambios sin publicar en los ajustes generales, en el editor? Su nombre, o ''. */
@@ -837,6 +848,7 @@ final class Digitalisimo_AI_Builder_Design extends Digitalisimo_AI_Builder_Tool 
 		}
 		$target = self::in_order( array_diff_key( $now, array_flip( $keys ) ) + (array) $entry['was'], (array) $entry['order'] );
 		$dirty  = self::scrubbed( $id, $target, self::controls( $doc ) );
+		$dirty  = true === $dirty && empty( $entry['kit'] ) ? ( self::trapped( $id, $target ) ?? true ) : $dirty;
 		return is_wp_error( $dirty ) ? $dirty : array( 'id' => $id, 'target' => $target, 'state' => self::hash( $now ) );
 	}
 

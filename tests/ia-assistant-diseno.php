@@ -864,6 +864,24 @@ if ( class_exists( 'ZipArchive' ) ) {
 		check( 400 === $stat( $r ) && false !== strpos( $msg( $r ), $case[2] ), "D22: $what: dice qué cambiar: " . $msg( $r ) );
 	}
 }
+/* ---------------- D23: los ajustes de una ventana encendida no la dejan sin cómo cerrarla ---------------- */
+$win = wp_insert_post( array( 'post_type' => 'elementor_library', 'post_status' => 'publish', 'post_title' => 'Aviso de hoy' ) );
+$one = array( 'close_button' => '', 'overlay' => 'yes', 'prevent_close_on_background_click' => 'yes', 'hide_title' => 'yes' );
+$GLOBALS['meta'][ $win ] = array( '_elementor_edit_mode' => 'builder', '_elementor_template_type' => 'popup', '_elementor_data' => '[]', '_elementor_page_settings' => array( 'close_button' => 'yes' ) + $one );
+$GLOBALS['d_kit'] += array( 'close_button' => $c( 'close_button', 'switcher', 'settings', array( 'default' => 'yes', 'return_value' => 'yes' ) ) );
+$mid = serialize( $GLOBALS['meta'][ $win ] );
+$z   = $D::execute( array( 'action' => 'set', 'post_id' => $win, 'settings' => array( 'close_button' => false ) ) );
+check( 409 === $stat( $z ) && false !== strpos( $msg( $z ), 'sin cómo cerrarla' ) && $mid === serialize( $GLOBALS['meta'][ $win ] ), 'D23: quitarle el botón a una encendida, no, y no escribe: ' . $msg( $z ) );
+get_post( $win )->post_status = 'draft';
+$r   = $D::execute( array( 'action' => 'set', 'post_id' => $win, 'settings' => array( 'close_button' => false ) ) );
+check( ! is_wp_error( $r ), 'D23: apagada, sí: ' . $msg( $r ) );
+$z   = $D::execute( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) );
+check( ! is_wp_error( $z ) && $mid === serialize( $GLOBALS['meta'][ $win ] ), 'D23: y se deshace idéntico: ' . $msg( $z ) );
+$GLOBALS['meta'][ $win ]['_elementor_page_settings'] = $one;
+$r   = $D::execute( array( 'action' => 'set', 'post_id' => $win, 'settings' => array( 'close_button' => true ) ) );
+get_post( $win )->post_status = 'publish';
+$z   = $D::execute( array( 'action' => 'undo', 'change_id' => $r['change_id'] ?? '' ) );
+check( ! is_wp_error( $r ) && 409 === $stat( $z ) && 'yes' === $GLOBALS['meta'][ $win ]['_elementor_page_settings']['close_button'], 'D23: deshacer cuando ya está encendida, si la deja sin cierre, no: ' . $msg( $z ) );
 foreach ( glob( $GLOBALS['d_up'] . '/*' ) as $f ) unlink( $f );
 rmdir( $GLOBALS['d_up'] );
 @unlink( sys_get_temp_dir() . '/digi-fuera-' . getmypid() . '.woff' );

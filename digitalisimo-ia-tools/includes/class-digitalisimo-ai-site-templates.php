@@ -1080,7 +1080,19 @@ final class Digitalisimo_AI_Site_Templates extends Digitalisimo_AI_Content_Tool 
 		$plan += array( 'ack' => '', 'kinds' => array(), 'details' => array(), 'final' => '', 'design' => self::design_of( $post->ID ) );
 		$P        = 'Digitalisimo_AI_Template_Places';
 		$location = self::location( $post );
-		$trap     = 'popup' === self::kind( $post ) ? self::trapped( $post, $plan, $a, $b ) : '';
+		$popup    = 'popup' === self::kind( $post );
+		$trap     = $popup ? self::trapped( $post, $plan, $a, $b ) : ( $a['on'] !== $b['on'] ? Digitalisimo_AI_Popup_Rules::traps( $post->ID, array( 'on' => $b['on'] ) ) : '' );
+		if ( '' !== $trap && ! $popup ) {
+			if ( $strict ) {
+				return self::error( 'no_way_out', 'Con esto ' . $trap . ' No cambié nada.', 409 );
+			}
+			$plan['text'] .= ' Ojo: con esto ' . $trap;
+			$plan['ack']   = 'Sí, sé que esa ventana no se podrá cerrar.';
+			$trap          = '';
+		}
+		if ( $popup && $b['on'] && 'barra' === self::way( $post, $plan['write'] ) && ( ! $a['on'] || 'barra' !== self::way( $post, $plan['was'] ) ) ) {
+			$plan['text'] .= ' No tendrá botón para cerrarla: es una barra baja, y quien visite tu sitio la verá todo el tiempo mientras esté en la página.';
+		}
 		if ( '' !== $trap ) {
 			if ( $b['on'] && $strict ) {
 				return self::error( 'no_way_out', self::ucfirst( $trap ) . ' Con settings: {"close_button": "yes"}, o close_automatically con sus segundos. No cambié nada.' );
@@ -1206,23 +1218,25 @@ final class Digitalisimo_AI_Site_Templates extends Digitalisimo_AI_Content_Tool 
 		return $plan;
 	}
 
+	/** Cómo se cerraría esa ventana con esos campos (lo que no traen, como está). */
+	private static function way( $post, array $fields ) {
+		$set = array_key_exists( 'settings', $fields ) ? $fields['settings'] : get_post_meta( $post->ID, self::SETTINGS, true );
+		return Digitalisimo_AI_Popup_Rules::way_out( is_array( $set ) ? $set : array(), self::tree( $post->ID ) );
+	}
+
 	/** Una ventana que quien la ve no podría cerrar: por qué, o ''. Sólo si este cambio la deja así o la enciende así. */
 	private static function trapped( $post, array $plan, array $a, array $b ) {
-		$set  = function ( array $fields ) use ( $post ) {
-			$now = array_key_exists( 'settings', $fields ) ? $fields['settings'] : get_post_meta( $post->ID, self::SETTINGS, true );
-			return is_array( $now ) ? $now : array();
-		};
-		$tree = self::tree( $post->ID );
 		$R    = 'Digitalisimo_AI_Popup_Rules';
-		if ( '' !== $R::way_out( $set( (array) ( $plan['write'] ?? array() ) ), $tree ) ) {
+		if ( '' !== self::way( $post, (array) ( $plan['write'] ?? array() ) ) ) {
 			return '';
 		}
-		$had = '' !== $R::way_out( $set( (array) ( $plan['was'] ?? array() ) ), $tree );
+		$had = '' !== self::way( $post, (array) ( $plan['was'] ?? array() ) );
 		// Ya estaba así y con esto no sale en más lugares ni más veces: no se estorba (puede ser justo para quitarla).
 		$rules = function ( array $fields ) use ( $post, $R ) { return $R::read( array_key_exists( 'popup', $fields ) ? $fields['popup'] : get_post_meta( $post->ID, $R::META, true ) ); };
 		$now   = $rules( (array) ( $plan['was'] ?? array() ) );
 		$next  = $rules( (array) ( $plan['write'] ?? array() ) );
-		$more  = array_diff_key( $next['triggers'], $now['triggers'] ) || $R::is_looser( $now['rules'], $next['rules'] );
+		$looks = function ( array $fields ) use ( $post ) { $set = array_key_exists( 'settings', $fields ) ? $fields['settings'] : get_post_meta( $post->ID, self::SETTINGS, true ); return is_array( $set ) ? $set : array(); };
+		$more  = $R::is_pushier( $now['triggers'], $next['triggers'] ) || $R::is_looser( $now['rules'], $next['rules'] ) || $R::is_bigger( $looks( (array) ( $plan['was'] ?? array() ) ), $looks( (array) ( $plan['write'] ?? array() ) ) );
 		if ( ! $had && ( ! $b['on'] || $a['on'] ) && ! $more && Digitalisimo_AI_Template_Places::within( $b['list'], $a['list'] ) ) {
 			return '';
 		}
@@ -1572,6 +1586,8 @@ final class Digitalisimo_AI_Site_Templates extends Digitalisimo_AI_Content_Tool 
 		if ( '' !== (string) $dirty ) {
 			return self::error( 'sanitized', $dirty, 409 );
 		}
+		$trap  = $live ? Digitalisimo_AI_Popup_Rules::traps( $post->ID, array( 'tree' => self::put_all( $tree, $place, $new ) ) ) : '';
+		$risk .= '' !== $trap ? ' Ojo: así no se podrá publicar: ' . $trap : '';
 		$others = self::others_pending( $post->ID );
 		return array( 'action' => 'insert', 'post' => $post, 'from' => (int) $from->ID, 'new' => $new, 'tree' => $tree, 'print' => md5( (string) wp_json_encode( array( $new, $tree ) ) ), 'place' => $place, 'title' => (string) $from->post_title, 'where' => $where, 'live' => $live, 'text' => 'Voy a poner en ' . $where . ( '' !== $place['words'] ? ', ' . $place['words'] . ',' : '' ) . ' una copia ' . self::del( self::named( $from ) ) . ' (' . self::count_words( $count, 'pieza', 'piezas' ) . '). Es una copia: si después cambias la plantilla, ahí no cambia.' . ( self::own_pending( $from->ID ) ? ' Va lo publicado en ella, sin tus cambios sin publicar.' : '' ) . $risk . ( $live ? ' Queda guardado sin publicar: tus visitantes lo verán cuando lo publiques.' : '' ) . ( $others ? ' Ojo: ' . self::join( $others ) . ' también tiene cambios sin publicar en esa página.' : '' ), 'ack' => $ack );
 	}

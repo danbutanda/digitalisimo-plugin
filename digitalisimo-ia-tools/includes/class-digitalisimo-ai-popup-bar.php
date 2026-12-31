@@ -1,0 +1,427 @@
+<?php
+defined( 'ABSPATH' ) || exit;
+
+/**
+ * ¿Esa ventana sin cómo cerrarla es una barra de aviso baja? (docs/ASSISTANT.md, «Ventana sin cierre»). Es la única que se
+ * admite así: pegada arriba o abajo, sin fondo oscuro y baja, con el sitio usable debajo. Es una lista de lo PERMITIDO: sólo
+ * las piezas y los ajustes de aquí, cada uno con su medida; una pieza, un ajuste, una unidad o un código que no esté en la
+ * lista, y no es una barra. El alto se suma pieza por pieza en cada tamaño de pantalla, del lado de la más angosta. No escribe
+ * nada. Lo que no se puede saber desde aquí: el CSS propio del sitio o de su tema.
+ */
+final class Digitalisimo_AI_Popup_Bar {
+	/** Lo más que puede medir, en px: en un celular de 667 px de alto es menos de la cuarta parte. */
+	const MAX_HEIGHT = 160;
+	/** Lo más que puede llevar de lado a lado en márgenes o rellenos, y una sombra. */
+	const MAX_SIDE = 60;
+	/** La pantalla más angosta en la que manda cada tamaño, y de cuál toma lo que no diga. */
+	const SCREENS = array( 'widescreen' => array( 1600, '' ), '' => array( 1025, '' ), 'laptop' => array( 1025, '' ), 'tablet_extra' => array( 881, 'laptop' ), 'tablet' => array( 768, 'tablet_extra' ), 'mobile_extra' => array( 481, 'tablet' ), 'mobile' => array( 360, 'mobile_extra' ) );
+	/** Lo que mide la letra de cada etiqueta si nadie dice otra cosa. */
+	const TAGS = array( 'h1' => 40, 'h2' => 32, 'h3' => 28, 'h4' => 24, 'h5' => 20, 'h6' => 18, 'div' => 18, 'span' => 18, 'p' => 18 );
+
+	/* Los ajustes que se admiten, por su nombre sin el tamaño de pantalla. Unos no cambian el alto; los demás se miden. */
+	const LOOK   = '/^(?:_title|_element_id|_element_cache|_id|html_tag|_?z_index|_?border_border|_?border_hover_border|_?border_radius(?:_hover)?|_?(?:hover_)?border_color|_?background_(?:hover_|overlay_|overlay_hover_)?(?:background|color(?:_b)?(?:_stop)?|gradient_(?:type|angle|position)|image|position|repeat|size|attachment|xpos|ypos|opacity|transition|bg_width|slideshow_gallery)|_?background_overlay_(?:background|color(?:_b)?(?:_stop)?|gradient_(?:type|angle|position)|opacity)|_?box_shadow(?:_hover)?_box_shadow_(?:type|position)|_animation(?:_delay)?|animation(?:_duration|_delay)?|hide_(?:desktop|widescreen|laptop|tablet_extra|tablet|mobile_extra|mobile)|_flex_align_self|_element_vertical_align|text_align|align|heading_color|color_text|color_link|color_link_hover|title(?:_hover)?_color(?:_transition_duration)?|text_color|link(?:_hover)?_color(?:_transition_duration)?|(?:button_)?(?:text|hover)_color|button_(?:text|background)_(?:hover_)?color|button_background_(?:hover_)?(?:background|color(?:_b)?(?:_stop)?|gradient_(?:type|angle|position))|button_hover_(?:border_color|transition_duration)|hover_animation|digits_color|label_color|primary_color|secondary_color|hover_primary_color|hover_secondary_color|color)$/';
+	const LETTER = '/^(?:digits_|label_)?typography_(?:typography|font_family|font_weight|font_style|text_transform|text_decoration)$/';
+	const SHADOW = '/^_?(?:button_)?box_shadow(?:_hover)?_box_shadow$/';
+	/** Las de cada pieza, además de las de todas. */
+	const OWN = array(
+		'popup'        => array( 'post_title', 'post_status', 'template', 'width', 'height_type', 'height', 'vertical_position', 'horizontal_position', 'content_position', 'overlay', 'close_button', 'close_button_delay', 'close_button_position', 'close_button_vertical', 'close_button_horizontal', 'close_button_color', 'close_button_hover_color', 'icon_size', 'close_automatically', 'entrance_animation', 'exit_animation', 'entrance_animation_duration', 'prevent_close_on_background_click', 'prevent_close_on_esc_key', 'prevent_scroll', 'avoid_multiple_popups', 'a11y_navigation', 'open_selector', 'content_wrapper_html_tag', 'preview_type', 'preview_id', 'preview_search_term', 'assets_loading_hidden_control', 'overlay_background_background', 'overlay_background_color', 'digitalisimo_tb_priority', 'padding', 'margin', 'border_width' ),
+		'container'    => array( 'container_type', 'content_width', 'width', 'boxed_width', 'min_height', 'flex_direction', 'flex__is_row', 'flex__is_column', 'flex_justify_content', 'flex_align_items', 'flex_align_content', 'flex_wrap', 'flex_gap', 'presetTitle', 'presetIcon', 'padding', 'margin', 'border_width' ),
+		'section'      => array( 'layout', 'content_width', 'gap', 'height', 'custom_height', 'column_position', 'content_position', 'stretch_section', 'structure', 'reverse_order', 'padding', 'margin', 'border_width' ),
+		'column'       => array( '_column_size', '_inline_size', 'content_position', 'space_between_widgets', 'padding', 'margin', 'border_width', 'screen_sm', 'screen_sm_width' ),
+		'heading'      => array( 'title', 'link', 'size', 'header_size' ),
+		'text-editor'  => array( 'editor', 'paragraph_spacing' ),
+		'button'       => array( 'text', 'link', 'size', 'button_type', 'selected_icon', 'icon_align', 'icon_indent', 'button_css_id', 'content_align', 'text_padding', 'border_width' ),
+		'icon'         => array( 'selected_icon', 'link', 'view', 'shape', 'size', 'icon_padding', 'rotate', 'border_width' ),
+		'divider'      => array( 'style', 'look', 'weight', 'gap', 'width', 'separator_type', 'pattern_spacing_flag', 'pattern_round_flag' ),
+		'countdown'    => array( 'countdown_type', 'due_date', 'evergreen_counter_hours', 'evergreen_counter_minutes', 'show_days', 'show_hours', 'show_minutes', 'show_seconds', 'show_labels', 'label_display', 'container_width', 'boxes_alignment', 'box_spacing', 'box_padding' ),
+		'social-icons' => array( 'social_icon_list', 'shape', 'icon_color', 'icon_primary_color', 'icon_secondary_color', 'icon_size', 'icon_padding', 'icon_spacing', 'row_gap', 'border_width' ),
+		'link'         => array( 'template_id' ),
+	);
+	/** Y las de cualquier widget. */
+	const WIDGET = array( '_margin', '_padding', '_border_width', '_element_width', '_position', '_flex_size' );
+
+	/** Los ajustes en los que se escribe una letra: `<prefijo>typography_…`. */
+	const FONTS = array( 'heading' => array( '' ), 'text-editor' => array( '' ), 'button' => array( '' ), 'countdown' => array( 'digits_', 'label_' ) );
+
+	/** @var array|null Lo que dice el diseño general del sitio, en esta comprobación. */
+	private static $kit = null;
+
+	/**
+	 * @param array $settings Los ajustes de la ventana.
+	 * @param array $tree     Sus piezas (con las de sus plantillas enlazadas por leer).
+	 */
+	public static function fits( array $settings, array $tree ) {
+		if ( 'yes' === (string) ( $settings['overlay'] ?? 'yes' ) || ! self::blank( $settings['prevent_scroll'] ?? '' ) || ! self::known( 'popup', $settings ) ) {
+			return false;
+		}
+		$kit       = function_exists( 'get_option' ) ? (int) get_option( 'elementor_active_kit', 0 ) : 0;
+		$kit       = $kit ? get_post_meta( $kit, '_elementor_page_settings', true ) : array();
+		self::$kit = is_array( $kit ) ? $kit : array();
+		foreach ( array_keys( self::SCREENS ) as $on ) {
+			if ( ! ( self::whole( $settings, $tree, $on ) <= self::MAX_HEIGHT ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** El alto de la ventana en ese tamaño de pantalla; INF si no se sabe o no va pegada a la orilla. */
+	private static function whole( array $settings, array $tree, $on ) {
+		$type = self::at( $settings, 'height_type', $on, 'auto' );
+		if ( ! in_array( self::at( $settings, 'vertical_position', $on, 'center' ), array( 'top', 'bottom' ), true ) || ! in_array( $type, array( 'auto', 'custom' ), true ) ) {
+			return INF;
+		}
+		$screen = self::SCREENS[ $on ][0];
+		$width  = self::at( $settings, 'width', $on, array( 'unit' => 'px', 'size' => 640 ) );
+		$unit   = is_array( $width ) ? (string) ( $width['unit'] ?? 'px' ) : '';
+		$size   = is_array( $width ) && is_numeric( $width['size'] ?? '' ) ? (float) $width['size'] : 0;
+		$width  = in_array( $unit, array( 'vw', '%' ), true ) ? $screen * min( 100, $size ) / 100 : ( 'px' === $unit ? min( $screen, $size ) : 0 );
+		if ( $width < 300 ) {
+			return INF; // Angosta, el texto se va para abajo.
+		}
+		$around = self::sides( $settings, 'padding', $on )[1] + self::sides( $settings, 'margin', $on )[1] + self::sides( $settings, 'border_width', $on )[1];
+		$high   = self::sides( $settings, 'padding', $on )[0] + self::sides( $settings, 'margin', $on )[0] + self::sides( $settings, 'border_width', $on )[0];
+		$fixed  = 'custom' === $type ? self::px( self::at( $settings, 'height', $on, array( 'unit' => 'px', 'size' => 380 ) ) ) : 0;
+		return $high + max( $fixed, self::stack( $tree, $width - $around, $on, 0, 0 ) );
+	}
+
+	/** Las piezas una sobre otra, con su separación. */
+	private static function stack( array $tree, $width, $on, $gap, $depth ) {
+		$high = 0;
+		foreach ( array_values( $tree ) as $i => $el ) {
+			$high += is_array( $el ) ? self::piece( $el, $width, $on, $depth ) + ( $i ? $gap : 0 ) : INF;
+			if ( ! ( $high <= self::MAX_HEIGHT ) ) {
+				return INF;
+			}
+		}
+		return $high;
+	}
+
+	private static function piece( array $el, $width, $on, $depth ) {
+		$set  = is_array( $el['settings'] ?? null ) ? $el['settings'] : array();
+		$kids = is_array( $el['elements'] ?? null ) ? $el['elements'] : array();
+		$type = (string) ( $el['widgetType'] ?? '' );
+		$type = '' !== $type ? (string) preg_replace( '/^digitalisimo-(?=heading$|text-editor$|button$|icon$|divider$|countdown$|social-icons$|template$|global$)/', '', $type ) : (string) ( $el['elType'] ?? 'container' );
+		// Las del editor nuevo llevan su estilo aparte (`styles`, clases del sitio): no se sabe cuánto miden.
+		if ( $depth > 6 || ! ( $width >= 60 ) || ! self::blank( $el['styles'] ?? '' ) ) {
+			return INF;
+		}
+		if ( 'template' === $type || 'global' === $type ) {
+			$linked = Digitalisimo_AI_Popup_Rules::linked( $el );
+			return null === $linked || ! self::known( 'link', $set ) ? INF : self::outer( $set, '_', $on )[0] + self::stack( $linked, $width - self::outer( $set, '_', $on )[1], $on, 20, $depth + 1 );
+		}
+		if ( ! isset( self::OWN[ $type ] ) || 'popup' === $type || 'link' === $type || ! self::known( $type, $set ) ) {
+			return INF;
+		}
+		if ( in_array( $type, array( 'container', 'section', 'column' ), true ) ) {
+			return self::box( $type, $set, $kids, $width, $on, $depth );
+		}
+		list( $high, $side ) = self::outer( $set, '_', $on );
+		return $kids ? INF : $high + self::widget( $type, $set, $width - $side, $on );
+	}
+
+	/** Un contenedor (o una sección con sus columnas): lo de dentro, uno sobre otro o de lado a lado, y lo suyo. */
+	private static function box( $type, array $set, array $kids, $width, $on, $depth ) {
+		list( $high, $side ) = self::outer( $set, '', $on, 'section' === $type ? 0 : max( 10, self::kit_px( 'container_padding' ) / 2 ) );
+		$gap = max( 20, self::kit_px( 'space_between_widgets' ) );
+		$row = false;
+		$min = 0;
+		if ( 'container' === $type ) {
+			if ( ! in_array( (string) ( $set['container_type'] ?? 'flex' ), array( '', 'flex' ), true ) ) {
+				return INF;
+			}
+			$own = self::at( $set, 'flex_gap', $on, null );
+			if ( is_array( $own ) ) {
+				$gap = max( self::px( array( 'size' => $own['row'] ?? ( $own['size'] ?? 0 ) ) + $own ), self::px( array( 'size' => $own['column'] ?? ( $own['size'] ?? 0 ) ) + $own ) );
+			}
+			$min   = self::px( self::at( $set, 'min_height', $on, 0 ) );
+			$row   = 0 === strpos( (string) self::at( $set, 'flex_direction', $on, 'column' ), 'row' );
+			// El ancho de computadora no llega al celular: ahí un contenedor ocupa toda la fila si no dice otro.
+			$width = self::narrow( $width, 'mobile' === $on ? ( self::blank( $set['width_mobile'] ?? '' ) ? null : $set['width_mobile'] ) : self::at( $set, 'width', $on, null ) );
+			$width = 'full' === ( $set['content_width'] ?? '' ) ? $width : min( $width, self::narrow( $width, self::at( $set, 'boxed_width', $on, null ) ) );
+			// En celular los de una fila bajan al siguiente renglón, salvo que se diga que no.
+			$wraps = false !== strpos( (string) self::at( $set, 'flex_wrap', $on, self::SCREENS[ $on ][0] < 768 ? 'wrap' : 'nowrap' ), 'nowrap' ) ? false : true;
+			if ( $row && $kids ) {
+				$inner = $width - $side;
+				$share = ( $inner - 10 * ( count( $kids ) - 1 ) - ( $gap > 10 ? ( min( 200, $gap ) - 10 ) * ( count( $kids ) - 1 ) : 0 ) ) / count( $kids );
+				if ( $wraps ) {
+					return $high + max( $min, self::stack( $kids, $inner, $on, $gap, $depth + 1 ) );
+				}
+				$in = 0;
+				foreach ( $kids as $kid ) {
+					// Un contenedor con su propio ancho lo toma de la fila entera; lo demás se la reparte.
+					$own = is_array( $kid ) && ! isset( $kid['widgetType'] ) && null !== self::at( (array) ( $kid['settings'] ?? array() ), 'width', $on, null );
+					$one = is_array( $kid ) ? self::piece( $kid, $own ? $inner : $share, $on, $depth + 1 ) : INF;
+					if ( ! ( $one <= self::MAX_HEIGHT ) ) {
+						return INF;
+					}
+					$in = max( $in, $one );
+				}
+				return $high + max( $min, $in );
+			}
+		} elseif ( 'section' === $type ) {
+			$tall = (string) ( $set['height'] ?? 'default' );
+			if ( ! in_array( $tall, array( '', 'default', 'min-height' ), true ) || ! in_array( (string) ( $set['gap'] ?? 'default' ), array( '', 'default', 'no', 'narrow', 'extended', 'wide', 'wider' ), true ) ) {
+				return INF;
+			}
+			$min  = 'min-height' === $tall ? self::px( self::at( $set, 'custom_height', $on, array( 'unit' => 'px', 'size' => 400 ) ) ) : 0;
+			$high += 2 * max( 0, array( 'extended' => 15, 'wide' => 20, 'wider' => 30 )[ $set['gap'] ?? '' ] ?? 10 ) - 20;
+			if ( self::SCREENS[ $on ][0] >= 768 && count( $kids ) > 1 ) {
+				$in = array();
+				foreach ( $kids as $kid ) {
+					$part = is_array( $kid ) ? self::at( (array) ( $kid['settings'] ?? array() ), '_inline_size', $on, $kid['settings']['_column_size'] ?? 100 / count( $kids ) ) : 0;
+					$in[] = is_array( $kid ) ? self::piece( $kid, ( $width - $side ) * min( 100, is_numeric( $part ) ? (float) $part : 0 ) / 100, $on, $depth + 1 ) : INF;
+				}
+				return array_filter( $in, function ( $one ) { return ! ( $one <= self::MAX_HEIGHT ); } ) ? INF : $high + max( $min, max( $in ) );
+			}
+			$gap = 0;
+		} else {
+			$own = self::at( $set, 'space_between_widgets', $on, null );
+			$gap = null === $own ? $gap : ( is_numeric( $own ) && $own >= 0 ? (float) $own : INF );
+			// En celular, la columna ocupa todo el ancho si nadie dijo otra cosa ahí.
+			$width = self::SCREENS[ $on ][0] < 768 && is_numeric( $set['_inline_size_mobile'] ?? '' ) ? $width * min( 100, (float) $set['_inline_size_mobile'] ) / 100 : $width;
+		}
+		return $high + max( $min, self::stack( $kids, $width - $side, $on, $gap, $depth + 1 ) );
+	}
+
+	/** El alto de una pieza suelta. */
+	private static function widget( $type, array $set, $width, $on ) {
+		$measure = function ( $key, $default ) use ( $set, $on ) { return self::px( self::at( $set, $key, $on, $default ) ); };
+		switch ( $type ) {
+			case 'heading':
+				$tag = (string) ( $set['header_size'] ?? 'h2' );
+				if ( ! isset( self::TAGS[ '' === $tag ? 'h2' : $tag ] ) || ! in_array( (string) ( $set['size'] ?? '' ), array( '', 'default', 'small', 'medium' ), true ) ) {
+					return INF;
+				}
+				$tag  = '' === $tag ? 'h2' : $tag;
+				$size = max( self::TAGS[ $tag ], self::kit_px( $tag . '_typography_font_size' ), self::kit_font( 'primary' ) );
+				return self::text( $set['title'] ?? 'Add Your Heading Text Here', self::font( $set, '', $on, $size, 1.2 ), $width );
+			case 'text-editor':
+				$font = self::font( $set, '', $on, max( 16, self::kit_px( 'body_typography_font_size' ), self::kit_font( 'text' ) ), 1.6 );
+				return self::text( $set['editor'] ?? str_repeat( 'x', 200 ), $font, $width, max( $font[0], $measure( 'paragraph_spacing', 0 ) ) );
+			case 'button':
+				$kinds = array( '' => array( 15, 12, 24 ), 'xs' => array( 13, 10, 20 ), 'sm' => array( 15, 12, 24 ), 'md' => array( 16, 15, 30 ) );
+				if ( ! isset( $kinds[ (string) ( $set['size'] ?? '' ) ] ) || ! self::is_icon( $set['selected_icon'] ?? null ) ) {
+					return INF;
+				}
+				list( $size, $high, $side ) = $kinds[ (string) ( $set['size'] ?? '' ) ];
+				$font = self::font( $set, '', $on, max( $size, self::kit_px( 'button_typography_font_size' ), self::kit_font( 'accent' ) ), 1.2 );
+				$pad  = self::sides( $set, 'text_padding', $on, array( max( 2 * $high, self::kit_px( 'button_padding' ) ), max( 2 * $side, self::kit_px( 'button_padding' ) ) ), $font[0] );
+				$edge = self::sides( $set, 'border_width', $on );
+				$icon = self::blank( $set['selected_icon'] ?? '' ) ? 0 : $font[0] * 1.3 + $measure( 'icon_indent', 5 );
+				return $pad[0] + $edge[0] + self::text( $set['text'] ?? 'Click here', $font, $width - $pad[1] - $edge[1] - $icon );
+			case 'icon':
+				$size = $measure( 'size', 50 );
+				$pad  = in_array( (string) ( $set['view'] ?? 'default' ), array( '', 'default' ), true ) ? 0 : $measure( 'icon_padding', $size / 2 );
+				return self::is_icon( $set['selected_icon'] ?? null ) ? $size * 1.42 + 2 * $pad + self::sides( $set, 'border_width', $on )[0] : INF; // Girado, mide su diagonal.
+			case 'divider':
+				$plain = in_array( (string) ( $set['look'] ?? 'line' ), array( '', 'line' ), true ) && in_array( (string) ( $set['style'] ?? 'solid' ), array( '', 'solid', 'double', 'dotted', 'dashed' ), true );
+				return $plain ? 2 * $measure( 'gap', 15 ) + $measure( 'weight', 1 ) : INF;
+			case 'countdown':
+				if ( ! in_array( (string) ( $set['label_display'] ?? 'block' ), array( '', 'block' ), true ) ) {
+					return INF;
+				}
+				$digits = self::font( $set, 'digits_', $on, max( 69, self::kit_font( 'primary' ) ), 1 );
+				$label  = self::font( $set, 'label_', $on, max( 19, self::kit_font( 'text' ) ), 1 );
+				return self::sides( $set, 'box_padding', $on, array( 40, 0 ) )[0] + $digits[1] + $label[1];
+			case 'social-icons':
+				$list = is_array( $set['social_icon_list'] ?? null ) ? count( $set['social_icon_list'] ) : 3;
+				$size = $measure( 'icon_size', 25 );
+				$one  = $size + 2 * self::px( self::at( $set, 'icon_padding', $on, array( 'unit' => 'em', 'size' => 0.5 ) ), $size ) + self::sides( $set, 'border_width', $on )[0];
+				$fit  = $one > 0 && $one <= self::MAX_HEIGHT ? max( 1, floor( $width / ( $one + $measure( 'icon_spacing', 5 ) ) ) ) : 0;
+				return $fit ? ceil( $list / $fit ) * ( $one + $measure( 'row_gap', 0 ) ) : INF;
+		}
+		return INF;
+	}
+
+	/* ------------------------------------------------------------------ */
+	/* Medir.                                                               */
+	/* ------------------------------------------------------------------ */
+
+	/** ¿Todos esos ajustes están en la lista? Uno vacío no cuenta. */
+	private static function known( $type, array $set ) {
+		$own = array_merge( self::OWN[ $type ], isset( self::FONTS[ $type ] ) || in_array( $type, array( 'icon', 'divider', 'social-icons', 'link' ), true ) ? self::WIDGET : array() );
+		foreach ( $set as $key => $value ) {
+			$key = (string) $key;
+			if ( self::blank( $value ) ) {
+				continue;
+			}
+			if ( '__globals__' === $key ) {
+				// Un color del sitio no cambia el alto; una letra del sitio, sí, y no se sabe cuánto.
+				if ( ! is_array( $value ) || array_filter( $value, function ( $v, $k ) { return ! self::blank( $v ) && ! preg_match( '/color(_b)?(_(?:' . implode( '|', array_filter( array_keys( self::SCREENS ) ) ) . '))?$/', (string) $k ); }, ARRAY_FILTER_USE_BOTH ) ) {
+					return false;
+				}
+				continue;
+			}
+			if ( '__dynamic__' === $key ) {
+				if ( ! is_array( $value ) || array_filter( $value, function ( $v, $k ) { return ! self::blank( $v ) && 'link' !== $k; }, ARRAY_FILTER_USE_BOTH ) ) {
+					return false;
+				}
+				continue;
+			}
+			$name = (string) preg_replace( '/_(?:' . implode( '|', array_filter( array_keys( self::SCREENS ) ) ) . ')$/', '', $key );
+			if ( preg_match( self::SHADOW, $name ) ) {
+				foreach ( (array) $value as $part => $n ) {
+					if ( 'color' !== $part && 'position' !== $part && ! self::blank( $n ) && ( ! is_numeric( $n ) || abs( (float) $n ) > self::MAX_SIDE ) ) {
+						return false;
+					}
+				}
+				continue;
+			}
+			if ( preg_match( '/background$/', $name ) && ! in_array( $value, array( 'classic', 'gradient' ), true ) || '_position' === $name && 'relative' !== $value || '_element_width' === $name && ! in_array( $value, array( 'auto', 'inherit' ), true ) || '_flex_size' === $name && ! in_array( $value, array( 'none', 'grow' ), true ) ) {
+				return false;
+			}
+			$type_of = isset( self::FONTS[ $type ] ) ? implode( '|', array_filter( self::FONTS[ $type ] ) ) : '-';
+			$typed   = isset( self::FONTS[ $type ] ) && preg_match( '/^(' . $type_of . ')typography_(?:font_size|line_height|letter_spacing|word_spacing)$/', $name );
+			if ( ! $typed && ! in_array( $name, $own, true ) && ! in_array( $key, $own, true ) && ! preg_match( self::LOOK, $name ) && ! preg_match( self::LOOK, $key ) && ! ( isset( self::FONTS[ $type ] ) && preg_match( self::LETTER, $name ) ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** Sin nada puesto: vacío, o un grupo cuyos valores lo están (su unidad y su candado no son un valor). */
+	private static function blank( $value ) {
+		if ( is_array( $value ) ) {
+			foreach ( array_diff_key( $value, array( 'unit' => 1, 'isLinked' => 1, 'sizes' => 1, 'library' => 1 ) ) as $one ) {
+				if ( ! self::blank( $one ) ) {
+					return false;
+				}
+			}
+			return true;
+		}
+		return null === $value || '' === $value || false === $value;
+	}
+
+	/** Un ajuste en ese tamaño de pantalla: el suyo o el del tamaño del que lo toma. */
+	private static function at( array $set, $key, $on, $default ) {
+		for ( $i = 0; $i < 7; $i++ ) {
+			$value = $set[ $key . ( '' === $on ? '' : '_' . $on ) ] ?? null;
+			if ( ! self::blank( $value ) ) {
+				return $value;
+			}
+			if ( '' === $on ) {
+				break;
+			}
+			$on = self::SCREENS[ $on ][1];
+		}
+		return $default;
+	}
+
+	/** Una medida en px, o INF si no se puede saber (vh, a la medida, negativa…). */
+	private static function px( $value, $em = 16 ) {
+		$unit = 'px';
+		if ( is_array( $value ) ) {
+			$unit  = (string) ( $value['unit'] ?? 'px' );
+			$value = self::blank( $value['size'] ?? '' ) ? 0 : $value['size'];
+			// «clamp( mínimo, …, máximo )»: su máximo.
+			if ( 'custom' === $unit && is_string( $value ) && preg_match( '/^\s*clamp\([^,()]+,[^,]+,\s*([\d.]+)(px|r?em)\s*\)\s*$/i', $value, $m ) ) {
+				list( , $value, $unit ) = $m;
+			}
+		}
+		$each = array( '' => 1, 'px' => 1, 'em' => $em, 'rem' => 16 );
+		return ! is_numeric( $value ) || $value < 0 ? INF : ( 0.0 === (float) $value ? 0 : ( isset( $each[ $unit ] ) ? (float) $value * $each[ $unit ] : INF ) );
+	}
+
+	/** Un grupo de cuatro lados: lo que suma a lo alto y a lo ancho. @return float[] */
+	private static function sides( array $set, $key, $on, array $default = array( 0, 0 ), $em = 16 ) {
+		$value = self::at( $set, $key, $on, null );
+		if ( null === $value ) {
+			return $default;
+		}
+		$one = function ( $side ) use ( $value, $em ) { return is_array( $value ) ? self::px( array( 'unit' => $value['unit'] ?? 'px', 'size' => $value[ $side ] ?? '' ), $em ) : INF; };
+		$out = array( $one( 'top' ) + $one( 'bottom' ), $one( 'left' ) + $one( 'right' ) );
+		return $out[1] > 2 * self::MAX_SIDE ? array( INF, 0 ) : $out;
+	}
+
+	/** Margen, relleno y borde de una pieza: a lo alto y a lo ancho. */
+	private static function outer( array $set, $prefix, $on, $pad = 0 ) {
+		$a = self::sides( $set, $prefix . 'margin', $on );
+		$b = self::sides( $set, $prefix . 'padding', $on, array( 2 * $pad, 2 * $pad ) );
+		$c = self::sides( $set, $prefix . 'border_width', $on );
+		return array( $a[0] + $b[0] + $c[0], $a[1] + $b[1] + $c[1] );
+	}
+
+	/** El ancho que deja un ajuste de ancho; 0 si no se sabe. */
+	private static function narrow( $width, $value ) {
+		if ( null === $value ) {
+			return $width;
+		}
+		$unit = is_array( $value ) ? (string) ( $value['unit'] ?? '%' ) : '';
+		$size = is_array( $value ) && is_numeric( $value['size'] ?? '' ) ? (float) $value['size'] : 0;
+		return in_array( $unit, array( '%', 'vw' ), true ) ? $width * min( 100, $size ) / 100 : ( 'px' === $unit ? min( $width, $size ) : 0 );
+	}
+
+	/** La letra de una pieza: su tamaño, el alto de un renglón y lo que ocupa cada signo, en px. */
+	private static function font( array $set, $prefix, $on, $size, $line ) {
+		$own  = self::at( $set, $prefix . 'typography_font_size', $on, null );
+		$own  = null === $own ? null : self::px( $own );
+		$size = null === $own ? $size : ( 'custom' === ( $set[ $prefix . 'typography_typography' ] ?? '' ) ? $own : max( $own, $size ) );
+		$tall = self::at( $set, $prefix . 'typography_line_height', $on, null );
+		if ( null === $tall ) {
+			$line = $size * $line;
+		} else {
+			$line = is_array( $tall ) && in_array( (string) ( $tall['unit'] ?? 'px' ), array( '', 'em' ), true ) ? self::px( $tall, $size ) : self::px( $tall );
+		}
+		$apart = self::px( self::at( $set, $prefix . 'typography_letter_spacing', $on, 0 ), $size ) + self::px( self::at( $set, $prefix . 'typography_word_spacing', $on, 0 ), $size ) / 4;
+		return array( $size, $line, $size * ( 'uppercase' === ( $set[ $prefix . 'typography_text_transform' ] ?? '' ) ? 0.75 : 0.6 ) + $apart );
+	}
+
+	/** Lo que ocupa un texto en ese ancho; INF si lleva algo que no es texto (etiquetas, estilos, códigos cortos, un enlace suelto). */
+	private static function text( $html, array $font, $width, $apart = 0 ) {
+		if ( ! is_string( $html ) || ! ( $width >= 60 ) || ! is_finite( $font[1] ) || ! is_finite( $font[2] ) ) {
+			return INF;
+		}
+		$safe = 'style\s*=\s*"(?:\s*(?:text-align|color|background-color|font-weight|font-style|text-decoration)\s*:[#\w(),.%\s-]*;?)*"';
+		$left = (string) preg_replace( '~<(?:/?(?:p|br|strong|b|em|i|u|s)|/?span|/?a|(?:p|span|strong|em)\s+' . $safe . '|a(?:\s+(?:(?:href|target|rel|title|aria-label)\s*=\s*"[^"<>]*"|' . $safe . '))+)\s*/?>~i', '', $html );
+		if ( false !== strpos( $left, '<' ) || preg_match( '#\[|https?:#i', html_entity_decode( $left, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) ) {
+			return INF;
+		}
+		$parts = preg_split( '#<br\s*/?>|</p>|\r\n|\n|\r#i', trim( (string) preg_replace( '#(?:\s|<br\s*/?>|</p>)+$#i', '', $html ) ) );
+		$high  = 0;
+		foreach ( $parts as $part ) {
+			$part = trim( html_entity_decode( (string) preg_replace( '/<[^>]*>/', '', $part ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+			$long = ( function_exists( 'mb_strwidth' ) ? mb_strwidth( $part, 'UTF-8' ) : strlen( $part ) ) * $font[2];
+			// Los renglones no se llenan: una palabra que no cabe baja entera.
+			$high += $font[1] * ( $long <= $width ? 1 : ceil( $long / ( $width * 0.85 ) ) ) + $apart;
+		}
+		return $high;
+	}
+
+	/** Un ícono que mide lo que su letra: de una biblioteca, o un SVG subido. */
+	private static function is_icon( $icon ) {
+		return self::blank( $icon ) || ( is_array( $icon ) && ( is_string( $icon['value'] ?? null ) || 'svg' === ( $icon['library'] ?? '' ) ) );
+	}
+
+	/** Lo más grande que dice de eso el diseño general del sitio, en cualquier pantalla. 0 si no dice nada; INF si no se sabe. */
+	private static function kit_px( $key ) {
+		$out = 0;
+		foreach ( array_keys( self::SCREENS ) as $on ) {
+			$value = self::$kit[ $key . ( '' === $on ? '' : '_' . $on ) ] ?? null;
+			if ( self::blank( $value ) ) {
+				continue;
+			}
+			if ( is_array( $value ) && ! isset( $value['size'] ) ) {
+				$value += array( 'top' => 0, 'bottom' => 0, 'row' => 0, 'column' => 0 );
+				$unit   = array( 'unit' => $value['unit'] ?? 'px' );
+				$out    = max( $out, self::px( array( 'size' => $value['top'] ) + $unit ) + self::px( array( 'size' => $value['bottom'] ) + $unit ), self::px( array( 'size' => $value['row'] ) + $unit ), self::px( array( 'size' => $value['column'] ) + $unit ) );
+			} else {
+				$out = max( $out, self::px( $value ) );
+			}
+		}
+		return $out;
+	}
+
+	/** El tamaño de una de las cuatro letras del sitio. */
+	private static function kit_font( $id ) {
+		$out = 0;
+		foreach ( is_array( self::$kit['system_typography'] ?? null ) ? self::$kit['system_typography'] : array() as $row ) {
+			if ( is_array( $row ) && $id === ( $row['_id'] ?? '' ) ) {
+				foreach ( $row as $key => $value ) {
+					$out = 0 === strpos( (string) $key, 'typography_font_size' ) && ! self::blank( $value ) ? max( $out, self::px( $value ) ) : $out;
+				}
+			}
+		}
+		return $out;
+	}
+}

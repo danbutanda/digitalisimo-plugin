@@ -28,7 +28,8 @@
  *   T24 (I2, I7) lo que trae un archivo: todos sus servidores, y sin HTML libre; T25 (I4) vacío no es contenido ni logo;
  *   T26 los menores.
  * De los pendientes menores (2026-12-31): T27 ventanas que sí se pueden cerrar o que no tapan; T28 selectores válidos;
- *   T29 lo que la tarjeta callaba; T30 insertar sin HTML libre donde hay enlaces con «&».
+ *   T29 lo que la tarjeta callaba; T30 insertar sin HTML libre donde hay enlaces con «&». De su revisión: T31 una barra sin
+ *   cierre es sólo lo conocido y bajo; T32 nada deja sin cierre una ventana encendida; T33 qué la hace más insistente.
  * Falla con el código de 5c80765a: la herramienta no existe. Uso: php tests/ia-assistant-plantillas.php
  */
 $tool = 'content-tool';
@@ -668,5 +669,118 @@ $bad = $make( 'section', 'Con mapa', array( $w( 'html', array( 'html' => '<ifram
 $r   = $mcp( array( 'action' => 'insert', 'template_id' => $bad, 'post_id' => $pag, 'place' => array( 'at' => 'end' ) ) );
 check( 'sanitized' === $code_of( $r ) && $old === json_decode( $GLOBALS['meta'][ $pag ]['_elementor_data'], true ), 'T30: una con código sigue sin poder: ' . $msg( $r ) );
 $GLOBALS['users'][1]['caps'] = $had;
+
+/* ---------------- T31: una barra sin cierre, sólo con lo que se conoce y se puede medir ---------------- */
+$px    = function ( $n, $u = 'px' ) { return array( 'unit' => $u, 'size' => $n, 'sizes' => array() ); };
+$cont  = function ( array $kids, array $set = array() ) use ( $box ) { return array( 'settings' => $set ) + $box( 'bx', $kids ); };
+$h     = function ( $t, array $more = array() ) use ( $w ) { return $w( 'heading', array( 'title' => $t ) + $more ); };
+$ed    = function ( $t, array $more = array() ) use ( $w ) { return $w( 'text-editor', array( 'editor' => $t ) + $more ); };
+$btn   = $w( 'button', array( 'text' => 'Ver más' ) );
+$count_down = $w( 'countdown', array( 'due_date' => '2027-06-01 10:00' ) );
+$inner = $make( 'section', 'Dentro', array( $h( 'Envío gratis' ) ), 'publish' );
+$atom  = array( 'id' => 'v4', 'elType' => 'e-flexbox', 'settings' => array(), 'elements' => array( $h( 'Hola' ) ), 'styles' => array( 'e-1' => array( 'variants' => array( array( 'props' => array( 'min-height' => array( 'value' => $px( 100, 'vh' ) ) ) ) ) ) ) );
+foreach ( array(
+	'la normal: título y botón'                 => array( array( $cont( array( $h( 'Envío gratis' ), $btn ) ) ), true ),
+	'un texto con negritas, enlace y color'     => array( array( $cont( array( $ed( '<p style="text-align: center;">Envío <strong>gratis</strong> esta semana, <a href="/oferta" target="_blank">mira cuáles</a></p>' ) ), array( 'background_background' => 'classic', 'background_color' => '#111', 'padding' => array( 'unit' => 'px', 'top' => '8', 'right' => '10', 'bottom' => '8', 'left' => '10', 'isLinked' => false ) ) ) ), true ),
+	'en fila, con dos cajas de su ancho'        => array( array( $cont( array( $cont( array( $h( 'Envío gratis', array( 'typography_typography' => 'custom', 'typography_font_size' => $px( 18 ) ) ) ), array( 'width' => $px( 70, '%' ) ) ), $cont( array( $btn ), array( 'width' => $px( 30, '%' ) ) ) ), array( 'flex_direction' => 'row', 'padding' => array( 'unit' => 'px', 'top' => '0', 'right' => '0', 'bottom' => '0', 'left' => '0' ) ) ) ), true ),
+	'sección y columna de las de antes'         => array( array( array( 'id' => 's', 'elType' => 'section', 'settings' => array( 'structure' => '10' ), 'elements' => array( array( 'id' => 'c', 'elType' => 'column', 'settings' => array( '_column_size' => 100 ), 'elements' => array( $h( 'Envío gratis' ), $btn ) ) ) ) ), true ),
+	'una plantilla enlazada y baja'             => array( array( $w( 'template', array( 'template_id' => (string) $inner ) ) ), true ),
+	'del editor nuevo, con su alto en styles'   => array( array( $atom ), false ),
+	'del editor nuevo, con clases del sitio'    => array( array( array( 'styles' => array(), 'settings' => array( 'classes' => array( '$$type' => 'classes', 'value' => array( 'g-1' ) ) ) ) + $atom ), false ),
+	'con una clase de CSS'                      => array( array( $cont( array( $h( 'Hola', array( '_css_classes' => 'alta' ) ) ) ) ), false ),
+	'con una plantilla en un código corto'      => array( array( $ed( '[elementor-template id="9"]' ) ), false ),
+	'con otro código corto'                     => array( array( $ed( '<p>[contact-form-7 id="1"]</p>' ) ), false ),
+	'con style= de alto en el texto'            => array( array( $ed( '<div style="min-height:900px">Hola</div>' ) ), false ),
+	'con style= de letra en un renglón'         => array( array( $h( '<span style="font-size:300px">Hola</span>' ) ), false ),
+	'con un renglón de alto en un color'        => array( array( $ed( '<p style="color:red;line-height:900px">Hola</p>' ) ), false ),
+	'con un video por su dirección'             => array( array( $ed( "<p>https://www.youtube.com/watch?v=abc</p>" ) ), false ),
+	'con una imagen en el texto'                => array( array( $ed( '<img src="/a.jpg">' ) ), false ),
+	'con cuatro cuentas atrás'                  => array( array( $cont( array_fill( 0, 4, $count_down ) ) ), false ),
+	'título, cuenta atrás y botón'              => array( array( $cont( array( $h( 'Envío gratis hasta el domingo' ), $count_down, $btn ) ) ), false ),
+	'con texto automático'                      => array( array( $ed( 'x', array( '__dynamic__' => array( 'editor' => '[elementor-tag id="a" name="site-tagline" settings="%7B%7D"]' ) ) ) ), false ),
+	'con la letra del sitio'                    => array( array( $h( 'Hola', array( '__globals__' => array( 'typography_typography' => 'globals/typography?id=grande' ) ) ) ), false ),
+	'con un color del sitio'                    => array( array( $h( 'Hola', array( '__globals__' => array( 'title_color' => 'globals/colors?id=primary', 'typography_typography' => '' ) ) ) ), true ),
+	'con la letra enorme'                       => array( array( $h( 'Hola', array( 'typography_typography' => 'custom', 'typography_font_size' => $px( 300 ) ) ) ), false ),
+	'con la letra en vw'                        => array( array( $h( 'Hola', array( 'typography_typography' => 'custom', 'typography_font_size' => $px( 40, 'vw' ) ) ) ), false ),
+	'con la letra enorme sólo en celular'       => array( array( $h( 'Hola', array( 'typography_typography' => 'custom', 'typography_font_size' => $px( 18 ), 'typography_font_size_mobile' => $px( 200 ) ) ) ), false ),
+	'con el renglón enorme'                     => array( array( $h( 'Hola', array( 'typography_line_height' => $px( 30, 'em' ) ) ) ), false ),
+	'con las letras muy separadas'              => array( array( $h( 'Envío gratis hoy', array( 'typography_letter_spacing' => $px( 90 ) ) ) ), false ),
+	'un h1 de 70 letras sin tamaño'             => array( array( $h( 'Envío gratis en toda la tienda esta semana, solo por hoy y mañana tambi', array( 'header_size' => 'h1' ) ) ), false ),
+	'con relleno a los lados que la angosta'    => array( array( $cont( array( $h( 'Envío gratis' ) ), array( 'padding' => array( 'unit' => 'px', 'top' => '0', 'right' => '140', 'bottom' => '0', 'left' => '140' ) ) ) ), false ),
+	'con figuras del constructor'               => array( array( $h( 'Hola', array( 'digitalisimo_shape_enable' => 'yes', 'digitalisimo_shape_size' => 900 ) ) ), false ),
+	'con una sombra que tapa todo'              => array( array( $cont( array( $h( 'Hola' ) ), array( 'box_shadow_box_shadow_type' => 'yes', 'box_shadow_box_shadow' => array( 'horizontal' => 0, 'vertical' => 0, 'blur' => 0, 'spread' => 9999, 'color' => '#000' ) ) ) ), false ),
+	'con un fondo de video'                     => array( array( $cont( array( $h( 'Hola' ) ), array( 'background_background' => 'video' ) ) ), false ),
+	'con renglones vacíos'                      => array( array( $ed( str_repeat( '<p>&nbsp;</p>', 12 ) . '<p>Hola</p>' ) ), false ),
+	'con un separador muy alto'                 => array( array( $w( 'divider', array( 'gap' => $px( 200 ) ) ) ), false ),
+	'con un ícono enorme'                       => array( array( $w( 'icon', array( 'size' => $px( 300 ), 'selected_icon' => array( 'value' => 'fas fa-star', 'library' => 'fa-solid' ) ) ) ), false ),
+	'con un ajuste que no se conoce'            => array( array( $h( 'Hola', array( 'otro_ajuste' => 'yes' ) ) ), false ),
+	'con una pieza que no se conoce'            => array( array( $w( 'spacer', array( 'space' => $px( 10 ) ) ) ), false ),
+) as $what => $case ) check( $case[1] === ( '' !== $R::way_out( $bar, $case[0] ) ), "T31: una barra $what: " . ( $case[1] ? 'se puede' : 'no' ) );
+foreach ( array( 'de 90 px de ancho' => array( 'width' => $px( 90 ) ), 'angosta sólo en celular' => array( 'width_mobile' => $px( 25, 'vw' ) ), 'con una clase de CSS' => array( 'classes' => 'alta' ), 'con mucho relleno' => array( 'padding' => array( 'unit' => 'vh', 'top' => '40', 'bottom' => '40' ) ) ) as $what => $set ) check( '' === $R::way_out( $bar + $set, $note ), "T31: la ventana $what: no" );
+$kit = $make( 'kit', 'Kit', array(), 'publish' );
+$GLOBALS['options']['elementor_active_kit'] = $kit;
+$GLOBALS['meta'][ $kit ]['_elementor_page_settings'] = array( 'h2_typography_font_size' => $px( 150 ) );
+check( '' === $R::way_out( $bar, $note ), 'T31: si el diseño general pone los títulos enormes, tampoco' );
+$GLOBALS['meta'][ $kit ]['_elementor_page_settings'] = array( 'h2_typography_font_size' => $px( 'clamp(1rem, 2vw, 1.8rem)', 'custom' ) );
+check( '' !== $R::way_out( $bar, $note ), 'T31: con una medida que cambia sola cuenta la mayor' );
+unset( $GLOBALS['options']['elementor_active_kit'] );
+$low = $make( 'popup', 'Aviso bajo', $note, 'draft', array( 'include/general' ) );
+$GLOBALS['meta'][ $low ]['_elementor_page_settings'] = $bar;
+$GLOBALS['meta'][ $low ]['_elementor_data'] = json_encode( $note );
+$c   = $card_of( array( 'action' => 'turn_on', 'template_id' => $low ) );
+check( $has( $c['text'], 'No tendrá botón para cerrarla' ), 'T31: la tarjeta dice que no habrá botón para cerrarla: ' . $c['text'] );
+
+/* ---------------- T32: nada deja sin cierre una ventana encendida ---------------- */
+$GLOBALS['posts'][ $low ]->post_status = 'publish';
+$ran  = 0;
+$pub  = Digitalisimo_AI_Page_Widgets::publish_args( array( 'execute_callback' => function ( $in ) use ( &$ran ) { ++$ran; return array( 'ok' => true ); } ), 'elementor/publish-document' )['execute_callback'];
+$page_set = Digitalisimo_AI_Page_Widgets::publish_args( array( 'execute_callback' => function ( $in ) use ( &$ran ) { ++$ran; return array( 'ok' => true ); } ), 'elementor/update-page-settings' )['execute_callback'];
+$aut  = $auto( $low, 1, $bar );
+$tall = array( $w( 'spacer', array( 'space' => $px( 600 ) ), 'sp1' ) );
+$GLOBALS['meta'][ $aut ]['_elementor_data'] = json_encode( array_merge( $note, $tall ) );
+$r = $pub( array( 'post_id' => $low ) );
+check( 'digitalisimo_ia_page_widgets_no_way_out' === ( is_wp_error( $r ) ? $r->get_error_code() : '' ) && 0 === $ran && $has( $msg( $r ), 'No lo publiqué. Así la ventana «Aviso bajo» quedaría encendida sin cómo cerrarla' ), 'T32: publicar en una barra encendida un espacio de 600 px se niega y no publica: ' . $msg( $r ) );
+$GLOBALS['meta'][ $aut ]['_elementor_page_settings'] = array( 'close_button' => 'yes' ) + $bar;
+check( ! is_wp_error( $pub( array( 'post_id' => $low ) ) ) && 1 === $ran, 'T32: si lo pendiente trae también su botón para cerrar, se publica' );
+$GLOBALS['meta'][ $aut ] = array( '_elementor_page_settings' => $bar, '_elementor_data' => json_encode( $note ) ) + $GLOBALS['meta'][ $aut ];
+$GLOBALS['meta'][ $aut ]['_elementor_page_settings']['vertical_position'] = 'bottom';
+check( ! is_wp_error( $pub( array( 'post_id' => $low ) ) ) && 2 === $ran, 'T32: un cambio que la deja baja, también' );
+unset( $GLOBALS['posts'][ $aut ], $GLOBALS['meta'][ $aut ] );
+$r = $page_set( array( 'post_id' => $low, 'settings' => array( 'overlay' => 'yes', 'prevent_close_on_background_click' => 'yes' ) ) );
+check( is_wp_error( $r ) && 2 === $ran, 'T32: ponerle fondo que no la cierra con update-page-settings, no: ' . $msg( $r ) );
+check( ! is_wp_error( $page_set( array( 'post_id' => $low, 'settings' => array( 'close_button' => 'yes' ) ) ) ) && 3 === $ran, 'T32: ponerle el botón, sí' );
+$off = $make( 'popup', 'Apagada', $tall, 'draft' );
+$GLOBALS['meta'][ $off ]['_elementor_page_settings'] = $shut;
+check( is_wp_error( $pub( array( 'post_id' => $off ) ) ) && is_wp_error( $page_set( array( 'post_id' => $off, 'settings' => array( 'post_status' => 'publish' ) ) ) ) && 3 === $ran, 'T32: encender una sin cierre con publish-document o con post_status, no' );
+$sin = $make( 'popup', 'Ya estaba así', $tall, 'publish' );
+$GLOBALS['meta'][ $sin ]['_elementor_page_settings'] = $shut;
+check( ! is_wp_error( $pub( array( 'post_id' => $sin ) ) ) && 4 === $ran, 'T32: a una que ya estaba así no se le estorba' );
+// Lo que la hace cerrable vive en una plantilla enlazada: apagarla o cambiarla también cuenta.
+$xit = $make( 'section', 'Con su cierre', array( $quit ), 'publish' );
+$win = $make( 'popup', 'Con enlace', array( $w( 'template', array( 'template_id' => (string) $xit ) ) ), 'publish', array( 'include/general' ) );
+$GLOBALS['meta'][ $win ]['_elementor_page_settings'] = $shut;
+$r = $T::plan( array( 'action' => 'turn_off', 'template_id' => $xit ) );
+check( 'no_way_out' === $code_of( $r ) && 'publish' === $GLOBALS['posts'][ $xit ]->post_status && $has( $msg( $r ), 'la ventana «Con enlace», que lleva esa plantilla' ), 'T32: apagar la plantilla que trae su cierre, no: ' . $msg( $r ) );
+$aut = $auto( $xit, 1, array() );
+$GLOBALS['meta'][ $aut ]['_elementor_data'] = json_encode( array( $text ) );
+check( is_wp_error( $r = $pub( array( 'post_id' => $xit ) ) ) && 4 === $ran, 'T32: publicarla sin él, tampoco: ' . $msg( $r ) );
+unset( $GLOBALS['posts'][ $aut ], $GLOBALS['meta'][ $aut ] );
+$GLOBALS['posts'][ $win ]->post_status = 'draft';
+check( ! is_wp_error( $r = $mcp( array( 'action' => 'turn_off', 'template_id' => $xit ) ) ), 'T32: con esa ventana apagada, sí: ' . $msg( $r ) );
+$c = $card_of( array( 'action' => 'insert', 'template_id' => $make( 'section', 'Larga', array( $ed( str_repeat( 'Mucho texto. ', 60 ) ) ), 'publish' ), 'post_id' => $low, 'place' => array( 'at' => 'end' ) ) );
+check( $has( $c['text'], 'así no se podrá publicar' ), 'T32: insertar algo alto en ella lo avisa: ' . $c['text'] );
+
+/* ---------------- T33: más insistente, aunque los límites no cambien ---------------- */
+$GLOBALS['meta'][ $sin ]['_elementor_page_settings'] = $shut + array( 'height_type' => 'custom', 'height' => $px( 300 ) );
+$pusher = function ( array $trig, array $wants ) use ( $sin, $mcp ) { $GLOBALS['meta'][ $sin ]['_elementor_popup_display_settings'] = array( 'triggers' => $trig, 'timing' => array() ); return $mcp( array( 'action' => 'settings', 'template_id' => $sin ) + $wants ); };
+foreach ( array(
+	'de 9 clics a 1'                      => array( array( 'click' => 'yes', 'click_times' => 9 ), array( 'triggers' => array( 'click' => array( 'times' => 1 ) ) ), false ),
+	'de 9 clics a 12'                     => array( array( 'click' => 'yes', 'click_times' => 9 ), array( 'triggers' => array( 'click' => array( 'times' => 12 ) ) ), true ),
+	'de 3600 segundos a 0'                => array( array( 'page_load' => 'yes', 'page_load_delay' => 3600 ), array( 'triggers' => array( 'page_load' => array( 'delay' => 0 ) ) ), false ),
+	'de 5 segundos a 60'                  => array( array( 'page_load' => 'yes', 'page_load_delay' => 5 ), array( 'triggers' => array( 'page_load' => array( 'delay' => 60 ) ) ), true ),
+	'a toda la pantalla'                  => array( array( 'click' => 'yes', 'click_times' => 9 ), array( 'settings' => array( 'height_type' => 'fit_to_screen' ) ), false ),
+	'más alta'                            => array( array( 'click' => 'yes', 'click_times' => 9 ), array( 'settings' => array( 'height' => $px( 900 ) ) ), false ),
+	'más baja'                            => array( array( 'click' => 'yes', 'click_times' => 9 ), array( 'settings' => array( 'height' => $px( 200 ) ) ), true ),
+) as $what => $case ) check( $case[2] === ! is_wp_error( $r = $pusher( $case[0], $case[1] ) ) && ( $case[2] || 'no_way_out' === $code_of( $r ) ), "T33: una sin cierre, $what: " . ( $case[2] ? 'sí' : 'no' ) . ': ' . $msg( $r ) );
 
 echo "OK: $checks comprobaciones\n";

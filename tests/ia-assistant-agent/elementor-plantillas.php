@@ -133,6 +133,8 @@ namespace {
 				'post_status'             => array( 'type' => 'select', 'tab' => 'settings', 'options' => array( 'publish' => 'x' ) ),
 				'section_x'               => array( 'type' => 'section', 'tab' => 'settings', 'label' => 'Ajustes' ),
 				'width'                   => array( 'type' => 'slider', 'tab' => 'settings', 'section' => 'section_x', 'label' => 'Ancho', 'size_units' => array( 'px', 'vw' ) ),
+				'height_type'             => array( 'type' => 'select', 'tab' => 'settings', 'section' => 'section_x', 'label' => 'Height', 'default' => 'auto', 'options' => array( 'auto' => 'Fit To Content', 'fit_to_screen' => 'Fit To Screen', 'custom' => 'Custom' ) ),
+				'height'                  => array( 'type' => 'slider', 'tab' => 'settings', 'section' => 'section_x', 'label' => 'Custom Height', 'size_units' => array( 'px', 'vh' ), 'condition' => array( 'height_type' => 'custom' ) ),
 				'close_button'            => array( 'type' => 'switcher', 'tab' => 'settings', 'section' => 'section_x', 'label' => 'Close Button', 'default' => 'yes' ),
 				'prevent_close_on_background_click' => array( 'type' => 'switcher', 'tab' => 'settings', 'section' => 'section_x', 'label' => 'Prevent Closing on Overlay' ),
 				'open_selector'           => array( 'type' => 'text', 'tab' => 'settings', 'section' => 'section_x', 'label' => 'Open By Selector' ),
