@@ -500,7 +500,7 @@ abstract class Digitalisimo_AI_Change_Tool {
 	}
 
 	/** Los de esos ajustes que a esta persona se le guardarían distintos: [] si puede guardarlos todos tal cual. @return string[] */
-	protected static function altered( array $settings, $key, $type ) {
+	protected static function would_alter( array $settings, $key, $type ) {
 		if ( current_user_can( 'unfiltered_html' ) ) {
 			return array();
 		}

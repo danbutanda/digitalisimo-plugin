@@ -411,7 +411,7 @@ final class Digitalisimo_AI_Builder_Design extends Digitalisimo_AI_Builder_Tool 
 		}
 		$type = (string) get_post( $id )->post_type;
 		foreach ( array( $target, self::stored( $id ) ) as $set ) {
-			foreach ( self::altered( $set, self::META, $type ) as $key ) {
+			foreach ( self::would_alter( $set, self::META, $type ) as $key ) {
 				return self::forbidden( 'Tu usuario no tiene permiso de HTML libre, y al guardar desde él el sitio cambiaría algo que ya estaba: «' . self::label_of( $key, $controls ) . '». No cambié nada. Pídeselo a quien administra el sitio.' );
 			}
 		}

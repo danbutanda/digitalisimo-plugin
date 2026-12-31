@@ -2270,7 +2270,7 @@ globales y contenedores, va aparte). Esta sección se escribió antes de program
 - **Vacío**: contenedores sin nada o sólo con espacios. **Logo**: una imagen con su foto; vacía o con la de relleno, no.
 
 **Unida con «El diseño general»**: lo que las dos mitades hacían igual quedó una sola vez. `Change_Tool` tiene `washed()` y
-`altered()` (qué se guardaría distinto sin HTML libre), `has_meta()`, `hosts()`, `data_print()` y `own_pending()` (diseño y
+`would_alter()` (qué se guardaría distinto sin HTML libre), `has_meta()`, `hosts()`, `data_print()` y `own_pending()` (diseño y
 ajustes). La cuenta de usos es `Digitalisimo_AI_Design_Uses`: las plantillas son una clase más (`template`), `each()` recorre
 los lugares y `Template_Uses` sólo dice qué pasa en cada uno. Los menús y las barras laterales, que sólo miraban las
 plantillas, ahora cuentan para colores, fuentes, íconos, clases y widgets globales.

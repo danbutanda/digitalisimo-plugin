@@ -878,7 +878,7 @@ final class Digitalisimo_AI_Site_Templates extends Digitalisimo_AI_Content_Tool 
 
 	/** Por qué esta persona no puede guardar esos ajustes, o null. `$mine`: los que pidió. */
 	private static function no_html( $settings, array $controls, $mine = null ) {
-		$bad = is_array( $settings ) ? self::altered( $settings, self::SETTINGS, self::CPT ) : array();
+		$bad = is_array( $settings ) ? self::would_alter( $settings, self::SETTINGS, self::CPT ) : array();
 		if ( ! $bad ) {
 			return null;
 		}
