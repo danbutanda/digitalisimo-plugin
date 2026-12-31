@@ -27,7 +27,7 @@ final class Digitalisimo_AI_Builder_Design extends Digitalisimo_AI_Builder_Tool 
 	const ERR         = 'digitalisimo_ia_builder_design_';
 	const ACTIONS     = array( 'set', 'maintenance', 'undo' );
 	const READS       = array( 'get' );
-	const WHAT        = 'el diseño general';
+	const WHAT        = 'diseño general';
 	const KEYS        = array(
 		'get'         => array( 'post_id', 'tab', 'section', 'control', 'search', 'desde' ),
 		'set'         => array( 'post_id', 'settings' ),
@@ -435,13 +435,10 @@ final class Digitalisimo_AI_Builder_Design extends Digitalisimo_AI_Builder_Tool 
 	/* ------------------------------------------------------------------ */
 
 	protected static function locks( array $plan ) {
-		if ( isset( $plan['entry'] ) ) {
-			$plan = $plan['entry'];
-		}
-		if ( ! empty( $plan['options'] ) ) {
+		if ( ! empty( $plan['options'] ) || ! empty( $plan['entry']['options'] ) ) {
 			return array( 'option|elementor_maintenance' );
 		}
-		return array( 'post|' . (int) ( $plan['id'] ?? 0 ) );
+		return array( 'post|' . (int) ( $plan['id'] ?? ( $plan['entry']['doc'] ?? 0 ) ) );
 	}
 
 	protected static function refresh( array $plan ) {
@@ -449,8 +446,9 @@ final class Digitalisimo_AI_Builder_Design extends Digitalisimo_AI_Builder_Tool 
 		foreach ( array( 'mode', 'exclude_mode', 'exclude_roles', 'template_id' ) as $name ) {
 			self::reread( self::OPTION . $name );
 		}
-		if ( isset( $plan['id'] ) || isset( $plan['entry']['id'] ) ) {
-			self::reread_post( (int) ( $plan['id'] ?? $plan['entry']['id'] ) );
+		$doc = (int) ( $plan['id'] ?? ( $plan['entry']['doc'] ?? 0 ) );
+		if ( $doc ) {
+			self::reread_post( $doc );
 		}
 	}
 
@@ -465,13 +463,13 @@ final class Digitalisimo_AI_Builder_Design extends Digitalisimo_AI_Builder_Tool 
 			return self::error( 'busy', self::BUSY, 423 );
 		}
 		try {
-			$entry = array( 'kind' => 'set', 'id' => $id, 'kit' => $plan['kit'], 'title' => $plan['title'], 'pending' => 1, 'keys' => $plan['changed'], 'was' => array(), 'order' => array_map( 'strval', array_keys( $plan['stored'] ) ), 'had_meta' => metadata_exists( 'post', $id, self::META ) ? 1 : 0, 'template' => self::template_of( $id ), 'code' => in_array( 'code', $plan['sensitive'], true ) || in_array( 'custom_css', $plan['changed'], true ) ? 1 : 0 );
+			$entry = array( 'kind' => 'set', 'doc' => $id, 'kit' => $plan['kit'], 'title' => $plan['title'], 'pending' => 1, 'keys' => $plan['changed'], 'was' => array(), 'order' => array_map( 'strval', array_keys( $plan['stored'] ) ), 'had_meta' => metadata_exists( 'post', $id, self::META ) ? 1 : 0, 'template' => self::template_of( $id ), 'code' => in_array( 'code', $plan['sensitive'], true ) || in_array( 'custom_css', $plan['changed'], true ) ? 1 : 0 );
 			foreach ( $plan['changed'] as $key ) {
 				if ( array_key_exists( $key, $plan['stored'] ) ) {
 					$entry['was'][ $key ] = $plan['stored'][ $key ];
 				}
 			}
-			$change = $copy ? self::add( array( 'was_id' => $id ) + array( 'doc' => $id ) + $entry ) : '';
+			$change = $copy ? self::add( $entry ) : '';
 			$done   = self::write( $id, $plan['target'], $plan['changed'] );
 			if ( is_wp_error( $done ) ) {
 				if ( '' !== $change && 'restored' === ( $done->get_error_data()['state'] ?? '' ) ) {
@@ -733,7 +731,7 @@ final class Digitalisimo_AI_Builder_Design extends Digitalisimo_AI_Builder_Tool 
 			return self::hash( self::option_rows() ) !== self::hash( $entry['was'] );
 		}
 		if ( 'set' === ( $entry['kind'] ?? '' ) ) {
-			return self::hash( array_intersect_key( self::stored( $entry['id'] ?? $entry['doc'] ), array_flip( (array) $entry['keys'] ) ) ) !== self::hash( $entry['was'] );
+			return self::hash( array_intersect_key( self::stored( $entry['doc'] ), array_flip( (array) $entry['keys'] ) ) ) !== self::hash( $entry['was'] );
 		}
 		return true;
 	}

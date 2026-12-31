@@ -27,7 +27,7 @@ final class Digitalisimo_AI_Builder_Assets extends Digitalisimo_AI_Builder_Tool 
 	const ACTIONS     = array( 'add_font', 'update_font', 'add_icons', 'remove', 'undo' );
 	const READS       = array( 'list', 'get' );
 	const DESTRUCTIVE = array( 'remove' );
-	const WHAT        = 'las fuentes y los íconos';
+	const WHAT        = 'fuentes o íconos';
 	const KEYS        = array(
 		'list'        => array(),
 		'get'         => array( 'id', 'desde' ),

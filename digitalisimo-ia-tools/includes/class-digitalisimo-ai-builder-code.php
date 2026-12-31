@@ -22,7 +22,7 @@ final class Digitalisimo_AI_Builder_Code extends Digitalisimo_AI_Builder_Tool {
 	const ACTIONS     = array( 'create', 'update', 'status', 'delete', 'undo' );
 	const READS       = array( 'list', 'get' );
 	const DESTRUCTIVE = array( 'delete' );
-	const WHAT        = 'el código de tu sitio';
+	const WHAT        = 'código propio';
 	const KEYS        = array(
 		'list'   => array(),
 		'get'    => array( 'id', 'desde' ),
