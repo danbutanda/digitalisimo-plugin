@@ -3258,7 +3258,21 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		if ( '' !== $dirty ) {
 			return self::error( 'sanitized', $dirty, 409 );
 		}
-		return array( 'after' => $after, 'post' => $post, 'tree' => $tree, 'tree_hash' => self::hash( $tree ), 'kept_secrets' => $secret );
+		return array( 'after' => $after, 'post' => $post, 'tree' => $tree, 'tree_hash' => self::hash( $tree ), 'kept_secrets' => $secret, 'code_back' => self::brings_code( $tree, $after, $touch ) );
+	}
+
+	/** ¿Vuelve código que corre y que hoy no está en esas piezas? Deshacer también lo pone en la página. */
+	private static function brings_code( array $now, array $after, array $ids ) {
+		if ( ! class_exists( 'Digitalisimo_AI_Content_Parts' ) ) {
+			return false;
+		}
+		$runs = function ( array $tree, $id ) { $hit = self::locate( $tree, (string) $id ); return $hit && Digitalisimo_AI_Content_Parts::runs( $hit['node']['settings'] ?? array() ); };
+		foreach ( array_unique( $ids ) as $id ) {
+			if ( $runs( $after, $id ) && ! $runs( $now, $id ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	protected static function apply_undo( array $plan ) {
@@ -3485,7 +3499,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			'restore'   => 'Voy a dejar ' . (string) $entry['where'] . ' con el diseño que tenía antes de regresar a una versión anterior.',
 			'configure' => 'Voy a dejar ' . $piece . ' de ' . (string) $entry['where'] . ' como estaba antes de mi cambio.',
 		);
-		return array( 'text' => ( $says[ (string) ( $entry['action'] ?? '' ) ] ?? 'Voy a dejar ' . (string) $entry['where'] . ' como estaba antes de ese cambio.' ) . ( '' !== (string) ( $plan['kept_secrets'] ?? '' ) ? ' Ojo: ' . $plan['kept_secrets'] : '' ), 'undo' => false, 'server_input' => array( 'plan_seal' => self::seal( $plan ) ) );
+		return array( 'text' => ( $says[ (string) ( $entry['action'] ?? '' ) ] ?? 'Voy a dejar ' . (string) $entry['where'] . ' como estaba antes de ese cambio.' ) . ( '' !== (string) ( $plan['kept_secrets'] ?? '' ) ? ' Ojo: ' . $plan['kept_secrets'] : '' ), 'undo' => false ) + ( ! empty( $plan['code_back'] ) ? array( 'final' => 'Al deshacerlo vuelve código que se ejecuta en tu sitio y en el navegador de tus visitantes. Confírmalo sólo si sabes de dónde viene.', 'ack' => true, 'ack_label' => 'Sí, quiero que ese código vuelva.' ) : array( 'server_input' => array( 'plan_seal' => self::seal( $plan ) ) ) );
 	}
 
 	/** «Título: «Hola», Columnas: «3»»: cada ajuste que cambia, con su nombre del panel. */

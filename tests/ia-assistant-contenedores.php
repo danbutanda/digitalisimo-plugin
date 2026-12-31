@@ -241,6 +241,17 @@ $GLOBALS['meta'][ $g2 ]['_elementor_data'] = str_replace( 'Se fue', 'Editado', k
 $r = $raw( array( 'action' => 'undo' ) );
 check( 409 === k_status( $r ), 'K6: si alguien cambió la página después, no se deshace: ' . k_msg( $r ) );
 
+// Deshacer algo que regresa código también lo pone en la página: con casilla.
+digi_pw_widget( 'html', 'HTML', $adv + array( 'section_html' => $c( 'section_html', 'section' ), 'html' => $c( 'html', 'code', 'content', array( 'label' => 'Código', 'section' => 'section_html' ) ) ) );
+$g3  = k_page( 'Con código', array( $B( 'cg00003', 'container', array( array( 'id' => 'hc00001', 'elType' => 'widget', 'widgetType' => 'html', 'settings' => array( 'html' => '<script>x()</script>' ), 'elements' => array(), 'isInner' => false ), $H( 'hg00003', 'Otra' ) ) ) ) );
+$old = k_raw( $g3 );
+$chat( array( 'action' => 'remove', 'post_id' => $g3, 'element_id' => 'hc00001' ) );
+list( $card, $done ) = $chat( array( 'action' => 'undo' ) );
+check( ! empty( $card['ack'] ) && false !== strpos( $card['final'], 'vuelve código' ) && 'ok' === $done['status'] && $old === k_raw( $g3 ), 'K6: devolver una pieza con código pide casilla: ' . t_json( $card ) );
+$chat( array( 'action' => 'remove', 'post_id' => $g3, 'element_id' => 'hg00003' ) );
+list( $card ) = $chat( array( 'action' => 'undo' ) );
+check( empty( $card['ack'] ), 'K6: devolver una sin código, no' );
+
 /* ---------------- K7: dynamic-list por el MCP ---------------- */
 require_once $root . 'class-digitalisimo-ai-dynamic-list.php';
 check( ( new ReflectionMethod( 'Digitalisimo_AI_Dynamic_List', 'permission' ) )->getDeclaringClass()->getName() === 'Digitalisimo_AI_Dynamic_List', 'K7: dynamic-list decide qué negativa se dice al ejecutar' );
