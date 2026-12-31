@@ -881,5 +881,12 @@ check( $seen[11] !== $seen[12], 'R20: dos personas distintas, dos tarjetas disti
 t_ask( $NAME, array( 'action' => 'users', 'search' => 'juana.perez@correo.test' ) );
 check( false === strpos( t_json( t_sent() ), 'juana.perez@' ) && 'cuenta 12' === ( t_sent()['datos']['usuarios'][0]['usuario'] ?? '' ), 'R20: la lista la nombra por su número de cuenta: ' . t_json( t_sent() ) );
 
+// «cuenta N» si otra persona se llama justo así: se pregunta, y con @ es siempre la del número.
+$GLOBALS['net_users'][13] = array( 'login' => 'pedro', 'name' => 'Cuenta 12', 'email' => 'pedro@correo.test', 'spam' => '0' );
+$ev = t_ask( $NAME, array( 'action' => 'user_super', 'user' => 'cuenta 12', 'grant' => true ) );
+check( ! t_card( $ev ) && false !== strpos( t_json( t_sent() ), 'pedro' ) && false !== strpos( t_json( t_sent() ), '«@cuenta 12»' ), 'R21: dos a las que les queda «cuenta 12»: se pregunta: ' . t_json( t_sent() ) );
+$card = t_card( t_ask( $NAME, array( 'action' => 'user_super', 'user' => '@cuenta 12', 'grant' => true ) ) );
+check( $card && false !== strpos( $card['text'], 'juana.perez@correo.test' ), 'R21: «@cuenta 12» es la 12: ' . t_json( $card ) );
+
 if ( ! empty( $GLOBALS['fallas'] ) ) { echo 'Fallas: ' . $GLOBALS['fallas'] . "\n"; exit( 1 ); }
 echo "Asistente IA, red de sitios: $checks comprobaciones correctas.\n";

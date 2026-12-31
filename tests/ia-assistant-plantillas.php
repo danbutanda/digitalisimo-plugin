@@ -594,6 +594,8 @@ foreach ( array(
 	'con CSS propio, que no se sabe'       => array( $bar + array( 'custom_css' => 'selector{height:100vh}' ), $note, false ),
 	'con una foto'                         => array( $bar, array( $w( 'image', array() ) ), false ),
 	'con un texto muy largo'               => array( $bar, array( $w( 'text-editor', array( 'editor' => str_repeat( 'Mucho texto. ', 60 ) ) ) ), false ),
+	'con la letra muy grande'              => array( $bar, array( $w( 'heading', array( 'title' => 'Envío gratis en toda la tienda esta semana', 'typography_font_size' => array( 'unit' => 'px', 'size' => 48 ) ) ) ), false ),
+	'con muchos botones'                   => array( $bar, array_fill( 0, 9, $w( 'button', array( 'text' => 'Ver' ) ) ), false ),
 	'con una caja alta'                    => array( $bar, array( array( 'settings' => array( 'min_height' => array( 'unit' => 'vh', 'size' => 100 ) ) ) + $note[0] ), false ),
 ) as $what => $case ) check( $case[2] === ( '' !== $R::way_out( $case[0], $case[1] ) ), "T27: una barra $what: " . ( $case[2] ? 'se puede' : 'no' ) );
 $quit = $w( 'button', array( '__dynamic__' => array( 'link' => '[elementor-tag id="a" name="popup" settings="' . rawurlencode( '{"action":"close"}' ) . '"]' ) ) );

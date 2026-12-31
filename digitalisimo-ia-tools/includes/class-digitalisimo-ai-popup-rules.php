@@ -337,9 +337,15 @@ final class Digitalisimo_AI_Popup_Rules {
 			if ( ( '' !== $type && ! preg_match( self::SHORT, $type ) ) || '' !== trim( (string) ( is_scalar( $set['custom_css'] ?? '' ) ? ( $set['custom_css'] ?? '' ) : '' ) ) || in_array( $set['_position'] ?? ( $set['position'] ?? '' ), array( 'fixed', 'absolute' ), true ) || 'full' === ( $set['height'] ?? '' ) || in_array( $set['size'] ?? '', array( 'large', 'xl', 'xxl' ), true ) || ! self::is_low( $set, 160 ) ) {
 				return false;
 			}
-			// Un título ocupa el triple que un texto corrido.
+			// Un título ocupa el triple que un texto corrido, y una letra grande, lo que crece a lo ancho y a lo alto.
+			$grow = preg_match( '/heading$/', $type ) ? 3 : 1;
+			foreach ( $set as $key => $value ) {
+				if ( is_array( $value ) && preg_match( '/font_size/', (string) $key ) && is_numeric( $value['size'] ?? '' ) ) {
+					$grow = max( $grow, ( (float) $value['size'] * ( in_array( $value['unit'] ?? 'px', array( 'em', 'rem' ), true ) ? 16 : 1 ) / 16 ) ** 2 );
+				}
+			}
 			$text     = trim( wp_strip_all_tags( implode( ' ', array_filter( array( $set['title'] ?? '', $set['editor'] ?? '', $set['text'] ?? '' ), 'is_string' ) ) ) );
-			$letters += strlen( $text ) * ( preg_match( '/heading$/', $type ) ? 3 : 1 ) + ( '' !== $type ? 10 : 0 );
+			$letters += strlen( $text ) * $grow + ( '' !== $type ? 40 : 0 );
 			if ( preg_match( '/<(?:br|p|li|h[1-6]|img|table|iframe|video)\b/i', (string) ( is_string( $set['editor'] ?? '' ) ? ( $set['editor'] ?? '' ) : '' ) ) ) {
 				$letters += 20 * preg_match_all( '/<(?:br|p|li|h[1-6])\b/i', (string) $set['editor'] ) + 1000 * preg_match_all( '/<(?:img|table|iframe|video)\b/i', (string) $set['editor'] );
 			}
