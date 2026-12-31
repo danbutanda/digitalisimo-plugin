@@ -127,6 +127,7 @@ function digi_pw_design( WP_REST_Request $r ) {
 			update_post_meta( $id, '_elementor_page_settings', wp_slash( $set + ( '' !== $css ? array( 'custom_css' => $css ) : array() ) ) );
 		}
 		$code = wp_insert_post( array( 'post_type' => 'elementor_snippet', 'post_status' => 'publish', 'post_title' => 'Etiquetas', 'meta_input' => wp_slash( array( '_elementor_code' => '<script>window.digiEtiqueta=1;</script><noscript><iframe src="https://medidor.test/ns.html"></iframe></noscript>', '_elementor_location' => 'elementor_head', '_elementor_priority' => '1', '_elementor_conditions' => array( 'include/general' ) ) ) ) );
+		\ElementorPro\Modules\ThemeBuilder\Module::instance()->get_conditions_manager()->get_cache()->regenerate(); // Como al guardarlo en su pantalla.
 		return array( 'codigo' => $code );
 	}
 	if ( 'pagina' === $step ) {
