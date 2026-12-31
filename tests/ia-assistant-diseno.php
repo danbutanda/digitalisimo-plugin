@@ -12,6 +12,8 @@
  *   D15 quien no tiene `unfiltered_html`: ninguna escritura daña lo que ya estaba (se hace entera o se niega antes);
  *   D16 quién usa de verdad un color, una letra o una variable; D17 nada que se meta al CSS sin parecer código; D18 lo que la
  *   tarjeta no puede callar (código largo, páginas que se llaman igual, un cambio a medias);
+ *   D19 «Sans» no es «Open Sans», y lo pesado se lee solo; D20 nombres de fuentes con «&», apóstrofo o acentos combinados;
+ *   D21 selectores del título; D22 qué hacer con un conjunto de íconos que no sirve;
  *   D12 permisos y dos pasos por el MCP; D13 los estilos del editor nuevo; D14 lo confirmado que alguien pisa con «Actualizar».
  * Falla con 5c80765a: las herramientas no existen. Uso: php tests/ia-assistant-diseno.php
  */
@@ -792,6 +794,76 @@ $fid  = $add2->invoke( null, array( 'kind' => 'add_font', 'post' => $font_id, 't
 $ev   = $with( function () use ( $an, $fid ) { return t_ask( $an, array( 'action' => 'undo', 'change_id' => $fid ) ); } );
 $card = t_card( $ev );
 check( ! empty( $card['ack'] ) && false !== strpos( $card['text'], 'diseño general de todo tu sitio' ), 'D18: deshacer una fuente que ya usa todo el sitio lo avisa, con casilla: ' . t_json( $card ?? $ev ) );
+
+/* ---------------- D19: quién lo usa, sin contar parecidos ni leer de más ---------------- */
+$keep_all = array( $GLOBALS['posts'], $GLOBALS['meta'], $GLOBALS['d_classes'], $GLOBALS['d_tags'] );
+$see = function ( array $thing, array $s, $where = 'el CSS de una página' ) use ( $U, $clear, $put ) { $clear(); $put( $where, $s ); return $U::used( $U::of( array( $thing ) )[0] ); };
+$sans = array( 'kind' => 'font', 'id' => 'Sans' );
+foreach ( array( 'font-family:Sans' => true, 'font-family: "Sans", serif' => true, "font-family:Arial,'Sans'!important" => true, 'font: 700 16px/1.5 Sans, serif' => true, 'font:italic 1rem Sans' => true, 'font-family:Open Sans' => false, 'font-family:"Open Sans"' => false, 'font-family:Sans Pro' => false, 'font-family:Exo 2 Sans' => false, 'font: 16px Open Sans, sans-serif' => false, 'font-family: sans-serif' => false ) as $css => $yes ) check( $yes === $see( $sans, array( 'css' => $css ) ), 'D19: «Sans» en «' . $css . '»: ' . ( $yes ? 'sí' : 'no' ) );
+foreach ( array( 'Open Sans' => false, 'Sans' => true ) as $family => $yes ) foreach ( array( 'una pieza', 'el estilo propio de una pieza del editor nuevo', 'una variable' ) as $where ) check( $yes === $see( $sans, array( 'family' => $family ), $where ), "D19: «Sans» en $where con «{$family}»" );
+foreach ( array( "L'Encre", 'Lino & Seda', 'Marca (Negra)', 'A+B/C', 'हिन्दी लिपि' ) as $family ) foreach ( array( 'una pieza', 'el estilo propio de una pieza del editor nuevo', 'los ajustes de una página' ) as $where ) check( $see( array( 'kind' => 'font', 'id' => $family ), array( 'family' => $family ), $where ), "D19: «{$family}» se cuenta en $where" );
+$set = array( 'kind' => 'icons', 'id' => 'ferreteria', 'prefix' => 'icon-', 'names' => array( 'llave', 'casa, hogar' ) );
+foreach ( array( '<i class="icon-llave"></i>' => true, "<i class='x icon-hogar'></i>" => true, '<div class="icon-box">x</div>' => false, '<b class="icon-llavero">x</b>' => false, '<p>icon-llave</p>' => false ) as $html => $yes ) check( $yes === $see( $set, array( 'html' => $html ), 'una pieza HTML' ), 'D19: un ícono del conjunto por su nombre: ' . $html );
+// Las páginas pesadas no vienen en la tanda: se leen de una en una, y se cuentan igual.
+$clear();
+for ( $i = 0; $i < 5; $i++ ) $put( 'una pieza', array( 'family' => 'Fina', 'title' => 1 === $i % 2 ? str_repeat( 'Fina ', 60000 ) : 'x' ) );
+$GLOBALS['t_uses_big'] = 0;
+$two = $U::of( array( array( 'kind' => 'font', 'id' => 'Fina' ), array( 'kind' => 'font', 'id' => 'Otra' ) ) );
+check( 5 === $two[0]['count'] && ! $U::used( $two[1] ) && 2 === $GLOBALS['t_uses_big'], 'D19: las dos páginas pesadas se leen solas y se cuentan: ' . t_json( $two ) . $GLOBALS['t_uses_big'] );
+list( $GLOBALS['posts'], $GLOBALS['meta'], $GLOBALS['d_classes'], $GLOBALS['d_tags'] ) = $keep_all;
+
+/* ---------------- D20: nombres de fuentes ---------------- */
+if ( ! class_exists( 'Elementor\Fonts' ) ) eval( 'namespace Elementor; class Fonts { public static function get_fonts() { return array_fill_keys( $GLOBALS["d_fonts"] ?? array(), "custom" ); } }' );
+if ( ! class_exists( 'ElementorPro\Modules\AssetsManager\AssetTypes\Fonts\Custom_Fonts' ) ) eval( 'namespace ElementorPro\Modules\AssetsManager\AssetTypes\Fonts; class Custom_Fonts { public function save_meta( $id, $data ) { $name = str_replace( array( "&", "\'" ), array( "&#038;", "&#8217;" ), get_post( $id )->post_title ); $GLOBALS["meta"][ $id ]["elementor_font_files"] = $data["font_face"]; $GLOBALS["meta"][ $id ]["elementor_font_face"] = implode( "\n", array_map( function () use ( $name ) { return "@font-face {\n\tfont-family: \'" . $name . "\';\n\tfont-weight: 400;\n}"; }, $data["font_face"] ) ); } }' );
+foreach ( array( 'wp_set_object_terms' => 'return true;', 'get_term_by' => 'return false;' ) as $fn => $body ) if ( ! function_exists( $fn ) ) eval( "function $fn( ...\$a ) { $body }" );
+foreach ( array( "L'Encre", 'Lino & Seda', 'Marca (Negra)', 'A+B/C', 'हिन्दी लिपि' ) as $family ) {
+	$r    = $A::execute( array( 'action' => 'add_font', 'family' => $family, 'files' => array( array( 'file' => $ok ) ) ) );
+	$face = is_array( $r ) ? (string) $GLOBALS['meta'][ $r['id'] ]['elementor_font_face'] : '';
+	$line = array( 'font-family: "' . $family . '";', "font-family: '" . $family . "';" );
+	check( ! is_wp_error( $r ) && $family === get_post( $r['id'] )->post_title && ( false !== strpos( $face, $line[0] ) || ( false === strpos( $family, "'" ) && false !== strpos( $face, $line[1] ) ) ), "D20: «{$family}» se admite y su letra se llama igual en el CSS: " . $msg( $r ) . $face );
+	$GLOBALS['d_fonts'][] = $family;
+}
+$fc = $c( 'letra', 'font', 'x' );
+foreach ( array( "L'Encre" => true, 'Lino & Seda' => true, 'हिन्दी लिपि' => true, "L'Otra" => false, 'Roboto Slab' => true ) as $family => $yes ) check( $yes === is_array( Digitalisimo_AI_Widget_Schema::value( $fc, $family ) ), "D20: elegir «{$family}»: " . ( $yes ? 'sí' : 'no está en el sitio' ) );
+foreach ( array( 'A"; } body { x', "A'; } body {", 'A\\7d', 'A;B', 'A{B', 'A/*B', '(A', "'A", '<b>', "A\nB\"", 'A:B', 'A@B' ) as $family ) check( 400 === $stat( $A::execute( array( 'action' => 'add_font', 'family' => $family, 'files' => array( array( 'file' => $ok ) ) ) ) ) && ! is_array( Digitalisimo_AI_Widget_Schema::value( $fc, $family ) ), 'D20: nada que se salga de las comillas: ' . t_json( $family ) );
+
+/* ---------------- D21: selectores ---------------- */
+$IS = array( 'Digitalisimo_AI_Widget_Schema', 'is_css_selector' );
+foreach ( array( '', 'h1.entry-title', 'h1.entry-title, .page > h1', '.a:not(.b, #c) h1', '[class*="entry-title"]', "main > [data-x='a b' i]::before", 'li:nth-child(2n+1) ~ p', '*', '.título', 'body.home h1:not([hidden])' ) as $sel ) check( $IS( $sel ), "D21: «{$sel}» sí" );
+foreach ( array( 'h1{}body', '.a;}b', '.a,', '> h1', '.a >', 'h1:not(', 'h1:not(.a{})', '[class*="a}b"]', '[class*="a\\"]', '.a/**/b', '@import', '.a:not(:not(.b))x)', '[a="x"', 'url(x)', '.a\\7d', '</style>', '.a"b"', str_repeat( '.a', 160 ), array( 'x' ) ) as $sel ) check( ! $IS( $sel ), 'D21: ' . t_json( $sel ) . ' no' );
+$t0 = microtime( true );
+$IS( str_repeat( 'a ', 149 ) . '!' ); $IS( '.a:not(' . str_repeat( '.b,', 90 ) . '!' ); $IS( str_repeat( 'a-', 149 ) . '!' );
+check( microtime( true ) - $t0 < 0.5, 'D21: uno malo no se atora: ' . round( microtime( true ) - $t0, 3 ) );
+$GLOBALS['d_kit']['page_title_selector'] = $c( 'page_title_selector', 'text', 'settings-layout', array( 'selectors' => array( '' => '}{{VALUE}}{display: var(--page-title-display)' ) ) );
+$bare3 = clone $GLOBALS['posts'][ $KIT ];
+$bare3->ID = max( array_keys( $GLOBALS['posts'] ) ) + 1;
+$GLOBALS['posts'][ $bare3->ID ] = $bare3;
+$GLOBALS['meta'][ $bare3->ID ]  = array( '_elementor_page_settings' => array() );
+$GLOBALS['d_kit_id'] = $bare3->ID;
+foreach ( array( '.page > h1', 'h1:not(.x)', '[class*="entry-title"]' ) as $sel ) {
+	$z = $D::execute( array( 'action' => 'set', 'settings' => array( 'page_title_selector' => $sel ) ) );
+	check( ! is_wp_error( $z ) && $sel === $GLOBALS['meta'][ $bare3->ID ]['_elementor_page_settings']['page_title_selector'], "D21: «{$sel}» se guarda entero, también con el control de verdad (que lo mete al CSS): " . $msg( $z ) );
+}
+$had = $GLOBALS['users'][ get_current_user_id() ]['caps'];
+$GLOBALS['users'][ get_current_user_id() ]['caps'] = array_values( array_diff( $had, array( 'unfiltered_html' ) ) );
+$z = $D::execute( array( 'action' => 'set', 'settings' => array( 'page_title_selector' => '[class*="titulo"]' ) ) );
+check( ! is_wp_error( $z ) && '[class*="titulo"]' === $GLOBALS['meta'][ $bare3->ID ]['_elementor_page_settings']['page_title_selector'], 'D21: también sin HTML libre: ' . $msg( $z ) );
+$GLOBALS['users'][ get_current_user_id() ]['caps'] = $had;
+$GLOBALS['d_kit_id'] = $KIT;
+
+/* ---------------- D22: un conjunto de íconos que no sirve, con qué hacer ---------------- */
+if ( class_exists( 'ZipArchive' ) ) {
+	$conf = function ( array $more ) use ( $base ) { return $base( array( 'config.json' => json_encode( $more + array( 'name' => 'ferre', 'css_prefix_text' => 'fe-', 'glyphs' => array( array( 'css' => 'llave' ) ) ) ) ) ); };
+	$ico2 = function ( $css ) use ( $font ) { return array( 'selection.json' => json_encode( array( 'metadata' => array( 'name' => 'icomoon' ), 'preferences' => array( 'fontPref' => array( 'prefix' => 'icon-' ) ), 'icons' => array( array( 'properties' => array( 'name' => 'home' ) ) ) ) ), 'style.css' => $css, 'fonts/icomoon.ttf' => $font( 'ttf' ) ); };
+	foreach ( array(
+		'Fontello con sufijo' => array( $conf( array( 'css_use_suffix' => true ) ), 'fontello-1/', 'Use as suffix' ),
+		'Fontello sin nombre' => array( $conf( array( 'name' => '' ) ), 'fontello-1/', 'no tiene nombre' ),
+		'IcoMoon con «i»'     => array( $ico2( str_replace( '[class^="icon-"], [class*=" icon-"]', 'i', $css2 ) ), '', 'Use attribute selectors' ),
+	) as $what => $case ) {
+		$r = $plan( $zip( 'guia.zip', $case[0], $case[1] ) );
+		check( 400 === $stat( $r ) && false !== strpos( $msg( $r ), $case[2] ), "D22: $what: dice qué cambiar: " . $msg( $r ) );
+	}
+}
 foreach ( glob( $GLOBALS['d_up'] . '/*' ) as $f ) unlink( $f );
 rmdir( $GLOBALS['d_up'] );
 @unlink( sys_get_temp_dir() . '/digi-fuera-' . getmypid() . '.woff' );

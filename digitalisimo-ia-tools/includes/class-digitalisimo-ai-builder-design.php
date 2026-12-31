@@ -46,9 +46,9 @@ final class Digitalisimo_AI_Builder_Design extends Digitalisimo_AI_Builder_Tool 
 	);
 	/** Textos que el constructor mete tal cual en el CSS de todo el sitio, y lo que admiten: nada que cierre una regla. */
 	const IN_CSS   = array(
-		'page_title_selector'         => '/^[\p{L}\p{N}\s.#,>+~:*_-]{0,300}$/u',
-		'stretched_section_container' => '/^[\p{L}\p{N}\s.#,>+~:*_-]{0,300}$/u',
-		'default_generic_fonts'       => '/^[\p{L}\p{N} ,._-]{0,200}$/u',
+		'page_title_selector'         => 'selector', // Digitalisimo_AI_Widget_Schema::is_css_selector()
+		'stretched_section_container' => 'selector',
+		'default_generic_fonts'       => '/^[\p{L}\p{M}\p{N} ,._-]{0,200}$/u',
 	);
 	const SCREENS  = array( 'mobile' => 'celular', 'mobile_extra' => 'celular grande', 'tablet' => 'tableta', 'tablet_extra' => 'tableta grande', 'laptop' => 'portátil', 'widescreen' => 'pantalla grande' );
 	const WIDTHS   = array( 'mobile' => 767, 'mobile_extra' => 880, 'tablet' => 1024, 'tablet_extra' => 1200, 'laptop' => 1366, 'widescreen' => 2400 );
@@ -302,8 +302,8 @@ final class Digitalisimo_AI_Builder_Design extends Digitalisimo_AI_Builder_Tool 
 					return self::error( 'elsewhere', $where . ' No cambié nada.' );
 				}
 			}
-			if ( isset( self::IN_CSS[ (string) $key ] ) && null !== $wanted[ $key ] && ( ! is_scalar( $wanted[ $key ] ) || ! preg_match( self::IN_CSS[ (string) $key ], (string) $wanted[ $key ] ) ) ) {
-				return self::error( 'invalid_settings', '«' . $key . '» lleva sólo ' . ( 'default_generic_fonts' === (string) $key ? 'nombres de letras separados por comas (sans-serif)' : 'un selector sencillo (h1.entry-title)' ) . ', sin llaves, comillas ni punto y coma. No cambié nada.' );
+			if ( isset( self::IN_CSS[ (string) $key ] ) && null !== $wanted[ $key ] && ( ! is_scalar( $wanted[ $key ] ) || ! ( 'selector' === self::IN_CSS[ (string) $key ] ? Digitalisimo_AI_Widget_Schema::is_css_selector( $wanted[ $key ] ) : preg_match( self::IN_CSS[ (string) $key ], (string) $wanted[ $key ] ) ) ) ) {
+				return self::error( 'invalid_settings', '«' . $key . '» lleva sólo ' . ( 'default_generic_fonts' === (string) $key ? 'nombres de letras separados por comas (sans-serif)' : 'un selector de CSS (h1.entry-title, .pagina > h1:not(.x), [class*="titulo"])' ) . ', sin llaves ni punto y coma. No cambié nada.' );
 			}
 			if ( 'active_breakpoints' === (string) $key && array() === $wanted[ $key ] ) {
 				$wanted[ $key ] = null; // Ninguna es como de fábrica: celular y tableta.

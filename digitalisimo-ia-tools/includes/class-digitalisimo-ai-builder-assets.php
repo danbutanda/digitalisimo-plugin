@@ -113,7 +113,7 @@ final class Digitalisimo_AI_Builder_Assets extends Digitalisimo_AI_Builder_Tool 
 	/** Una fuente o un conjunto de íconos, para contar quién lo usa. */
 	private static function thing( $post ) {
 		$config = self::FONT === $post->post_type ? array() : self::config( $post->ID );
-		return self::FONT === $post->post_type ? array( 'kind' => 'font', 'id' => (string) $post->post_title ) : array( 'kind' => 'icons', 'id' => (string) ( $config['name'] ?? '' ), 'prefix' => (string) ( $config['prefix'] ?? '' ) );
+		return self::FONT === $post->post_type ? array( 'kind' => 'font', 'id' => (string) $post->post_title ) : array( 'kind' => 'icons', 'id' => (string) ( $config['name'] ?? '' ), 'prefix' => (string) ( $config['prefix'] ?? '' ), 'names' => (array) ( $config['icons'] ?? array() ) );
 	}
 
 	private static function uses( $post ) {
@@ -383,6 +383,12 @@ final class Digitalisimo_AI_Builder_Assets extends Digitalisimo_AI_Builder_Tool 
 				$here[ substr( $name, strlen( $root ) ) ] = $i;
 			}
 			$found = self::describe_icons( function ( $name ) use ( $zip, $here ) { return isset( $here[ $name ] ) ? json_decode( (string) $zip->getFromIndex( $here[ $name ] ), true ) : null; } );
+			if ( $found && '' === $found['name'] ) {
+				return $bad( 'fontello' === $found['kind'] ? 'el conjunto no tiene nombre: escríbele uno en Fontello, en la casilla que está junto a «Download webfont», y descárgalo otra vez' : 'el conjunto no tiene nombre: pónselo en IcoMoon (Manage Projects) y descárgalo otra vez' );
+			}
+			if ( $found && ! empty( $found['suffix'] ) ) {
+				return $bad( 'sus clases llevan el nombre por delante («llave-icono») y el constructor las busca al revés: en Fontello, en la llave de ajustes, quita «Use as suffix» y descárgalo otra vez' );
+			}
 			if ( ! $found || array_diff( $found['need'], array_keys( $here ) ) ) {
 				return $bad( 'no es un conjunto de Fontello ni de IcoMoon (los de Fontastic se suben en ' . self::screen( self::ICONS ) . ')' );
 			}
@@ -424,7 +430,7 @@ final class Digitalisimo_AI_Builder_Assets extends Digitalisimo_AI_Builder_Tool 
 		$data = $json( 'config.json' );
 		if ( is_array( $data ) && ! empty( $data['glyphs'] ) && is_array( $data['glyphs'] ) ) {
 			$name = $text( $data['name'] ?? '' );
-			return array( 'kind' => 'fontello', 'name' => $name, 'prefix' => $text( $data['css_prefix_text'] ?? '' ), 'icons' => array_map( function ( $g ) { return is_array( $g ) ? ( $g['css'] ?? null ) : null; }, array_values( $data['glyphs'] ) ), 'need' => array( 'config.json', 'css/' . $name . '.css' ), 'keep' => '#^(config\.json|css/' . preg_quote( $name, '#' ) . '\.css|font/[^/]+\.(woff2?|ttf|otf))$#i', 'families' => array( $name ) );
+			return array( 'kind' => 'fontello', 'name' => $name, 'prefix' => $text( $data['css_prefix_text'] ?? '' ), 'suffix' => ! empty( $data['css_use_suffix'] ), 'icons' => array_map( function ( $g ) { return is_array( $g ) ? ( $g['css'] ?? null ) : null; }, array_values( $data['glyphs'] ) ), 'need' => array( 'config.json', 'css/' . $name . '.css' ), 'keep' => '#^(config\.json|css/' . preg_quote( $name, '#' ) . '\.css|font/[^/]+\.(woff2?|ttf|otf))$#i', 'families' => array( $name ) );
 		}
 		$data = $json( 'selection.json' );
 		if ( is_array( $data ) && ! empty( $data['icons'] ) && is_array( $data['icons'] ) ) {
@@ -461,6 +467,9 @@ final class Digitalisimo_AI_Builder_Assets extends Digitalisimo_AI_Builder_Tool 
 			$at  += strlen( $m[0] );
 			$face = '@font-face' === strtolower( trim( $m[1] ) );
 			foreach ( $face ? array() : explode( ',', $m[1] ) as $selector ) {
+				if ( 'i' === strtolower( trim( $selector ) ) ) {
+					return 'le pondría su letra a todas las etiquetas <i> de tu sitio: en IcoMoon, en los ajustes de la fuente (CSS Selector), elige «Use attribute selectors» o «Use a class» en lugar de «Use i (tag)» y descárgalo otra vez';
+				}
 				if ( ! preg_match( $one, trim( $selector ) ) ) {
 					return $no;
 				}
@@ -565,9 +574,12 @@ final class Digitalisimo_AI_Builder_Assets extends Digitalisimo_AI_Builder_Tool 
 
 	private static function plan_font( array $input ) {
 		$family = trim( (string) preg_replace( '/\s+/u', ' ', is_scalar( $input['family'] ?? null ) ? (string) $input['family'] : '' ) );
-		// El nombre va dentro del CSS de cada página, entre comillas.
-		if ( ! preg_match( '/^[\p{L}\p{N}][\p{L}\p{N} _-]{0,59}$/u', $family ) ) {
-			return self::error( 'family', 'Falta family: el nombre de la fuente, con letras, números, espacios y guiones.' );
+		// El nombre va dentro del CSS de cada página, entre comillas dobles: nada que las cierre ni que abra otra cosa.
+		if ( ! preg_match( Digitalisimo_AI_Widget_Schema::FONT_NAME, $family ) ) {
+			return self::error( 'family', 'Falta family: el nombre de la fuente. Empieza con una letra o un número y lleva letras, números, espacios, guiones y, si su nombre los tiene, & \' ( ) + /.' );
+		}
+		if ( function_exists( 'sanitize_post_field' ) && $family !== (string) wp_unslash( sanitize_post_field( 'post_title', wp_slash( $family ), 0, 'db' ) ) ) {
+			return self::error( 'family', 'Con tu usuario, WordPress guardaría ese nombre escrito de otra forma y la fuente no se vería. Ponle uno sin «&» o pídeselo a un administrador del sitio.', 409 );
 		}
 		foreach ( self::all_of( self::FONT ) as $other ) {
 			if ( self::norm( $other->post_title ) === self::norm( $family ) ) {
@@ -676,6 +688,19 @@ final class Digitalisimo_AI_Builder_Assets extends Digitalisimo_AI_Builder_Tool 
 		$type->save_meta( $id, array( 'font_face' => $rows ) );
 		wp_cache_delete( $id, 'post_meta' );
 		$face = (string) get_post_meta( $id, self::FACE, true );
+		// El constructor escribe el nombre como un título («&» sale «&#038;» y un apóstrofo cierra las comillas) y así la letra no
+		// se aplicaría: se deja el de verdad, entre comillas dobles, que ese nombre no puede llevar.
+		$name = (string) ( get_post( $id )->post_title ?? '' );
+		$said = function ( $quote ) use ( &$face, $name ) { return substr_count( $face, 'font-family: ' . $quote . $name . $quote . ';' ); };
+		if ( preg_match( Digitalisimo_AI_Widget_Schema::FONT_NAME, $name ) && ( false !== strpos( $name, "'" ) || count( $rows ) !== $said( "'" ) + $said( '"' ) ) ) {
+			$face = (string) preg_replace_callback( "/font-family:\s*'[^\r\n]*';/", function () use ( $name ) { return 'font-family: "' . $name . '";'; }, $face );
+			update_post_meta( $id, self::FACE, wp_slash( $face ) );
+			wp_cache_delete( $id, 'post_meta' );
+			$face = (string) get_post_meta( $id, self::FACE, true );
+			if ( count( $rows ) !== $said( '"' ) ) {
+				return false;
+			}
+		}
 		return self::hash( self::keyed( self::variants( $id ) ) ) === self::hash( self::keyed( $rows ) ) && count( $rows ) === substr_count( $face, '@font-face' );
 	}
 

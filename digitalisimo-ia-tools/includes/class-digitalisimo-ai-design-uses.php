@@ -19,9 +19,11 @@ require_once __DIR__ . '/class-digitalisimo-ai-change-tool.php';
  */
 final class Digitalisimo_AI_Design_Uses {
 	const METAS = array( '_elementor_data', '_elementor_page_settings', '_elementor_code', '_menu_item_url' );
-	/** Hasta aquí se revisan filas de cada fuente, y de cuántas en cuántas (una página grande pesa mucho). */
+	/** Hasta aquí se revisan filas de cada fuente, y de cuántas en cuántas. */
 	const MAX   = 4000;
 	const BATCH = 60;
+	/** Lo que pesa más que esto no viene en la tanda: se lee solo, después. Así una tanda nunca pasa de unos 12 MB. */
+	const HEAVY = 200000;
 	const NONE  = array( 'count' => 0, 'names' => array(), 'by' => array(), 'kit' => array(), 'capped' => 0 );
 	const REPO  = 'Elementor\\Modules\\GlobalClasses\\Global_Classes_Repository';
 	const TAGS  = 'Elementor\\Modules\\DefaultStyles\\Default_Styles_Repository';
@@ -206,10 +208,12 @@ final class Digitalisimo_AI_Design_Uses {
 				break;
 			case 'font':
 				if ( '' !== trim( $id ) ) {
-					$name           = str_replace( '\ ', '\s+', preg_quote( $id, '#' ) );
-					$out['font'][]  = '#(?<![\p{L}\p{N}_-])' . $name . '(?![\p{L}\p{N}_-]|\s+[\p{L}\p{N}])#iu'; // Solo, entre comillas o en una lista: ver font_values().
+					// El nombre entero: al principio, entre comillas, en una lista o tras el tamaño (`font: 700 16px/1.5 Sans`). «Sans» no es
+					// «Open Sans» ni «Sans Pro». Ver font_values().
+					$name           = (string) preg_replace( '/\s+/u', '\s+', preg_quote( $id, '#' ) );
+					$out['font'][]  = '#(?:^|[,:=("\')\[]|\d(?:px|r?em|%|pt|v[wh]|vmin|vmax|ch|ex|cm|mm|in|pc)|/\s*[\d.]+[a-z%]*|\b(?:x{1,2}-)?(?:small|large)(?:er|r)?|\bmedium)\s*' . $name . '\s*(?=$|[,:;)"\'!|\]}])#imu';
 					$out['sure']    = array( 'font_family":' . wp_json_encode( $id ), 'font_family";s:' . strlen( $id ) . ':"' . $id . '"' );
-					$out['like']    = array_values( array_unique( array( $id, trim( (string) wp_json_encode( $id ), '"' ) ) ) );
+					$out['like']    = array_values( array_unique( array( $id, trim( (string) wp_json_encode( $id ), '"' ), str_replace( '&', '&amp;', $id ) ) ) );
 				}
 				break;
 			case 'icons':
@@ -217,7 +221,12 @@ final class Digitalisimo_AI_Design_Uses {
 				$out['like'][]  = $id;
 				$out['sure'][]  = '"library":' . wp_json_encode( $id );
 				$prefix         = (string) ( $thing['prefix'] ?? '' );
-				if ( '' !== $prefix ) {
+				$icons          = array_filter( array_map( 'trim', explode( ',', implode( ',', array_filter( (array) ( $thing['names'] ?? array() ), 'is_string' ) ) ) ), 'strlen' );
+				if ( '' !== $prefix && $icons ) {
+					// «icon-» lo usa medio mundo: cuenta sólo si es un ícono de este conjunto.
+					$out['icons']  = array( '#class\s*=\s*["\']([^"\'>]*)#i', $prefix, array_flip( $icons ) );
+					$out['like'][] = $prefix;
+				} elseif ( '' !== $prefix ) {
 					$out['regex'][] = '#class\s*=\s*["\'](?:[^"\'>]*\s)?' . preg_quote( $prefix, '#' ) . '[A-Za-z0-9_-]#';
 					$out['like'][]  = $prefix;
 				}
@@ -275,7 +284,7 @@ final class Digitalisimo_AI_Design_Uses {
 			}, $raw );
 		}
 		$raw = strtr( $raw, array( '\\n' => ' ', '\\t' => ' ', '\\r' => ' ', '\\' => '' ) );
-		return false !== strpos( $raw, '&' ) ? str_replace( array( '&quot;', '&#34;', '&#034;', '&#039;', '&#39;', '&apos;' ), array( '"', '"', '"', "'", "'", "'" ), $raw ) : $raw;
+		return false !== strpos( $raw, '&' ) ? str_replace( array( '&quot;', '&#34;', '&#034;', '&#039;', '&#39;', '&apos;', '&amp;', '&#038;' ), array( '"', '"', '"', "'", "'", "'", '&', '&' ), $raw ) : $raw;
 	}
 
 	/**
@@ -328,6 +337,11 @@ final class Digitalisimo_AI_Design_Uses {
 			}
 			foreach ( $hit ? array() : $signs['regex'] as $regex ) {
 				$hit = $hit || 1 === preg_match( $regex, $text );
+			}
+			if ( ! $hit && isset( $signs['icons'] ) && preg_match_all( $signs['icons'][0], $text, $m ) ) {
+				foreach ( preg_split( '/\s+/', implode( ' ', array_unique( $m[1] ) ) ) as $class ) {
+					$hit = $hit || ( 0 === strpos( $class, $signs['icons'][1] ) && isset( $signs['icons'][2][ substr( $class, strlen( $signs['icons'][1] ) ) ] ) );
+				}
 			}
 			foreach ( $hit ? array() : $signs['font'] as $regex ) {
 				$fonts = null === $fonts ? self::font_values( $text ) : $fonts;
@@ -424,7 +438,9 @@ final class Digitalisimo_AI_Design_Uses {
 			. ( $metas ? ' AND m.meta_key IN ( ' . implode( ', ', array_fill( 0, count( self::METAS ), '%s' ) ) . ' )' : '' )
 			. ' AND %%s' . " ORDER BY {$row} ASC LIMIT %d";
 		$wild  = function ( array $list ) use ( $db ) { return array_map( function ( $one ) use ( $db ) { return '%' . $db->esc_like( $one ) . '%'; }, $list ); };
-		$runs  = array( array( $text, $any( $like ) . ( $sure ? ' AND NOT ' . $any( $sure ) : '' ), array_merge( $wild( $like ), $wild( $sure ) ), self::BATCH, false ) );
+		$heavy = (int) apply_filters( 'digitalisimo_ai_design_uses_heavy', self::HEAVY );
+		$alone = 'SELECT ' . $text . ' AS texto FROM ' . ( $metas ? "{$db->postmeta} m" : "{$db->posts} p" ) . " WHERE {$row} = %d";
+		$runs  = array( array( "CASE WHEN LENGTH( {$text} ) <= {$heavy} THEN {$text} ELSE NULL END", $any( $like ) . ( $sure ? ' AND NOT ' . $any( $sure ) : '' ), array_merge( $wild( $like ), $wild( $sure ) ), self::BATCH, false ) );
 		if ( $sure ) {
 			array_unshift( $runs, array( "''", $any( $sure ), $wild( $sure ), 1000, true ) );
 		}
@@ -440,10 +456,16 @@ final class Digitalisimo_AI_Design_Uses {
 					if ( ++$total > $max ) {
 						return $max;
 					}
+					if ( null === $one->texto ) {
+						$big        = (array) $db->get_results( $db->prepare( $alone, $last ) ); // phpcs:ignore WordPress.DB
+						$one->texto = (string) ( $big[0]->texto ?? '' );
+						unset( $big );
+					}
 					$keys = $certain ? array( $key ) : self::hits( (string) $one->texto, $find );
 					if ( $keys ) {
 						$found( $one, $keys );
 					}
+					$one->texto = ''; // Ya se leyó: no se guarda hasta el final de la tanda.
 				}
 			} while ( count( $rows ) === $batch );
 		}

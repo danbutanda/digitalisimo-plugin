@@ -155,7 +155,7 @@ function wp_add_inline_script( $h, $code ) { $GLOBALS['inline'][ $h ] = $code; }
 function add_menu_page( $title, $menu, $cap, $slug, $cb, $icon, $pos ) { $GLOBALS['menus'][] = compact( 'title', 'menu', 'cap', 'slug', 'icon', 'pos' ); return 'toplevel_page_' . $slug; }
 function wp_insert_post( $d, $err = false ) {
 	$id = $GLOBALS['next_id']++;
-	$GLOBALS['posts'][ $id ] = new WP_Post( array_merge( $d, array( 'ID' => $id, 'post_modified_gmt' => current_time( 'mysql', true ) ) ) );
+	$GLOBALS['posts'][ $id ] = new WP_Post( array_merge( wp_unslash( $d ), array( 'ID' => $id, 'post_modified_gmt' => current_time( 'mysql', true ) ) ) );
 	return $id;
 }
 function get_post( $id ) { if ( $id instanceof WP_Post ) return $id; return $GLOBALS['posts'][ (int) $id ] ?? null; }
@@ -264,22 +264,26 @@ function wp_remote_retrieve_body( $r ) { return $r['body']; }
 function t_uses_rows( $db, $q ) {
 	if ( ! is_array( $q ) || false === strpos( $q[0], 'AS texto' ) ) return null;
 	$a     = is_array( $q[1][0] ?? null ) ? $q[1][0] : $q[1];
+	$alone = false === strpos( $q[0], 'LIKE' ) ? (int) $a[0] : 0; // Una fila muy pesada, sola.
+	$heavy = preg_match( '/LENGTH\( [a-z._]+ \) <= (\d+)/', $q[0], $h ) ? (int) $h[1] : PHP_INT_MAX;
 	$GLOBALS['t_uses_queries'] = 1 + ( $GLOBALS['t_uses_queries'] ?? 0 );
-	$metas = false !== strpos( $q[0], 'm.meta_value LIKE' );
+	$metas = false !== strpos( $q[0], $alone ? 'wp_postmeta m' : 'm.meta_value LIKE' );
 	$like  = array_map( function ( $n ) { return trim( $n, '%' ); }, preg_grep( '/^%.*%$/s', array_slice( $a, 2, -1 ) ) );
 	$not   = strpos( $q[0], 'AND NOT (' ) ? array_splice( $like, count( $like ) - substr_count( substr( $q[0], strpos( $q[0], 'AND NOT (' ) ), 'LIKE' ) ) : array();
 	$bare  = false !== strpos( $q[0], "'' AS texto" );
 	$rev   = false === strpos( $q[0], "'revision'" );
 	$out   = array();
 	$n     = 0;
+	$GLOBALS['t_uses_big'] = ( $GLOBALS['t_uses_big'] ?? 0 ) + ( $alone ? 1 : 0 );
 	foreach ( $GLOBALS['posts'] as $p ) {
 		foreach ( $metas ? array( '_elementor_data', '_elementor_page_settings', '_elementor_code', '_menu_item_url' ) : array( '' ) as $k ) {
 			++$n;
 			$text = $metas ? ( $GLOBALS['meta'][ $p->ID ][ $k ] ?? '' ) : (string) ( $p->post_content ?? '' );
 			$text = is_array( $text ) ? serialize( $text ) : (string) $text;
+			if ( $alone ) { if ( $n === $alone ) return array( (object) array( 'texto' => $text ) ); continue; }
 			if ( $n <= $a[0] || (int) $p->ID === (int) $a[1] || in_array( $p->post_status, $rev ? array( 'trash', 'auto-draft' ) : array( 'trash', 'auto-draft', 'inherit' ), true ) || ( ! $rev && 'revision' === $p->post_type ) || in_array( $p->post_type, array( 'attachment', 'digitalisimo_ai_chat' ), true ) ) continue;
 			foreach ( $not as $one ) if ( false !== stripos( $text, $one ) ) continue 2;
-			foreach ( $like as $one ) if ( false !== stripos( $text, $one ) ) { $out[] = (object) array( 'fila' => $n, 'texto' => $bare ? '' : $text, 'ID' => $p->ID, 'post_title' => $p->post_title, 'post_type' => $p->post_type, 'post_name' => $p->post_name ?? '', 'post_parent' => $p->post_parent ?? 0, 'post_status' => $p->post_status ); break; }
+			foreach ( $like as $one ) if ( false !== stripos( $text, $one ) ) { $out[] = (object) array( 'fila' => $n, 'texto' => $bare ? '' : ( strlen( $text ) > $heavy ? null : $text ), 'ID' => $p->ID, 'post_title' => $p->post_title, 'post_type' => $p->post_type, 'post_name' => $p->post_name ?? '', 'post_parent' => $p->post_parent ?? 0, 'post_status' => $p->post_status ); break; }
 		}
 	}
 	return array_slice( $out, 0, (int) end( $a ) );

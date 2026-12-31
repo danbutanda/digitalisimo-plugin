@@ -954,6 +954,36 @@ final class Digitalisimo_AI_Widget_Schema {
 		return is_string( $old ) && $ends( $new ) && ! $ends( $old ) && strlen( $old ) > strlen( $new ) && strlen( $new ) > 150;
 	}
 
+	/** El nombre de una fuente propia. Va en el CSS entre comillas dobles: ni comillas dobles, ni barras invertidas, llaves, punto y coma, «<» o «*». */
+	const FONT_NAME = '/^[\p{L}\p{N}][\p{L}\p{M}\p{N} _&\'()+\/-]{0,59}$/u';
+
+	/** ¿Es, letra por letra, una fuente que ya está en este sitio? */
+	private static function is_site_font( $name ) {
+		if ( ! preg_match( self::FONT_NAME, $name ) || ! class_exists( '\Elementor\Fonts' ) || ! method_exists( '\Elementor\Fonts', 'get_fonts' ) ) {
+			return false;
+		}
+		return array_key_exists( $name, (array) \Elementor\Fonts::get_fonts() );
+	}
+
+	/**
+	 * ¿Es un selector (o una lista) y nada más? Se lee entero, pieza por pieza: etiqueta, #id, .clase, [atributo="valor"], :estado,
+	 * :not(…) y los signos > + ~. Va tal cual en el CSS de todo el sitio: lo que no se reconoce, no pasa.
+	 */
+	public static function is_css_selector( $text ) {
+		$text = is_scalar( $text ) ? trim( (string) $text ) : '-';
+		if ( '' === $text ) {
+			return true;
+		}
+		$name   = '(?>-{0,2}[\p{L}_][\p{L}\p{N}_-]*)';
+		$quoted = '(?>"[^"\\\\<>{};\r\n]*"|\'[^\'\\\\<>{};\r\n]*\')';
+		$part   = '(?>[\#.]' . $name . '|\[\s*' . $name . '\s*(?:[~|^$*]?=\s*(?:' . $name . '|' . $quoted . ')\s*[iIsS]?\s*)?\]|::?' . $name . '(?:\(\s*(?:odd|even|[0-9n+\s-]+)\))?(?!\())';
+		$inner  = '(?:(?:' . $name . '|\*)' . $part . '*|' . $part . '+)';
+		$part   = '(?>:(?:not|is|where)\(\s*' . $inner . '(?:\s*,\s*' . $inner . ')*\s*\)|' . $part . ')';
+		$one    = '(?>(?:' . $name . '|\*)' . $part . '*|' . $part . '+)';
+		$chain  = $one . '(?:(?>\s*[>+~]\s*|\s+)' . $one . ')*';
+		return strlen( $text ) <= 300 && false === strpos( $text, '/*' ) && 1 === preg_match( '#^' . $chain . '(?:\s*,\s*' . $chain . ')*$#u', $text );
+	}
+
 	/**
 	 * El valor de un control, comprobado y en la forma en que el constructor lo guarda.
 	 *
@@ -985,10 +1015,10 @@ final class Digitalisimo_AI_Widget_Schema {
 				}
 				// El nombre de una letra, y un texto que el control mete en una regla, van tal cual al CSS: uno con «";}» la
 				// cerraba y ponía las suyas en toda la página (o en todo el sitio), sin parecer código.
-				if ( 'font' === $type && (string) $value !== $old && ! preg_match( '/^[\p{L}\p{N} ,._-]{0,200}$/u', (string) $value ) ) {
-					return $bad( 'va el nombre de una letra: sólo letras, números, espacios, comas, puntos y guiones.' );
+				if ( 'font' === $type && (string) $value !== $old && ! preg_match( '/^[\p{L}\p{M}\p{N} ,._-]{0,200}$/u', (string) $value ) && ! self::is_site_font( (string) $value ) ) {
+					return $bad( 'va el nombre de una letra: sólo letras, números, espacios, comas, puntos y guiones; con otro signo, sólo el nombre exacto de una fuente que ya esté en tu sitio.' );
 				}
-				if ( in_array( $type, array( 'text', 'textarea', 'hidden' ), true ) && ! empty( $control['selectors'] ) && (string) $value !== $old && preg_match( '#[{};<>\\\\]|/\*#', (string) $value ) ) {
+				if ( in_array( $type, array( 'text', 'textarea', 'hidden' ), true ) && ! empty( $control['selectors'] ) && (string) $value !== $old && preg_match( '#[{};<>\\\\]|/\*#', (string) $value ) && ! ( preg_match( '/(^|_)selector$/', $path ) && self::is_css_selector( $value ) ) ) {
 					return $bad( 'ese dato va dentro del estilo de la pieza: sin llaves, punto y coma ni «<».' );
 				}
 				return array( 'value' => (string) $value );
