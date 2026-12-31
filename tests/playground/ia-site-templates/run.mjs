@@ -505,7 +505,7 @@ part( 'tienda', async () => {
 	const lista = await make( 'product-archive', 'Catálogo', 'PLANTILLA DE CATALOGO', [ 'include/product_archive' ] );
 	await round( 'encender el catálogo', { action: 'turn_on', template_id: lista }, { card: [ /los listados de productos/ ], public: async ( when ) => { await shows( SHOP, 'PLANTILLA DE CATALOGO', when === 'hecho', `catálogo, ${ when }` ); await shows( PRODUCT, 'PLANTILLA DE CATALOGO', false, `catálogo, ${ when }` ); await shows( CAT, 'PLANTILLA DE CATALOGO', false, `catálogo, ${ when }` ); } } );
 	// La búsqueda de productos es de la tienda, no de «los resultados de búsqueda»: lo dice la tarjeta y así lo hace el constructor.
-	const FIND = '?s=a', FINDP = '?s=a&post_type=product';
+	const FIND = '?s=a', FINDP = '?s=zzz&post_type=product'; // Con un solo resultado la tienda manda a su ficha.
 	await yes( await ask( { action: 'turn_on', template_id: lista } ) );
 	const busca = await make( 'archive', 'Buscador', 'PLANTILLA DE BUSQUEDA', [ 'include/archive/search' ] );
 	await round( 'encender el buscador', { action: 'turn_on', template_id: busca }, { card: [ /la búsqueda de productos no entra ahí/ ], public: async ( when ) => { await shows( FIND, 'PLANTILLA DE BUSQUEDA', when === 'hecho', `búsqueda, ${ when }` ); await shows( FINDP, 'PLANTILLA DE BUSQUEDA', false, `búsqueda de productos, ${ when }` ); await shows( FINDP, 'PLANTILLA DE CATALOGO', true, `búsqueda de productos, ${ when }` ); } } );
