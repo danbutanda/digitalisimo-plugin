@@ -1131,6 +1131,16 @@ final class Digitalisimo_AI_Content_Blocks extends Digitalisimo_AI_Content_Tool 
 		return self::with_parts( array( 'text' => $text, 'undo' => true ), $pair[0], $pair[1], $tail . ' Se guarda cómo estaba.' );
 	}
 
+	/** Lo que hay y lo que vuelve al deshacer (ver Digitalisimo_AI_Sealed_Tool::returned()). */
+	protected static function returned( array $plan ) {
+		$entry = $plan['entry'];
+		$body  = (string) $plan['post']->post_content;
+		if ( 'pattern_delete' === (string) $entry['action'] ) {
+			return array( '', $body );
+		}
+		return 'pattern_create' === (string) $entry['action'] ? array( '', '' ) : array( $body, (string) ( $entry['before']['content'] ?? '' ) );
+	}
+
 	protected static function undo_card( array $plan ) {
 		$entry = $plan['entry'];
 		switch ( (string) $entry['action'] ) {

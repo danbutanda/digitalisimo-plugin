@@ -1103,6 +1103,12 @@ final class Digitalisimo_AI_Widgets extends Digitalisimo_AI_Sealed_Tool {
 		return array( 'text' => 'Voy a mover ' . $label . $where . self::place( $after, $plan['widget'] ) . '.' . ( self::INACTIVE === $plan['from'] ? ' Se verá enseguida en tu sitio.' : '' ), 'undo' => true );
 	}
 
+	/** Lo que hay y lo que vuelve al deshacer (ver Digitalisimo_AI_Sealed_Tool::returned()). */
+	protected static function returned( array $plan ) {
+		$rows = (array) ( $plan['entry']['instances'] ?? array() );
+		return array( array_map( array( __CLASS__, 'instance' ), array_keys( $rows ) ), array_column( $rows, 0 ) );
+	}
+
 	protected static function undo_card( array $plan ) {
 		$entry = $plan['entry'];
 		$what  = (string) ( $entry['label'] ?? 'el bloque' );

@@ -322,9 +322,10 @@ final class Digitalisimo_AI_Content_Media extends Digitalisimo_AI_Content_Tool {
 				$left = array_values( array_filter( $all, function ( $att ) use ( $free ) { return isset( $free[ (int) $att->ID ] ); } ) );
 				$more = count( $left ) > $page * $limit;
 				$rows = array_slice( $left, ( $page - 1 ) * $limit, $limit );
+				$late = empty( $seen['fresh'] ) ? self::used_since( $rows ) : array( 0, 0 );
 				$out['revisados'] = count( $all );
-				$out['sin_usar']  = count( $left );
-				$out['nota']      = 'Son los que no encontré en uso entre los ' . count( $all ) . ' revisados' . ( count( $all ) >= self::SCAN ? ' (los más nuevos; para los de antes, pide otra vez con before)' : '' ) . '. ' . self::UNSEEN;
+				$out['sin_usar']  = count( $left ) - $late[0];
+				$out['nota']      = ( $late[0] ? ( 1 === $late[0] ? 'Dejé fuera uno que ya se usa' : 'Dejé fuera ' . $late[0] . ' que ya se usan' ) . ' desde que empecé a revisar. ' : '' ) . ( $late[1] ? 'A ' . $late[1] . ' no alcancé a volver a comprobarlos y no los nombro: pide esta misma página con un limit menor. ' : '' ) . 'Son los que no encontré en uso entre los ' . count( $all ) . ' revisados' . ( count( $all ) >= self::SCAN ? ' (los más nuevos; para los de antes, pide otra vez con before)' : '' ) . '. ' . self::UNSEEN;
 			} else {
 				$more = count( $all ) > $page * $limit;
 				$rows = array_slice( $all, ( $page - 1 ) * $limit, $limit );
@@ -335,6 +336,32 @@ final class Digitalisimo_AI_Content_Media extends Digitalisimo_AI_Content_Tool {
 			$out['siguiente'] = 'Hay más: page ' . ( $page + 1 ) . '.';
 		}
 		return $out;
+	}
+
+	/**
+	 * La lista de «sin usar» puede ser de hace unos minutos (la página siguiente, o una búsqueda que se hizo en varias veces): antes de
+	 * nombrar un archivo se vuelve a buscar. Quita de `$rows` los que ya se usan y los que no dio tiempo de comprobar.
+	 *
+	 * @return array{0:int,1:int} Cuántos ya se usan y cuántos no se comprobaron.
+	 */
+	private static function used_since( array &$rows ) {
+		$stop = microtime( true ) + (float) apply_filters( 'digitalisimo_ai_unused_seconds', Digitalisimo_AI_Content_Uses::SECONDS );
+		$keep = array();
+		$used = 0;
+		$left = 0;
+		foreach ( $rows as $att ) {
+			if ( microtime( true ) >= $stop ) {
+				++$left;
+			} elseif ( Digitalisimo_AI_Content_Uses::of( $att ) ) {
+				++$used;
+			} elseif ( Digitalisimo_AI_Content_Uses::partial( $att ) ) {
+				++$left;
+			} else {
+				$keep[] = $att;
+			}
+		}
+		$rows = $keep;
+		return array( $used, $left );
 	}
 
 	private static function trash_on() {

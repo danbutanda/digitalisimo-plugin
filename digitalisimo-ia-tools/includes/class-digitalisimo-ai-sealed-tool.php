@@ -140,10 +140,35 @@ abstract class Digitalisimo_AI_Sealed_Tool extends Digitalisimo_AI_Change_Tool {
 			$mine['server_input'] = array_merge( isset( $mine['server_input'] ) && is_array( $mine['server_input'] ) ? $mine['server_input'] : array(), array( 'seal' => self::print_of( $plan ) ) );
 		}
 		$mine = self::code_card( $mine, $input, $name );
+		if ( is_array( $plan ) && isset( $plan['entry'] ) && empty( $mine['ack'] ) ) {
+			$back = self::code_back( $plan );
+			if ( $back ) {
+				$mine['text']      = (string) ( $mine['text'] ?? '' ) . ' Con eso vuelve el código ' . self::join( array_slice( $back, 0, 4 ) ) . '.' . self::NEW_CODE;
+				$mine['ack']       = true;
+				$mine['ack_label'] = 'Sí, quiero que ese código vuelva.';
+			}
+		}
 		if ( isset( $mine['text'] ) ) {
 			$mine['text'] = Digitalisimo_AI_Content_Secrets::text( $mine['text'] );
 		}
 		return $mine;
+	}
+
+	/** Lo que hay hoy y lo que volvería al deshacer ese plan, para saber si regresa código. @return array{0:mixed,1:mixed} */
+	protected static function returned( array $plan ) {
+		return array( '', '' );
+	}
+
+	/** El código que vuelve al deshacer y que hoy no está. @return string[] */
+	private static function code_back( array $plan ) {
+		$text = function ( $value ) {
+			$out   = '';
+			$value = array( $value );
+			array_walk_recursive( $value, function ( $one ) use ( &$out ) { $out .= is_string( $one ) ? "\n" . $one : ''; } );
+			return $out;
+		};
+		list( $now, $back ) = static::returned( $plan );
+		return Digitalisimo_AI_Content_Parts::code( $text( $now ), $text( $back ) );
 	}
 
 	const NEW_CODE   = ' Ese código se ejecutará en el equipo de quien vea esa parte de tu sitio: acéptalo sólo si sabes de dónde viene.';

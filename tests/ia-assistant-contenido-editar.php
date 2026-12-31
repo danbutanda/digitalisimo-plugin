@@ -444,4 +444,45 @@ check( 'Otro' === $P( $cont )->post_title && empty( Digitalisimo_AI_Content_Edit
 $go( array( 'action' => 'undo', 'change_id' => $cid ) );
 check( 'Otro' !== $P( $cont )->post_title && ! empty( Digitalisimo_AI_Content_Edit::get( $cid )['undone'] ), 'E14: y se puede volver a pedir' );
 
+// E15: pendientes menores. Sin texto no es sin contenido; deshacer que regresa código lo dice; un correo entre «<» y «>» no es código.
+$vid  = $mk( array( 'post_title' => 'Video', 'post_name' => 'video', 'post_content' => '<p>Mira cómo afilamos.</p>' ) );
+foreach ( array( '<video src="/a/taller.mp4"></video>' => array( 'sólo con el video o audio «taller.mp4»', false ), '<svg viewBox="0 0 9 9"><path d="M0 0"/></svg>' => array( 'sólo con un dibujo', false ), '<img src="/a/foto.jpg" alt="">' => array( 'sólo con la imagen «foto.jpg»', false ), '<p> </p><!-- nada <svg> -->' => array( 'SIN contenido', true ) ) as $html => $want ) {
+	$c = t_card( t_ask( $NAME, array( 'action' => 'update', 'post_id' => $vid, 'set' => array( 'content' => $html ) ) ) );
+	check( $c && false !== strpos( $c['text'], $want[0] ) && $want[1] === ( false !== strpos( $c['text'], 'SIN contenido' ) ), 'E15: lo que de verdad queda: ' . t_json( $c['text'] ?? null ) );
+}
+$GLOBALS['posts'][ $vid ]->post_content = '<video src="/a/taller.mp4"></video>';
+$c = t_card( t_ask( $NAME, array( 'action' => 'update', 'post_id' => $vid, 'set' => array( 'content' => '<p>Texto nuevo.</p>' ) ) ) );
+check( false !== strpos( $c['text'], 'hoy sin texto' ) && false === strpos( $c['text'], 'hoy vacío' ), 'E15: uno con sólo un video no está vacío: ' . $c['text'] );
+$GLOBALS['posts'][ $vid ]->post_content = '<p>Hola</p><script>contador()</script>';
+$go( array( 'action' => 'update', 'post_id' => $vid, 'set' => array( 'content' => '<p>Hola a todos</p>' ) ) );
+$cid = t_sent()['datos']['change_id'] ?? '';
+$ev  = t_ask( $NAME, array( 'action' => 'undo', 'change_id' => $cid ) );
+$c   = t_card( $ev );
+check( ! empty( $c['ack'] ) && false !== strpos( $c['text'], 'vuelve el código' ) && false !== strpos( $c['text'], 'contador()' ), 'E15: deshacer que regresa un programa lo dice y pide casilla: ' . t_json( $c ) );
+$r   = wp_get_ability( $AB )->execute( array( 'action' => 'undo', 'change_id' => $cid ) );
+check( is_array( $r ) && ! empty( $r['needs_confirmation'] ) && false === strpos( $P( $vid )->post_content, 'script' ), 'E15: y por el MCP, el segundo paso: ' . t_json( $r ) );
+t_yes( $ev );
+check( '<p>Hola</p><script>contador()</script>' === $P( $vid )->post_content, 'E15: con la casilla queda idéntico' );
+$go( array( 'action' => 'update', 'post_id' => $vid, 'set' => array( 'title' => 'Otro título' ) ) );
+$c = t_card( t_ask( $NAME, array( 'action' => 'undo', 'change_id' => t_sent()['datos']['change_id'] ?? '' ) ) );
+check( $c && empty( $c['ack'] ), 'E15: si el código no se fue, deshacer el título no pide nada: ' . t_json( $c ) );
+$GLOBALS['posts'][ $vid ]->post_content = '<p>Hola.</p>';
+$T2 = 'Digitalisimo_AI_Assistant_Tools';
+foreach ( array( 'Escribe a <ana@tienda.test>' => false, 'Escribe a <ana.r+x@tienda.com.mx>.' => false, '<ana@tienda.test onclick=x()>' => true, '<script>x()</script> <ana@tienda.test>' => true, '<a@b.c/onload=x()>' => true ) as $text => $yes ) check( $yes === $T2::string_needs_review( $text ), 'E15: ' . $text . ( $yes ? ' se revisa' : ' no es código' ) );
+$c = t_card( t_ask( $NAME, array( 'action' => 'update', 'post_id' => $vid, 'set' => array( 'excerpt' => 'Escribe a <ana@tienda.test>' ) ) ) );
+check( $c && empty( $c['ack'] ) && false === stripos( t_json( $c ), 'código' ), 'E15: la tarjeta no habla de código por un correo: ' . t_json( $c ) );
+// E16: con el registro ocupado se espera una vez por petición, no en cada escritura.
+$reg  = Digitalisimo_AI_Assistant_Guard::lock( 'reg_' . substr( md5( Digitalisimo_AI_Content_Edit::CHANGES ), 0, 12 ), 60 );
+$wait = function () { return 1; };
+add_filter( 'digitalisimo_ai_registry_wait', $wait );
+$add  = new ReflectionMethod( 'Digitalisimo_AI_Content_Edit', 'add' );
+$upd  = new ReflectionMethod( 'Digitalisimo_AI_Content_Edit', 'update_entry' );
+if ( PHP_VERSION_ID < 80100 ) { $add->setAccessible( true ); $upd->setAccessible( true ); }
+$t0   = microtime( true );
+$cid  = $add->invoke( null, array( 'action' => 'update', 'post' => $vid, 'before' => array(), 'after' => 'x' ) );
+for ( $i = 0; $i < 3; $i++ ) $upd->invoke( null, $cid, array( 'after' => 'y' . $i ) );
+$took = microtime( true ) - $t0;
+check( false !== $reg && $took > 0.8 && $took < 1.8 && 'y2' === Digitalisimo_AI_Content_Edit::get( $cid )['after'], 'E16: cuatro escrituras con el registro ocupado esperan una sola vez: ' . round( $took, 2 ) . ' s' );
+Digitalisimo_AI_Assistant_Guard::unlock( $reg );
+
 echo "OK ia-assistant-contenido-editar: {$GLOBALS['checks']} comprobaciones\n";

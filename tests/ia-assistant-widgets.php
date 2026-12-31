@@ -484,4 +484,16 @@ check( is_wp_error( $r ) && 'digitalisimo_ia_widgets_undo_partial' === $r->get_e
 $r = $run( array( 'action' => 'undo', 'change_id' => $did['change_id'] ?? '' ) );
 check( is_array( $r ) && ! empty( $r['ok'] ) && $before == $snap() && ! empty( $W::get( $did['change_id'] )['undone'] ), 'W20: pedido otra vez, termina: ' . $msg( $r ) );
 
+// W20: deshacer que regresa un programa a una barra lateral lo dice y pide casilla.
+$GLOBALS['options']['widget_custom_html'][77] = array( 'title' => 'Contador', 'content' => '<script>contador()</script>' );
+$GLOBALS['options']['sidebars_widgets']['sidebar-1'][] = 'custom_html-77';
+$ev = t_ask( $NAME, array( 'action' => 'remove', 'widget' => 'Contador' ), 'quita el contador' );
+t_yes( $ev );
+check( ! isset( $GLOBALS['options']['widget_custom_html'][77] ), 'W20: se quitó: ' . t_json( t_sent() ) );
+$ev = t_ask( $NAME, array( 'action' => 'undo' ), 'regrésalo', $ev[0]['id'] );
+$c  = t_card( $ev );
+check( ! empty( $c['ack'] ) && false !== strpos( $c['text'], 'vuelve el código' ), 'W20: la tarjeta lo dice y pide casilla: ' . t_json( $c ?? t_sent() ) );
+t_yes( $ev );
+check( '<script>contador()</script>' === ( $GLOBALS['options']['widget_custom_html'][77]['content'] ?? '' ), 'W20: y con la casilla vuelve' );
+
 echo "OK ia-assistant-widgets: {$checks} comprobaciones\n";

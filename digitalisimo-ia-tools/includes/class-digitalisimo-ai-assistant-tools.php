@@ -1065,6 +1065,8 @@ final class Digitalisimo_AI_Assistant_Tools {
 		if ( ! function_exists( 'wp_kses_post' ) ) {
 			return true;
 		}
+		// Un correo entre «<» y «>» («Escribe a <ana@tienda.test>») no es código: el navegador no ejecuta nada con eso.
+		$text = (string) preg_replace( '/<([a-z0-9][a-z0-9._%+-]*@[a-z0-9-]+(?:\.[a-z0-9-]+)+)>/i', '$1', $text );
 		// XML de composición de Elementor: sólo etiquetas e-* con configuration-id (sin texto ni otros atributos).
 		if ( '' === trim( (string) preg_replace( '#<\s*/?\s*e-[a-z0-9-]+(\s+configuration-id\s*=\s*("[A-Za-z0-9_.:-]*"|\'[A-Za-z0-9_.:-]*\'))?\s*/?\s*>#i', '', $text ) ) ) {
 			return false;

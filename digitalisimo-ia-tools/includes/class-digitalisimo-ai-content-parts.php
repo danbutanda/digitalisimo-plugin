@@ -197,6 +197,24 @@ final class Digitalisimo_AI_Content_Parts {
 		return ( $gone ? ' Se quita: ' . self::join( $gone ) . '.' : '' ) . ( $added ? ' Se agrega: ' . self::join( $added ) . '.' : '' );
 	}
 
+	/** Lo que se ve en un contenido aunque no tenga texto: «el video «a.mp4» y un dibujo»; '' si nada. */
+	public static function seen( $html ) {
+		$all = self::of( $html );
+		$out = array();
+		foreach ( array( 'image', 'media', 'frame', 'form', 'shortcode', 'block' ) as $kind ) {
+			$names = self::minus( $all[ $kind ], array() );
+			if ( $names ) {
+				$out[] = self::named( $kind, $names );
+			}
+		}
+		$bare = (string) preg_replace( '#<!--.*?-->|<(script|style|template)\b.*?</\1\s*>#is', '', (string) $html );
+		$n    = preg_match_all( '#<(?:svg|canvas)\b#i', $bare );
+		if ( $n ) {
+			$out[] = 1 === $n ? 'un dibujo' : $n . ' dibujos';
+		}
+		return self::join( $out );
+	}
+
 	/** Lo que hay en `$a` y ya no en `$b`, contando repetidos. @return string[] */
 	private static function minus( array $a, array $b ) {
 		$out = array();

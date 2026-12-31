@@ -335,4 +335,13 @@ t_ask( $NAME, array( 'action' => 'patterns', 'pattern' => 'Aviso del pie' ) );
 check( false === strpos( $said(), 'Lanzamiento' ) && array( 'un contenido que tu usuario no puede ver' ) === ( t_sent()['datos']['se_usa_en'] ?? null ), 'B12: no se dice el título de lo que no puede leer: ' . $said() );
 $GLOBALS['no_read'] = array();
 
+// B13: deshacer que regresa un programa lo dice y pide casilla.
+$caja2 = $mk( array( 'post_title' => 'Con contador', 'post_content' => "<!-- wp:html -->\n<script>contador()</script>\n<!-- /wp:html -->\n\n<!-- wp:paragraph -->\n<p>Hola.</p>\n<!-- /wp:paragraph -->" ) );
+$go( array( 'action' => 'remove', 'post_id' => $caja2, 'block' => '1' ) );
+$ev = t_ask( $NAME, array( 'action' => 'undo', 'change_id' => t_sent()['datos']['change_id'] ?? '' ) );
+$c  = t_card( $ev );
+check( false === strpos( $C( $caja2 ), 'contador' ) && ! empty( $c['ack'] ) && false !== strpos( $c['text'], 'vuelve el código' ), 'B13: ' . t_json( $c ) );
+t_yes( $ev );
+check( false !== strpos( $C( $caja2 ), '<script>contador()</script>' ), 'B13: y con la casilla vuelve' );
+
 echo "OK ia-assistant-contenido-bloques: {$GLOBALS['checks']} comprobaciones\n";

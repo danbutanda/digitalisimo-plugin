@@ -399,7 +399,7 @@ final class Digitalisimo_AI_Content_Uses {
 	 *
 	 * @param object[] $atts
 	 * @param bool     $again Vale la respuesta que ya se terminó hace poco (la página siguiente de la misma lista).
-	 * @return array{unused:int[],done:bool}
+	 * @return array{unused:int[],done:bool,fresh?:bool} `fresh`: se revisó todo ahora mismo, en esta petición.
 	 */
 	public static function unused( array $atts, $again = false ) {
 		global $wpdb;
@@ -414,12 +414,13 @@ final class Digitalisimo_AI_Content_Uses {
 		$state = get_transient( $key );
 		if ( ! is_array( $state ) || ! isset( $state['left'], $state['table'], $state['last'] ) || ( ! empty( $state['done'] ) && ! $again ) ) {
 			$state = array( 'left' => $ids, 'table' => 0, 'last' => 0, 'done' => false );
+			$fresh = true;
 		}
 		if ( ! $state['done'] ) {
 			$state = self::walk_all( $state );
 			set_transient( $key, $state, self::KEEP );
 		}
-		return array( 'unused' => array_map( 'intval', $state['left'] ), 'done' => (bool) $state['done'] );
+		return array( 'unused' => array_map( 'intval', $state['left'] ), 'done' => (bool) $state['done'], 'fresh' => ! empty( $fresh ) );
 	}
 
 	private static function walk_all( array $state ) {

@@ -954,10 +954,13 @@ final class Digitalisimo_AI_Content_Edit extends Digitalisimo_AI_Content_Tool {
 		$a = self::summary( $old, 1000000 );
 		$b = self::summary( $new, 1000000 );
 		if ( '' === $b ) {
-			return 'se queda SIN contenido (hoy empieza: «' . Digitalisimo_AI_Assistant_Tools::clip( $a, 120 ) . '»)';
+			// Sin texto no es sin contenido: puede quedar un video, una imagen o un dibujo.
+			$left = Digitalisimo_AI_Content_Parts::seen( $new );
+			$was  = '' !== $a ? ' (hoy empieza: «' . Digitalisimo_AI_Assistant_Tools::clip( $a, 120 ) . '»)' : '';
+			return '' !== $left ? ( '' !== $was ? 'se queda sin texto' . $was . ', sólo con ' : 'cambia su contenido, que no tiene texto: queda ' ) . $left : 'se queda SIN contenido' . $was;
 		}
 		if ( '' === $a ) {
-			return 'su contenido, hoy vacío, empezará: «' . Digitalisimo_AI_Assistant_Tools::clip( $b, 160 ) . '»';
+			return 'su contenido, ' . ( '' !== Digitalisimo_AI_Content_Parts::seen( $old ) ? 'hoy sin texto' : 'hoy vacío' ) . ', empezará: «' . Digitalisimo_AI_Assistant_Tools::clip( $b, 160 ) . '»';
 		}
 		if ( $a === $b ) {
 			return 'cambia el formato de su contenido, no sus palabras';
@@ -992,6 +995,17 @@ final class Digitalisimo_AI_Content_Edit extends Digitalisimo_AI_Content_Tool {
 			return (string) $mysql;
 		}
 		return (int) $m[3] . ' de ' . $months[ (int) $m[2] ] . ' de ' . $m[1] . ' a las ' . $m[4] . ':' . $m[5];
+	}
+
+	/** Lo que hay y lo que vuelve al deshacer (ver Digitalisimo_AI_Sealed_Tool::returned()). */
+	protected static function returned( array $plan ) {
+		$entry  = $plan['entry'];
+		$post   = $plan['post'];
+		$action = (string) $entry['action'];
+		if ( 'set_field' === $action || 'delete_field' === $action ) {
+			return array( self::field_values( (int) $post->ID, (string) $entry['key'] ), $entry['before'] );
+		}
+		return 'update' === $action ? array( array( $post->post_title, $post->post_content, $post->post_excerpt ), array_intersect_key( (array) $entry['before'], self::COLUMNS ) ) : array( '', '' );
 	}
 
 	protected static function undo_card( array $plan ) {

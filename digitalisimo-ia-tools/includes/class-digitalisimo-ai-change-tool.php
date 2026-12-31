@@ -268,11 +268,18 @@ abstract class Digitalisimo_AI_Change_Tool {
 	 * @param callable $change Recibe las entradas de ahora y devuelve las que se guardan.
 	 */
 	private static function rewrite( callable $change ) {
-		$key = self::take_lock( 'reg_' . substr( md5( static::CHANGES ), 0, 12 ), 10, 12 );
+		// Un cambio escribe el registro dos veces: lo que se espera es para toda la petición, no 12 segundos cada una. El candado
+		// de quien murió con él puesto vence a los 10.
+		$from          = microtime( true );
+		$key           = self::take_lock( 'reg_' . substr( md5( static::CHANGES ), 0, 12 ), 10, max( 0, (float) apply_filters( 'digitalisimo_ai_registry_wait', 12 ) - self::$waited ) );
+		self::$waited += microtime( true ) - $from;
 		self::reread( static::CHANGES );
 		update_option( static::CHANGES, $change( self::entries() ), false );
 		self::free_lock( $key );
 	}
+
+	/** @var float Segundos que esta petición ya esperó por el registro. */
+	private static $waited = 0.0;
 
 	/** Quita del registro lo vencido, con su candado y releyéndolo. @return int Los cambios que quedan. */
 	public static function prune() {
