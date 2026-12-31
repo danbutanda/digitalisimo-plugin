@@ -270,9 +270,10 @@ part( 'copias', async () => {
 	const undo = await yes( await ask( { action: 'undo', change_id: did.resultado.datos.change_id }, { conversacion: 0 } ) );
 	expect( undo.resultado?.estado === 'ok' && JSON.stringify( await tree( P.contacto ) ) === JSON.stringify( was ), 'deshacer quita justo la copia', undo );
 	await yes( await ask( { post_id: P.contacto }, { name: 'digitalisimo-publish-document' } ) );
+	const ran = ( await photo() ).rastro;
 	const code = await ask( { action: 'insert', template_id: P.guion, post_id: P.contacto } );
 	expect( code.tarjeta?.ack && /código/.test( code.tarjeta.text ), 'insertar algo con código pide casilla', code );
-	expect( ( await photo() ).rastro === R0, 'y nada corrió antes del sí' );
+	expect( ( await photo() ).rastro === ran, 'y nada corrió antes del sí' );
 	const json = ( await step( 'hacer', { que: 'exportar', id: P.principal } ) ).json;
 	await round( 'importar', { action: 'import', json }, { card: [ /Voy a traer la cabecera «Principal»/, /apagada/ ], ack: false, back: 'aparte', after: async ( d ) => { const c = ( await photo() ).plantillas[ d.post_id ]; expect( c.post_status === 'draft' && c.meta._elementor_template_type[ 0 ] === 'header' && c.meta._elementor_data[ 0 ].includes( 'CABECERA PRINCIPAL' ) && ! c.meta._elementor_conditions, 'lo importado queda apagado y sin lugar', c ); } } );
 	const mal = await ask( { action: 'import', json: '{"content":[{"elType":"widget","widgetType":"no-existe","settings":{},"elements":[]}],"type":"header","title":"x"}' } );
@@ -482,7 +483,6 @@ part( 'tienda', async () => {
 	await round( 'una cabecera sólo para la tienda', { action: 'turn_on', template_id: P.campana }, { card: [ /toda la tienda/ ], public: async ( when ) => { for ( const where of [ PRODUCT, SHOP ] ) { await shows( where, 'CABECERA CAMPANA', when === 'hecho', `tienda, ${ when }` ); } await shows( CONTACT, 'CABECERA CAMPANA', false, `tienda, ${ when }` ); } } );
 } );
 
-const R0 = ( await photo() ).rastro;
 for ( const [ name, run ] of parts ) {
 	if ( only && ! only.test( name ) ) {
 		continue;
