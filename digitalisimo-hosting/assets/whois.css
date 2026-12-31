@@ -1,9 +1,9 @@
 /* Consulta WHOIS de DIGITALÍSIMO Hosting. Colores y letra del kit del sitio, con un respaldo neutro; móvil primero.
    El script ajusta texto, grises y estados a 4.5:1 con los colores reales. */
-.digitalisimo-whois{--dhw-accent:var(--e-global-color-accent,var(--e-global-color-primary,#1f2937));--dhw-on-accent:#fff;--dhw-text:var(--e-global-color-text,currentColor);--dhw-muted:#595959;--dhw-line:rgba(127,127,127,.35);--dhw-ok:#1a7f37;--dhw-warn:#9a5b00;--dhw-no:#b42318;font-family:var(--e-global-typography-text-font-family,inherit);color:var(--dhw-text);max-width:100%;box-sizing:border-box;text-align:start}
+.digitalisimo-whois{--dhw-accent:var(--e-global-color-accent,var(--e-global-color-primary,#1f2937));--dhw-on-accent:#fff;--dhw-text:var(--e-global-color-text,currentColor);--dhw-muted:#595959;--dhw-line:rgba(127,127,127,.35);--dhw-ok:#1a7f37;--dhw-warn:#9a5b00;--dhw-no:#b42318;font-family:var(--e-global-typography-text-font-family,inherit),sans-serif;color:var(--dhw-text);max-width:100%;box-sizing:border-box;text-align:start}
 .digitalisimo-whois *,.digitalisimo-whois *::before,.digitalisimo-whois *::after{box-sizing:border-box}
 .digitalisimo-whois__form{margin:0}
-.digitalisimo-whois__label{display:block;font-family:var(--e-global-typography-primary-font-family,inherit);font-weight:600;font-size:1.125rem;margin:0 0 .5rem}
+.digitalisimo-whois__label{display:block;font-family:var(--e-global-typography-primary-font-family,inherit),sans-serif;font-weight:600;font-size:1.125rem;margin:0 0 .5rem}
 .digitalisimo-whois__bar{display:flex;flex-direction:column;gap:.5rem}
 .digitalisimo-whois .digitalisimo-whois__input{width:100%;min-height:52px;padding:.75rem 1rem;font:inherit;font-size:1.125rem;border:1px solid var(--dhw-line);border-radius:6px;background:transparent;color:inherit}
 .digitalisimo-whois__input:focus-visible,.digitalisimo-whois button:focus-visible,.digitalisimo-whois a:focus-visible,.digitalisimo-whois summary:focus-visible,.digitalisimo-whois__card:focus-visible{outline:3px solid var(--dhw-accent);outline-offset:2px}
@@ -22,7 +22,7 @@
 .digitalisimo-whois__card.is-available{--dhw-state:var(--dhw-ok);border-color:var(--dhw-ok)}
 .digitalisimo-whois__card.is-error{--dhw-state:var(--dhw-warn);border-color:var(--dhw-warn);border-style:dashed}
 .digitalisimo-whois__card p{margin:0}
-.digitalisimo-whois .digitalisimo-whois__domain{margin:0;font-family:var(--e-global-typography-primary-font-family,inherit);font-size:clamp(1.5rem,6vw,2.25rem);font-weight:700;line-height:1.2;color:inherit;overflow-wrap:anywhere}
+.digitalisimo-whois .digitalisimo-whois__domain{margin:0;font-family:var(--e-global-typography-primary-font-family,inherit),sans-serif;font-size:clamp(1.5rem,6vw,2.25rem);font-weight:700;line-height:1.2;color:inherit;overflow-wrap:anywhere}
 .digitalisimo-whois__ascii,.digitalisimo-whois__privacy{font-size:.875rem;color:var(--dhw-muted);overflow-wrap:anywhere}
 .digitalisimo-whois .digitalisimo-whois__headline{margin-top:.5rem;font-size:1.125rem;font-weight:600;color:var(--dhw-state)}
 .digitalisimo-whois .digitalisimo-whois__message,.digitalisimo-whois .digitalisimo-whois__offer{margin-top:.5rem}

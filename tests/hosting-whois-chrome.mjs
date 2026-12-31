@@ -163,6 +163,17 @@ try {
   }
   const grey = await open('?fondo=degradado gris');
   ok((await color(grey, `${C}label`)) === 'rgb(122, 122, 122)', `Con degradado, el gris del sitio también se queda como está ${await color(grey, `${C}label`)}`);
+  // La letra del kit, si no carga, cae en una sin serifas; y sin kit se hereda la de la página.
+  const type = await open();
+  await ask(type, 'libre.com', 'no está registrado'); await type.click(`${C}action`); await waitText(type, '.digitalisimo-finder__status', 'libre.com está disponible');
+  const face = (sel) => type.$eval(sel, (e) => getComputedStyle(e).fontFamily);
+  const parts = ['.digitalisimo-whois', `${C}label`, `${C}domain`, '.digitalisimo-finder', '.digitalisimo-finder__label', '.digitalisimo-finder__main-domain'];
+  await type.evaluate(() => { document.body.style.fontFamily = 'Georgia, serif'; for (const k of ['text', 'primary']) document.documentElement.style.removeProperty(`--e-global-typography-${k}-font-family`); });
+  let faces = await Promise.all(parts.map(face));
+  ok(faces.every((x) => x === 'Georgia, serif'), `Sin letra en el kit se queda la de la página ${faces}`);
+  await type.evaluate(() => { for (const k of ['text', 'primary']) document.documentElement.style.setProperty(`--e-global-typography-${k}-font-family`, '"Letra Que No Carga"'); });
+  faces = await Promise.all(parts.map(face));
+  ok(faces.every((x) => x === '"Letra Que No Carga", sans-serif'), `Con la del kit, el último recurso es sin serifas ${faces}`);
   ok(!errors.length, `Sin errores de JavaScript${errors.length ? ': ' + errors.join(' | ') : ''}`);
 } finally {
   await browser.close();

@@ -461,4 +461,8 @@ if ( $locks ) {
 	drop_filter( 'digitalisimo_hosting_whois_slots', $one ); drop_filter( 'digitalisimo_hosting_whois_pre_dns', $spy );
 }
 
+foreach ( array( 'whois', 'finder' ) as $sheet ) {
+	$css_kit = file_get_contents( __DIR__ . '/../digitalisimo-hosting/assets/' . $sheet . '.css' );
+	check( 0 < preg_match_all( '/var\(--e-global-typography-[a-z]+-font-family,inherit\)/', $css_kit ) && ! preg_match( '/var\(--e-global-typography-[a-z]+-font-family,inherit\)(?!,sans-serif)/', $css_kit ), $sheet . '.css: la letra del kit lleva un último recurso sin serifas' );
+}
 echo "Consulta WHOIS: {$GLOBALS['checks']} comprobaciones correctas.\n";
