@@ -325,7 +325,7 @@ async function open() {
 	return { send, visitor: async () => ( await send( 'Target.createBrowserContext' ) ).browserContextId, close: () => { socket.close(); process_.kill(); return dir; } };
 }
 /** ¿Sale una ventana en esa página? `gesture`: lo que hace el visitante cuando ya cargó; `stay`: cuánto se queda. */
-async function popped( query, { gesture = '', width = 1280, who = null, stay = 5000 } = {} ) {
+async function popped( query, { gesture = '', width = 1280, who = null, stay = 5000, look: more = '' } = {} ) {
 	const { send } = browser;
 	const { targetId } = await send( 'Target.createTarget', { url: 'about:blank', browserContextId: who || await browser.visitor() } );
 	const { sessionId } = await send( 'Target.attachToTarget', { targetId, flatten: true } );
@@ -361,6 +361,9 @@ async function popped( query, { gesture = '', width = 1280, who = null, stay = 5
 		out = await look( '( ( e ) => Boolean( e && e.offsetHeight && e.textContent.includes( "VENTANA DE AVISO" ) ) )( document.querySelector( ".elementor-popup-modal" ) )' );
 	}
 	await wait( 500 );
+	if ( out && more ) {
+		out = await look( more );
+	}
 	await send( 'Target.closeTarget', { targetId } );
 	return out;
 }
@@ -430,6 +433,23 @@ part( 'ventana', async () => {
 	await yes( await ask( { post_id: P.contacto }, { name: 'digitalisimo-publish-document' } ) );
 	expect( btn.resultado?.estado === 'ok', 'botón puesto', btn );
 	await seen( CONTACT, true, 'sale con el botón que la abre', { gesture: 'boton' } );
+	// Selectores con comillas, diagonales y signos escapados: el navegador los entiende tal como se guardan.
+	await yes( await ask( { action: 'configure', post_id: P.contacto, element_id: btn.resultado.datos.element_id, settings: { _css_classes: 'abre md:x', link: { url: '#/oferta' } } }, { name: 'digitalisimo-ia-page-widgets' } ) );
+	await yes( await ask( { post_id: P.contacto }, { name: 'digitalisimo-publish-document' } ) );
+	for ( const selector of [ 'a[href="#/oferta"]', '.md\\:x' ] ) {
+		await set( {}, {}, { open_selector: selector } );
+		await seen( CONTACT, true, `se abre con ${ selector }`, { gesture: 'boton' } );
+	}
+	// Una barra de aviso, sin fondo ni botón para cerrar: se admite encendida, es baja y el sitio se usa debajo.
+	await set( { page_load: { delay: 0 } }, {}, { open_selector: '', overlay: false, close_button: false, vertical_position: 'top', width: { size: 100, unit: 'vw' } } );
+	for ( const width of [ 1280, 390 ] ) {
+		const bar = await popped( CONTACT, { width, look: '( ( m ) => { const r = m.querySelector( ".dialog-widget-content" ).getBoundingClientRect(); const e = document.elementFromPoint( innerWidth / 2, innerHeight - 40 ); return JSON.stringify( { alto: Math.round( r.height ), arriba: Math.round( r.top ), libre: ! ( e && m.contains( e ) ) } ); } )( document.querySelector( ".elementor-popup-modal" ) )' } );
+		const got = JSON.parse( bar || '{}' );
+		expect( got.alto > 0 && got.alto < 250 && got.arriba < 40 && got.libre, `navegador: la barra a ${ width } px es baja y deja usar el sitio`, bar );
+	}
+	const trap = await ask( { action: 'settings', template_id: id, settings: { vertical_position: 'center' } } );
+	expect( ! trap.tarjeta && /cómo cerrarla/.test( trap.resultado?.detalle || '' ), 'en medio y sin cómo cerrarla, no', trap.resultado );
+	await set( {}, {}, { open_selector: '.abre', overlay: true, close_button: true, vertical_position: 'center', width: 420 } );
 	const link = await yes( await ask( { action: 'add', post_id: P.inicio, widget_type: 'button', settings: { text: 'Aviso', _element_id: 'abre', __dynamic__: { link: { name: 'popup', settings: { action: 'open', popup: String( id ) } } } }, place: { at: 'end' } }, { name: 'digitalisimo-ia-page-widgets' } ) );
 	await yes( await ask( { post_id: P.inicio }, { name: 'digitalisimo-publish-document' } ) );
 	expect( link.resultado?.estado === 'ok', 'enlace puesto', link );
@@ -484,6 +504,12 @@ part( 'tienda', async () => {
 	await round( 'encender la ficha de producto', { action: 'turn_on', template_id: ficha }, { ack: true, card: [ /todas las fichas de producto/ ], public: async ( when ) => { await shows( PRODUCT, 'PLANTILLA DE FICHA', when === 'hecho', `ficha, ${ when }` ); await shows( SHOP, 'PLANTILLA DE FICHA', false, `ficha, ${ when }` ); await shows( NEWS, 'PLANTILLA DE FICHA', false, `ficha, ${ when }` ); } } );
 	const lista = await make( 'product-archive', 'Catálogo', 'PLANTILLA DE CATALOGO', [ 'include/product_archive' ] );
 	await round( 'encender el catálogo', { action: 'turn_on', template_id: lista }, { card: [ /los listados de productos/ ], public: async ( when ) => { await shows( SHOP, 'PLANTILLA DE CATALOGO', when === 'hecho', `catálogo, ${ when }` ); await shows( PRODUCT, 'PLANTILLA DE CATALOGO', false, `catálogo, ${ when }` ); await shows( CAT, 'PLANTILLA DE CATALOGO', false, `catálogo, ${ when }` ); } } );
+	// La búsqueda de productos es de la tienda, no de «los resultados de búsqueda»: lo dice la tarjeta y así lo hace el constructor.
+	const FIND = '?s=a', FINDP = '?s=a&post_type=product';
+	await yes( await ask( { action: 'turn_on', template_id: lista } ) );
+	const busca = await make( 'archive', 'Buscador', 'PLANTILLA DE BUSQUEDA', [ 'include/archive/search' ] );
+	await round( 'encender el buscador', { action: 'turn_on', template_id: busca }, { card: [ /la búsqueda de productos no entra ahí/ ], public: async ( when ) => { await shows( FIND, 'PLANTILLA DE BUSQUEDA', when === 'hecho', `búsqueda, ${ when }` ); await shows( FINDP, 'PLANTILLA DE BUSQUEDA', false, `búsqueda de productos, ${ when }` ); await shows( FINDP, 'PLANTILLA DE CATALOGO', true, `búsqueda de productos, ${ when }` ); } } );
+	await yes( await ask( { action: 'turn_off', template_id: lista } ) );
 	await yes( await ask( { action: 'conditions', template_id: P.campana, conditions: [ 'include/woocommerce' ] } ) );
 	await round( 'una cabecera sólo para la tienda', { action: 'turn_on', template_id: P.campana }, { card: [ /toda la tienda/ ], public: async ( when ) => { for ( const where of [ PRODUCT, SHOP ] ) { await shows( where, 'CABECERA CAMPANA', when === 'hecho', `tienda, ${ when }` ); } await shows( CONTACT, 'CABECERA CAMPANA', false, `tienda, ${ when }` ); } } );
 } );

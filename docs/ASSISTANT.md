@@ -1687,16 +1687,16 @@ poner ni configurar. Diseño (esta sección se escribió antes de programar; lo 
   - **Más claves**: `token`, `…_token`, `consumer_key` y `webhook_endpoint`, también con número al final, y las que van en el
     ajuste `wp` de un widget de WordPress.
 - **Sin corregir**:
-  - Sin permiso de HTML libre, un texto de otra pieza puede quedar escrito de otra forma que se ve igual, y sólo se avisa.
-    Y si en la página hay una dirección con «&» en cualquier pieza, esa persona no puede cambiarla desde aquí.
+  - (Corregido el 2026-12-31: sin permiso de HTML libre, lo que el cambio no toca queda byte por byte; ver «Los pendientes
+    menores».) Poner, duplicar o cambiar un enlace que lleve «&» sigue sin poder desde ahí: es un dato nuevo y se sanea.
   - El editor del constructor tampoco enseña lo confirmado si después cambió el título o la contraseña (ya era así): se
     publica con `publish-document` o desde el Asistente.
   - (Corregido el 2026-12-30: guardar la página, desde el editor o con `update-page-settings`, ya no borra lo confirmado sin
     publicar; ver «El diseño general».)
   - Un texto entre corchetes con un signo igual («[Promo 2x1 = gratis]») pide casilla de más, y uno sin registrar con
     guiones («[no-registrado]») no la pide.
-  - Una clave quitada no vuelve al deshacer; una con otro nombre (`api_key_custom`) no se reconoce; y la dirección nueva de un
-    webhook sale entera en la tarjeta, para que la persona vea a dónde irán los datos.
+  - Una clave quitada no vuelve al deshacer; una con otro nombre (`api_key_custom`) no se reconoce. De la dirección nueva de un
+    webhook la tarjeta dice sólo el servidor: lo demás es su clave.
 
 - **Sin tocar Elements**: todo está en IA Tools (`class-digitalisimo-ai-page-widgets.php` y
   `class-digitalisimo-ai-widget-schema.php`); el núcleo vendorizado se usa por sus funciones públicas.
@@ -1717,14 +1717,14 @@ agregar, deshacer idéntico, un ajuste de cada tipo de control, duplicar, mover,
 | Dejan un aviso de PHP con la depuración encendida | 2 |
 
 Esos dos (`author-box` y su heredado leían `author_avatar.id` sin comprobar que existiera) se corrigieron el 2026-12-30 en
-`modules/theme-elements/widgets/author-box.php`. Además, `digitalisimo-post-content` y
-`digitalisimo-woo-product-content` en una página corriente salen vacíos y la herramienta no lo avisa. Los avisos de estilos
+`modules/theme-elements/widgets/author-box.php`. Los widgets del contenido de la página (`…post-content`,
+`…product-content`) en una página corriente salen vacíos, porque esa página es ella misma: la tarjeta lo avisa. Los avisos de estilos
 repetidos de los heredados eran una sola causa y se corrigieron en DIGITALÍSIMO Migración (`Legacy_Adapter::all_names()`),
 también en la página pública. De los que el editor ofrece en su panel pasan 247 de 252. Los 527 se barrieron
 el 29; los 43 cuyas listas venían sin `_id`, los 7 con avisos de PHP y los 5 que no se vieron, se repitieron el 30 con
 el código final. No se barrió otra estructura (secciones y columnas) ni una red de sitios.
 
-Pruebas: `tests/ia-assistant-widgets-pagina.php` (W1–W36, con un constructor simulado en
+Pruebas: `tests/ia-assistant-widgets-pagina.php` (W1–W40, con un constructor simulado en
 `tests/ia-assistant-agent/elementor-widgets.php`; el nombre `ia-assistant-widgets.php` ya era de las barras laterales
 del tema) y, con WordPress, el constructor y WooCommerce de verdad, `tests/playground/ia-page-widgets.sh`.
 
@@ -1845,7 +1845,8 @@ pedido, `estilo`, para que el texto fijo de cada petición no crezca:
   cosa por cada lugar, y en cada uno algo parecido que no debe contar (D16). Varias cosas se cuentan en una pasada (el resumen).
   Nunca se afirma que nadie lo usa: «no encontré ninguna página que lo use»; y si se detuvo en el tope (`MAX`, filtro
   `digitalisimo_ai_design_uses_max`), se dice. La tarjeta de una variable dice el valor nuevo.
-- *CSS que no parece CSS*: el nombre de una letra admite letras, números, espacios, comas, puntos y guiones; un texto que su control mete
+- *CSS que no parece CSS*: el nombre de una letra admite letras, números, espacios, comas, puntos y guiones (con otro signo, sólo el de una
+  fuente que ya esté en el sitio); un texto que su control mete
   en una regla, y los selectores del diseño general, no llevan llaves, punto y coma, «<» ni barras invertidas.
 - *Conjuntos de íconos*: el CSS se lee entero, regla por regla (`css_problem()`), y sólo puede declarar su propia fuente y pintar clases con
   su prefijo; una barra invertida, sólo en `content`.
@@ -1856,13 +1857,8 @@ pedido, `estilo`, para que el texto fijo de cada petición no crezca:
   página ya la tiene puesta, aunque no la haya publicado.
 - Un cambio de código que se cortó a la mitad conserva su copia y se puede deshacer; la tarjeta lo dice.
 
-**Pendientes para la siguiente versión** (de la segunda revisión; ninguno pierde datos):
-
-- Nombres de fuentes con «&», apóstrofo, paréntesis, «+», «/» o acentos combinados (hindi): hoy se rechazan.
-- `page_title_selector` con «>»: lo admite `IN_CSS` y lo rechaza después el esquema (`Widget_Schema::value()`); tampoco pasan `:not()` ni
-  `[class*=…]`.
-- Mensajes más claros para un conjunto de IcoMoon con selector `i`, y para uno de Fontello con sufijo o sin nombre.
-- Sin probar: una red multisitio de verdad (se simula la falta de `unfiltered_html`), MySQL y las tarjetas en un navegador.
+**Sin probar**: una red multisitio de verdad (se simula la falta de `unfiltered_html`), MySQL y las tarjetas en un navegador. Lo que
+quedó pendiente de la segunda revisión se corrigió el 2026-12-31 («Los pendientes menores»).
 
 **Queda fuera, y por qué**:
 
@@ -1875,7 +1871,7 @@ pedido, `estilo`, para que el texto fijo de cada petición no crezca:
 - Los contenedores del editor nuevo (`e-flexbox`, `e-div-block`) siguen por `build-composition` y `manage-elements`.
 - Guardar un contenedor con lo suyo como plantilla (sólo un widget puede ser global): mitad A.
 
-Pruebas: `tests/ia-assistant-contenedores.php` (K1–K10) y `tests/ia-assistant-diseno.php` (D1–D18), sin WordPress y validando el
+Pruebas: `tests/ia-assistant-contenedores.php` (K1–K10) y `tests/ia-assistant-diseno.php` (D1–D22), sin WordPress y validando el
 esquema como WordPress; y, con WordPress y el constructor de verdad, por el chat completo, por el MCP y viendo la página pública,
 `tests/playground/ia-elements-diseno.sh`.
 
@@ -2294,20 +2290,54 @@ cuenta). La papelera no se vacía desde aquí.
 - El logo se reconoce por el widget del logo (si el sitio tiene uno) o por cualquier imagen o SVG con su foto en la cabecera.
 - Que una ventana se pueda cerrar se mira por sus ajustes y sus piezas; un CSS propio que esconda el botón no se detecta. Y al
   revés: una legítima que sólo se cierra con la pieza de un complemento ajeno, o con un código corto, se niega hasta que
-  tenga su botón o se cierre sola. Encenderla así se puede en el editor.
+  tenga su botón o se cierre sola. Encenderla así se puede en el editor. Una barra de aviso se admite sin cierre si va pegada
+  arriba o abajo, sin fondo oscuro y es baja; su alto se estima por sus piezas y sus medidas, y ante la duda se niega.
 - El saneado simulado compara letra por letra: unos ajustes con HTML cuyos atributos no estén por orden alfabético (WordPress
   7.2 los ordena) se le niegan a quien no tiene HTML libre, aunque no se perdería nada. Se niega de más, nunca de menos.
-- La búsqueda de productos se cuenta como lugar propio (`product_archive/product_search`): «los resultados de búsqueda»
-  (`archive/search`) también se cumple ahí en el constructor, y la tarjeta no lo dice.
+- La búsqueda de productos es de la tienda (`product_archive`), no de «los resultados de búsqueda» (`archive/search`): el
+  constructor la aparta en cuanto hay página de la tienda. La tarjeta lo dice; sin esa página no se dice nada.
 - Lo que abre una ventana con `open_selector` no se busca: al apagarla, la tarjeta no dice qué botones con esa clase dejan
   de abrirla.
-- En un listado con plantillas alternas (`alternate_templates`) se dice que la usa, no en qué posición, ni si las alternas
-  están apagadas en ese listado.
+- En un listado con plantillas alternas (`alternate_templates`) se dice que la usa, no en qué posición. El código que lleven
+  cuenta para la casilla sólo si las alternas están encendidas en ese listado.
 - El editor del constructor no usa nuestro candado: se vuelve a leer justo antes de escribir, pero no se bloquea.
 
-Pruebas: `tests/ia-assistant-plantillas.php` (T1–T26, con el Theme Builder simulado en
+Pruebas: `tests/ia-assistant-plantillas.php` (T1–T30, con el Theme Builder simulado en
 `tests/ia-assistant-agent/elementor-plantillas.php`) y, con WordPress, el constructor y el tema de verdad, por el chat
 completo y mirando la página pública, `tests/playground/ia-site-templates.sh`; las ventanas emergentes, en Chrome.
+
+## Los pendientes menores (2026-12-31)
+
+Lo que las revisiones dejaron anotado sin que perdiera datos, cerrado en una sola rama. Lo que conviene saber para no volver a caer:
+
+- **Sin HTML libre, lo ajeno queda byte por byte** (`Change_Tool::keeping()`). El constructor limpia el diseño entero al guardarlo, dos
+  veces, y otra vez al publicar. La limpieza no se quita ni se eleva ningún permiso: corre igual y, después, a cada texto que el
+  cambio NO toca se le regresa el que la base tiene ahora en esa misma pieza, del mismo tipo y en ese mismo ajuste (en una lista,
+  por su `_id`). Lo que se guarda es siempre o lo saneado o lo que ya estaba ahí. Una pieza nueva, copiada o traída (también con
+  `save_global`, `unlink`, `restore` o al deshacer) se sanea y, si perdería algo, se niega antes. `publish-document` compara contra
+  la página publicada y se niega si lo pendiente trae algo que ella no tiene. Lo usan `page-widgets`, `site-templates` (insertar) y
+  `dynamic-list`, que antes dañaba las demás piezas sin decirlo. `manage-elements`, `build-composition` y el editor siguen
+  limpiando la página entera: son del constructor.
+- **`dynamic-list` y un complemento que falla al guardar**: se lee qué quedó (`after_crash()`): nada (422, con el motivo), sí quedó (se
+  dice, con qué falló después) o no se sabe (500, con la copia guardada).
+- **Ventanas**: `Popup_Rules::way_out()` sigue las plantillas y widgets globales enlazados que estén encendidos, y `is_bar()` reconoce la
+  barra de aviso. A una sin cierre y encendida se le pueden quitar lugares (`Template_Places::within()`), no agregar; ni subirle las
+  veces, alargar sus fechas o abrirla a más dispositivos (`is_looser()`; lo que no se sabe comparar, se niega).
+- **Selectores**: `open_selector` admite texto entre comillas y signos escapados; los del diseño general se leen pieza por pieza
+  (`Widget_Schema::is_css_selector()`), porque van tal cual en el CSS de todo el sitio.
+- **Quién lo usa**: una fuente cuenta por su nombre entero («Sans» no es «Open Sans») y un conjunto de íconos por los nombres de
+  sus íconos, no por su prefijo. Una página de más de 200 KB no viene en la tanda: se lee sola (filtro `digitalisimo_ai_design_uses_heavy`).
+- **Nombres de fuentes** con «&», apóstrofo, paréntesis, «+», «/» o acentos combinados: van siempre entre comillas dobles y nunca llevan
+  una, ni barra invertida, llaves o punto y coma. El constructor escribe el nombre en su `@font-face` como si fuera un título («&#038;»),
+  así que `save_font()` lo corrige; si alguien vuelve a guardar esa fuente en su pantalla, el constructor lo escribe mal otra vez.
+- **Contenido**: «sin usar» vuelve a comprobar cada archivo antes de nombrarlo si la lista no se armó en esa misma petición; una
+  página con sólo un video, una imagen o un dibujo no está «SIN contenido»; deshacer algo que regresa código lo dice, con casilla y
+  segundo paso (`Sealed_Tool::returned()`); un correo entre «<» y «>» no es código; y el registro ocupado se espera 12 segundos por
+  petición, no por escritura.
+- **«cuenta N»**: si otra persona se llama justo así, todas las herramientas preguntan.
+
+Sin hacer, y por qué: que quien no tiene HTML libre ponga un enlace NUEVO con «&» (habría que dejar pasar un dato sin sanear); corregir
+el nombre de la fuente en el propio constructor (es de Elements, no de IA Tools).
 
 ## Pendiente
 

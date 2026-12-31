@@ -231,6 +231,12 @@ if ( modes.includes( 'kit' ) ) {
 		const r = await ask( DESIGN, { action: 'set', settings } );
 		expect( ! r.tarjeta && re.test( JSON.stringify( r.resultado ) ) && same( await state(), was ), `${ what }: se rechaza antes de la tarjeta, diciendo por dónde`, said( r ) );
 	}
+	for ( const page_title_selector of [ '.page > h1.entry-title', 'h1:not(.x)', '[class*="entry-title"]' ] ) {
+		await round( `el selector del título «${ page_title_selector }»`, DESIGN, { action: 'set', settings: { page_title_selector } }, { done: ( n ) => JSON.stringify( kitOf( n ) ).includes( JSON.stringify( page_title_selector ).slice( 1, -1 ) ) || kitOf( n ).includes( page_title_selector ), after: async () => {
+			const page = await css( made.url );
+			expect( page.text.replace( /\s+/g, '' ).includes( `${ page_title_selector.replace( /\s+/g, '' ) }{display:var(--page-title-display)` ), 'sale entero en el CSS del sitio', ( page.text.match( /[^}]*\{display:\s*var\(--page-title-display\)/ ) || [] )[ 0 ] );
+		} } );
+	}
 	const step = await mcp( 'digitalisimo-ia/builder-design', { action: 'set', settings: { custom_css: 'a{color:red}' } } );
 	expect( step.ok?.needs_confirmation && step.ok.confirm_code && ! /a\{color:red\}/.test( ( await state() ).kit ), 'por el MCP, el CSS va en dos pasos', step.ok || step.error );
 	const twice = await mcp( 'digitalisimo-ia/builder-design', { action: 'set', settings: { custom_css: 'a{color:red}' }, confirm_code: step.ok?.confirm_code } );
@@ -348,6 +354,16 @@ if ( modes.includes( 'archivos' ) ) {
 		await round( 'quitarle un grosor', ASSETS, { action: 'update_font', id, drop: [ '700' ] }, { ack: true, text: /quito negrita/, done: ( s ) => ! /Marca-Bold/.test( JSON.stringify( s.piezas ) ) } );
 		await round( 'quitarla', ASSETS, { action: 'remove', id }, { done: ( s ) => ! s.piezas.some( ( p ) => p[ 0 ] === id ) } );
 	} } );
+	// Un nombre con signos se llama igual en su @font-face y donde se usa (el constructor lo escribía como un título).
+	for ( const family of [ "L'Encre & Co (Negra)", 'A+B/C', 'हिन्दी लिपि' ] ) {
+		await round( `agregar «${ family }»`, ASSETS, { action: 'add_font', family, files: [ { file: f.woff, weight: 400 } ] }, { done: ( n ) => n.piezas.some( ( p ) => p[ 3 ] === family && p[ 2 ] === 'publish' ), after: async () => {
+			const use = await answer( await ask( DESIGN, { action: 'set', settings: { system_typography: [ { _id: 'primary', typography_font_family: family } ] } } ) );
+			const page = await css( made.url );
+			const face = [ `font-family: "${ family }";`, `font-family: '${ family }';` ].some( ( x ) => page.text.includes( x ) );
+			expect( use.resultado?.estado === 'ok' && face && page.text.includes( `-font-family: "${ family }"` ) || page.text.includes( `-font-family:"${ family }"` ), `«${ family }» sale igual en su @font-face y en el diseño general`, [ use.resultado, ( page.text.match( /font-family:[^;}]*[;}]/g ) || [] ).slice( 0, 12 ) ] );
+			await answer( await ask( DESIGN, { action: 'undo', change_id: use.resultado?.datos?.change_id || '' } ) );
+		} } );
+	}
 	await round( 'agregar un conjunto de íconos', ASSETS, { action: 'add_icons', file: f.iconos }, { text: /3 íconos/, done: ( n ) => n.piezas.some( ( p ) => p[ 1 ] === 'elementor_icons' && p[ 2 ] === 'publish' ), after: async ( n, yes ) => {
 		const got = await mcp( 'digitalisimo-ia/builder-assets', { action: 'get', id: yes.resultado.datos.id } );
 		expect( got.ok?.como_se_usa?.value === 'ferre-martillo' && got.ok.library === 'ferreteria', 'dice cómo se usa cada uno', got.ok || got.error );
