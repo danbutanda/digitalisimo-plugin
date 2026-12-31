@@ -280,8 +280,25 @@ if ( modes.includes( 'chat' ) ) {
 	expect( asked.tarjeta?.ack && asked.rastro === 0 && asked.editor === null && asked.php.length === 0, 'un código corto pide casilla, no corre antes del sí y el modo del editor queda como estaba', [ asked.tarjeta, asked.rastro, asked.editor, asked.php ] );
 	asked = await ask( post, { action: 'configure', post_id: post, element_id: 'cha0001', settings: { __dynamic__: { title: { name: 'shortcode', settings: { shortcode: '[digi_pw_rastro]' } } } } } );
 	expect( asked.tarjeta?.ack && asked.rastro === 0, 'y una etiqueta dinámica que lo lleva, igual', [ asked.tarjeta, asked.rastro ] );
-	asked = await ask( post, cases.configurar[ 0 ], PW, { como: 1 } );
-	expect( ! asked.tarjeta && /HTML libre/.test( asked.resultado?.detalle || '' ) && same( asked.publica, start ), 'sin permiso de HTML libre no se cambia una página que perdería el código de otra pieza', asked.resultado || asked );
+	// Sin permiso de HTML libre, en una página con el código de otra persona: se hace, se publica y se deshace, y lo de al lado queda idéntico.
+	const free0 = await api( '/chat', { paso: 'pagina' } );
+	await sleep( 1500 );
+	const hisIn = ( input ) => ( { ...input, post_id: free0.post } );
+	const others = ( tree ) => flat( tree ).filter( ( el ) => el.elType === 'widget' && el.id !== 'cha0001' );
+	asked = await ask( free0.post, hisIn( cases.configurar[ 0 ] ), PW, { como: 1 } );
+	const his = await answer( free0.post, asked, 'approve', { como: 1 } );
+	expect( his.resultado?.estado === 'ok' && find( his.arbol, 'cha0001' ).settings.title === 'Adiós' && same( others( his.arbol ), others( free0.arbol ) ), 'sin permiso de HTML libre se cambia un título y el código de otra pieza queda idéntico', his.resultado || asked );
+	const hisBack = await answer( free0.post, await ask( free0.post, { action: 'undo', change_id: his.resultado?.datos?.change_id || '' }, PW, { como: 1 } ), 'approve', { como: 1 } );
+	expect( hisBack.resultado?.estado === 'ok' && same( hisBack.arbol, free0.arbol ), 'y deshacer lo deja idéntico', hisBack.resultado || hisBack );
+	await answer( free0.post, await ask( free0.post, hisIn( cases.configurar[ 0 ] ), PW, { como: 1 } ), 'approve', { como: 1 } );
+	const hisLive = await mcp( free0.post, 'elementor/publish-document', { post_id: free0.post }, { como: 1 } );
+	expect( ! hisLive.error && find( hisLive.publica, 'cha0001' ).settings.title === 'Adiós' && same( others( hisLive.publica ), others( free0.publica ) ), 'y publicarlo tampoco le quita nada a la página', hisLive.error || hisLive.ok );
+	const hisNo = [];
+	for ( const input of [ { action: 'add', post_id: free0.post, widget_type: 'html', settings: { html: '<script>x()</script>' } }, { action: 'duplicate', post_id: free0.post, element_id: 'chh0001' }, { action: 'configure', post_id: free0.post, element_id: 'chh0001', settings: { html: '<script>otro()</script>' } } ] ) {
+		const got = await mcp( free0.post, 'digitalisimo-ia/page-widgets', input, { como: 1 } );
+		hisNo.push( /HTML libre/.test( got.error || '' ) && same( got.arbol, hisLive.arbol ) );
+	}
+	expect( hisNo.every( Boolean ), 'poner, copiar o cambiar código sigue sin poder', hisNo );
 	asked = await ask( post, cases.configurar[ 0 ] );
 	let yes = await answer( post, asked, 'approve', { falla: 1 } );
 	expect( yes.resultado?.estado === 'ok' && /sí quedó guardado/.test( yes.resultado.detalle ) && find( yes.arbol, 'cha0001' ).settings.title === 'Adiós', 'si otro complemento falla después de guardar, se dice que sí quedó', yes.resultado );
@@ -354,21 +371,22 @@ if ( modes.includes( 'chat' ) ) {
 		console.log( `  ${ modo === 'mismo' ? 'mismo segundo' : 'cruce de segundo' }: ${ runs.length - lost.length } de ${ runs.length } conservan lo de B` );
 		expect( ! lost.length, `dos personas a la vez (${ modo }): lo que publicó la otra no se pierde`, lost[ 0 ] );
 	}
-	// Alguien sin HTML libre cambia un título: lo de al lado se ve igual o queda byte por byte; si no, no se guarda.
+	// Alguien sin HTML libre cambia un título: lo de al lado queda byte por byte, también al publicarlo.
 	const next = {
-		'un título con «<» y «&»': [ 'heading', { title: 'Precio < 100 & más' }, true ],
-		'un texto con enlace': [ 'text-editor', { editor: '<p>Mira <a target="_blank" href="https://a.test/?a=1&b=2">aquí</a> & más</p>' }, true ],
-		'un webhook con «&»': [ 'form', { form_name: 'C', webhooks: 'https://h.example.com/?a=1&b=2' }, false ],
-		'una redirección con «&»': [ 'form', { form_name: 'C', redirect_to: 'https://a.test/?x=1&y=2' }, false ],
-		'un asunto y un remitente con «&»': [ 'form', { form_name: 'C', email_subject: 'Ventas & Servicio', email_from_name: 'A & B' }, false ],
-		'un campo oculto con «&»': [ 'form', { form_name: 'C', form_fields: [ { _id: 'h1', custom_id: 'origen', field_type: 'hidden', field_value: 'a&b' } ] }, false ],
-		'un mapa con «&»': [ 'google_maps', { address: 'Juárez & Hidalgo' }, false ],
-		'un video con «&t=»': [ 'video', { youtube_url: 'https://www.youtube.com/watch?v=abc&t=3' }, false ],
-		'un código corto dentro de un texto': [ 'text-editor', { editor: '<p>[digi_pw_rastro a="b&c"]</p>' }, false ],
+		'un título con «<» y «&»': [ 'heading', { title: 'Precio < 100 & más' } ],
+		'un texto con enlace': [ 'text-editor', { editor: '<p>Mira <a target="_blank" href="https://a.test/?a=1&b=2">aquí</a> & más</p>' } ],
+		'un webhook con «&»': [ 'form', { form_name: 'C', webhooks: 'https://h.example.com/?a=1&b=2' } ],
+		'una redirección con «&»': [ 'form', { form_name: 'C', redirect_to: 'https://a.test/?x=1&y=2' } ],
+		'un asunto y un remitente con «&»': [ 'form', { form_name: 'C', email_subject: 'Ventas & Servicio', email_from_name: 'A & B' } ],
+		'un campo oculto con «&»': [ 'form', { form_name: 'C', form_fields: [ { _id: 'h1', custom_id: 'origen', field_type: 'hidden', field_value: 'a&b' } ] } ],
+		'un mapa con «&»': [ 'google_maps', { address: 'Juárez & Hidalgo' } ],
+		'un video con «&t=»': [ 'video', { youtube_url: 'https://www.youtube.com/watch?v=abc&t=3' } ],
+		'un código corto dentro de un texto': [ 'text-editor', { editor: '<p>[digi_pw_rastro a="b&c"]</p>' } ],
+		'el mapa y el programa de otra persona': [ 'html', { html: '<script>mapa( 1 && 2 );</script><iframe src="https://m.test/?a=1&b=2"></iframe>' } ],
 	};
-	for ( const [ what, [ tipo, ajustes, does ] ] of Object.entries( next ) ) {
+	for ( const [ what, [ tipo, ajustes ] ] of Object.entries( next ) ) {
 		const got = await api( '/chat', { paso: 'vecina', como: 1, tipo, ajustes } );
-		expect( got.hecho === does && ( does || ( got.identica && /HTML libre/.test( got.dice ) ) ), `sin HTML libre, junto a ${ what }: ${ does ? 'se hace' : 'no se guarda, y se dice' }`, got );
+		expect( got.hecho && got.identica && got.publicada, `sin HTML libre, junto a ${ what }: se hace y se publica, y eso queda idéntico`, got );
 	}
 	const drawn = { casos: 0, claves: {}, distintos: [], no_salen: 0 };
 	for ( let desde = 0, part = { vistos: 1 }; part.vistos; desde += 40 ) {

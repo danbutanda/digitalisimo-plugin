@@ -127,6 +127,8 @@ namespace Elementor\Core\Utils\Document {
 			if ( ! empty( $GLOBALS['fail_save'] ) ) {
 				return new \WP_Error( 'elementor_save_failed', 'No se pudo.' );
 			}
+			$crash  = (string) ( $GLOBALS['crash_save'] ?? '' ); // Otro complemento revienta: antes de escribir, después o con algo de más.
+			if ( 'antes' === $crash ) throw new \RuntimeException( 'otro complemento falló' );
 			$main   = $document->get_main_id();
 			$target = new \Elementor\Fake_Doc( $main, $main );
 			if ( $preserve_live_status && in_array( $GLOBALS['posts'][ $main ]->post_status, array( 'publish', 'private' ), true ) ) {
@@ -136,7 +138,8 @@ namespace Elementor\Core\Utils\Document {
 				}
 				$target = new \Elementor\Fake_Doc( $GLOBALS['autosaves'][ $main ][ $user ], $main );
 			}
-			$target->save( array( 'elements' => $elements ) );
+			$target->save( array( 'elements' => 'medias' === $crash ? array_merge( $elements, array( array( 'id' => 'raro001', 'elType' => 'container', 'settings' => array(), 'elements' => array() ) ) ) : $elements ) );
+			if ( '' !== $crash ) throw new \RuntimeException( 'otro complemento falló' );
 			return $target;
 		}
 	}
@@ -2009,6 +2012,22 @@ namespace {
 	check( is_wp_error( $u ) && false !== strpos( $u->get_error_message(), 'No existe el parámetro «change»' ) && false !== strpos( $u->get_error_message(), 'change_id' ) && is_wp_error( $u2 ) && is_wp_error( $u3 ) && false !== strpos( $u3->get_error_message(), 'es de otra página' ) && is_wp_error( $CLASS::permission( array( 'action' => 'undo', 'change' => 'x' ) ) ) && l_staged( $portada ) === $t, 'L20: undo con una clave mal nombrada, con una de otra acción o con otra página no deshace nada y dice lo que vale: ' . ( is_wp_error( $u ) ? $u->get_error_message() : 'DESHIZO' ) );
 	$u   = $mcp( array( 'action' => 'undo', 'change_id' => $r0['change_id'], 'term' => '' ) );
 	check( ! is_wp_error( $u ) && array() === l_staged( $portada ), 'L20: y bien escrito (con el post_id de su página y claves vacías de sobra) deshace: ' . ( is_wp_error( $u ) ? $u->get_error_message() : 'ok' ) );
+
+	/* L23: otro complemento que revienta al guardar. Se dice qué quedó, leído de la base; nunca una excepción sin motivo. */
+	l_reset( $portada, array() );
+	$err = function ( $r ) { return is_wp_error( $r ) ? $r->get_error_message() : ''; };
+	$GLOBALS['crash_save'] = 'antes';
+	$r = $mcp( array( 'action' => 'add', 'term' => 'Repostería' ) );
+	check( is_wp_error( $r ) && 422 === ( $r->get_error_data()['status'] ?? 0 ) && false !== strpos( $err( $r ), 'otro complemento falló' ) && false !== strpos( $err( $r ), 'como estaba' ) && array() === l_staged( $portada ), 'L23: si falla antes de escribir, no quedó nada y se dice por qué: ' . $err( $r ) );
+	$GLOBALS['crash_save'] = 'despues';
+	$r = $mcp( array( 'action' => 'add', 'term' => 'Repostería' ) );
+	check( ! is_wp_error( $r ) && ! empty( $r['change_id'] ) && false !== strpos( $r['nota'], 'sí quedó guardado' ) && false !== strpos( $r['nota'], 'otro complemento falló' ) && 1 === count( l_staged( $portada ) ), 'L23: si falla cuando ya quedó, se dice que sí quedó y qué falló: ' . $err( $r ) );
+	$u = $mcp( array( 'action' => 'undo', 'change_id' => $r['change_id'] ?? '' ) );
+	check( ! is_wp_error( $u ) && array() === l_staged( $portada ) && false !== strpos( $u['nota'], 'sí quedó guardado' ), 'L23: y se deshace aunque ese complemento siga fallando: ' . $err( $u ) );
+	$GLOBALS['crash_save'] = 'medias';
+	$r = $mcp( array( 'action' => 'add', 'term' => 'Repostería' ) );
+	check( is_wp_error( $r ) && 500 === ( $r->get_error_data()['status'] ?? 0 ) && false !== strpos( $err( $r ), 'revísala' ), 'L23: si no se sabe cómo quedó, no se da por hecho ni por no hecho: ' . $err( $r ) );
+	unset( $GLOBALS['crash_save'] );
 	l_kit( $FACTORY );
 	l_reset( $portada, $tree );
 

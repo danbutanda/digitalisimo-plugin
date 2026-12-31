@@ -1168,6 +1168,9 @@ function digi_pw_chat( WP_REST_Request $r ) {
 		$res = wp_get_ability( 'digitalisimo-ia/page-widgets' )->execute( array( 'action' => 'configure', 'post_id' => $post, 'element_id' => 'cha0001', 'settings' => array( 'title' => 'Otro' ) ) );
 		$doc = \Elementor\Plugin::$instance->documents->get_doc_or_auto_save( $post, $who );
 		$out = array( 'hecho' => ! is_wp_error( $res ), 'dice' => is_wp_error( $res ) ? $res->get_error_message() : implode( ' ', (array) ( $res['avisos'] ?? array() ) ), 'identica' => digi_pw_find( $doc->get_elements_data(), 'chv0001' )['settings'] === $was );
+		$pub = wp_get_ability( 'elementor/publish-document' )->execute( array( 'post_id' => $post ) );
+		$now = json_decode( (string) get_post_meta( $post, '_elementor_data', true ), true );
+		$out['publicada'] = ! is_wp_error( $pub ) && 'Otro' === ( digi_pw_find( $now, 'cha0001' )['settings']['title'] ?? '' ) && digi_pw_find( $now, 'chv0001' )['settings'] === $was;
 	} elseif ( 'mensaje' === $step || 'respuesta' === $step ) {
 		$call = (array) $r->get_param( 'llamada' );
 		$GLOBALS['digi_pw_guion'] = 'mensaje' === $step ? array( array( 'text' => 'Va.', 'calls' => array( array( 'id' => 'toolu_' . wp_generate_password( 8, false ), 'name' => (string) $call['name'], 'input' => (array) $call['input'] ) ) ), 'Listo.' ) : array( 'Listo.' );

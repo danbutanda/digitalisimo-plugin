@@ -1730,6 +1730,11 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			$dry = '' !== self::unpaintable( array( 'elements' => array() ) + $node ) ? '' : self::dry_render( array( 'elements' => array() ) + $node, $post->ID );
 			return is_wp_error( $dry ) ? $dry : '';
 		}
+		// Pinta la página donde está, y en una página corriente ésa es ella misma: el constructor lo corta y no sale nada. De
+		// prueba sí saldría (aquí no hay página alrededor), así que se dice sin pintarla.
+		if ( preg_match( self::PAGE_CONTENT, (string) ( $node['widgetType'] ?? '' ) ) && 'elementor_library' !== (string) ( $post->post_type ?? '' ) ) {
+			return 'En una página corriente sale vacío: muestra el contenido de la página donde está, y aquí esa página es ella misma. Sirve en una plantilla de entradas, de páginas o de productos.';
+		}
 		$cannot = self::unpaintable( $node );
 		if ( '' !== $cannot ) {
 			return $cannot;
@@ -1744,6 +1749,9 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		}
 		return $dry;
 	}
+
+	/** Los que muestran el contenido de la página (o del producto) donde se ven. */
+	const PAGE_CONTENT = '/(^|-)(post|product)-content$/';
 
 	/** Widgets que al pintarse piden algo a otro servidor (o guardan en la página lo que ése contestó). */
 	const REMOTE = '/(^|[-_])(rss|feed|video|audio|youtube|vimeo|soundcloud|spotify|instagram|facebook|twitter|tiktok|flickr|pinterest|reviews?|weather|openweathermap|crypto|currency|mailchimp|embed|oembed|api|webhook)([-_]|$)/i';
@@ -3624,7 +3632,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		}
 		$list = self::list_diff( $plan, $key );
 		if ( null === $list ) {
-			$new = self::value_words( $plan['settings'][ $key ], Digitalisimo_AI_Widget_Schema::is_secret( $key, $plan['controls'][ $key ] ?? null ), $long ? 1200 : 60 );
+			$new = self::new_words( $key, $plan['settings'][ $key ], $plan['controls'][ $key ] ?? null, $long ? 1200 : 60 );
 			$had = is_string( $plan['before'][ $key ] ?? null ) ? strlen( $plan['before'][ $key ] ) : 0;
 			$has = is_string( $plan['settings'][ $key ] ) ? strlen( $plan['settings'][ $key ] ) : $had;
 			if ( $had > 600 && $has < $had ) {
@@ -3664,6 +3672,12 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			return Digitalisimo_AI_Users::shown_text( $value );
 		}
 		return Digitalisimo_AI_Widget_Schema::seen( $key, $value, $control );
+	}
+
+	/** Un valor nuevo en la tarjeta: de un webhook, a qué servidor van los datos; lo demás de su dirección es una clave. */
+	private static function new_words( $key, $value, $control = null, $max = 60 ) {
+		$host = Digitalisimo_AI_Widget_Schema::webhook_host( $key, $value, $control );
+		return '' !== $host ? '«' . self::clip( $host, 120 ) . '/…» (el resto de la dirección lleva su clave: no se muestra)' : self::value_words( $value, Digitalisimo_AI_Widget_Schema::is_secret( $key, $control ), $max );
 	}
 
 	/** Lo que un dato pierde: los correos o las acciones que ya no están. */
@@ -3741,7 +3755,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 					continue;
 				}
 				$f      = (string) $f;
-				$diff[] = '__dynamic__' === $f ? 'dato automático: ' . implode( ', ', array_map( function ( $t ) { return self::tag_words( $t ); }, (array) ( $row[0][ $f ] ?? array() ) ) ) : self::field_label( $fields, $f ) . ': ' . self::value_words( $row[0][ $f ] ?? '', Digitalisimo_AI_Widget_Schema::is_secret( $f, $fields[ $f ] ?? null ) );
+				$diff[] = '__dynamic__' === $f ? 'dato automático: ' . implode( ', ', array_map( function ( $t ) { return self::tag_words( $t ); }, (array) ( $row[0][ $f ] ?? array() ) ) ) : self::field_label( $fields, $f ) . ': ' . self::new_words( $f, $row[0][ $f ] ?? '', $fields[ $f ] ?? null );
 			}
 			if ( $diff ) {
 				$out['changed'][] = $a[ $k ][1] . ' (' . implode( '; ', $diff ) . ')';

@@ -43,6 +43,7 @@
  *   W30 los ajustes de versiones anteriores y lo que otra persona cambió, dichos;
  *   W31 las listas guardadas sin _id, y un error con qué lograrlo a la segunda;
  *   W32 qué cuenta como la clave de un servicio (una condición de visibilidad, no); W33 publicar lo confirmado; W34 lo confirmado que el constructor no ve; W35 «se ve igual» por tipo de control; W36 más claves; W37 qué dato dinámico admite un ajuste que no lo dice;
+ *   W39 el contenido de la página dentro de ella misma sale vacío y se avisa; W40 el secreto de un webhook nuevo no sale en la tarjeta;
  *   W38 sin HTML libre, lo que el cambio no toca queda byte por byte, y lo nuevo se sigue saneando.
  * Falla con el código de main 3ea26843 (IA Tools 1.0.113): la herramienta no existe. Uso: php tests/ia-assistant-widgets-pagina.php
  */
@@ -1185,6 +1186,30 @@ foreach ( array( 'digitalisimo_visibility_to' => 'select', 'ep_display_condition
 foreach ( array( 'email_to' => 'text', 'email_reply_to' => 'select', 'submit_actions' => 'select2', 'redirect_to' => 'text', 'redirect_after_login' => 'switcher', 'send_to' => 'select' ) as $k => $t ) check( array( $k => 'data' ) === $S::sensitive( array( $k ), array( $k => 'algo' ), array( $k => array( 'type' => $t ) ) ), "W32: $k ($t) sí" );
 $g   = $run( array( 'action' => 'get', 'post_id' => $so, 'element_id' => 'so00001', 'control' => 'rules' ) );
 check( false !== strpos( json_encode( $g['controles'][0]['value'] ), 'authentication' ), 'W32: y se lee sin tapar' );
+
+/* ---------------- W39: el contenido de la página dentro de ella; W40: el secreto de un webhook nuevo ---------------- */
+foreach ( array( 'digitalisimo-post-content' => 'Contenido de la entrada', 'digitalisimo-woo-product-content' => 'Contenido del producto' ) as $type => $title ) {
+	digi_pw_widget( $type, $title, digi_fake_advanced() );
+	$p9 = w_page( 'Corriente', array( $C( 'cq00001', array( $W( 'tq00001', 'heading', array( 'title' => 'x' ) ) ) ) ) );
+	if ( ! class_exists( 'WooCommerce' ) && false !== strpos( $type, 'woo' ) ) { eval( 'class WooCommerce {}' ); $made = true; }
+	$in   = array( 'action' => 'add', 'widget_type' => $type, 'place' => array( 'after' => 'tq00001' ) );
+	$card = $T::card( $in + array( 'post_id' => $p9 ) );
+	check( false !== strpos( (string) ( $card['text'] ?? '' ), 'sale vacío' ) && false !== strpos( $card['text'], 'plantilla de entradas' ), "W39: $type en una página corriente: avisa que saldrá vacío: " . json_encode( $card, JSON_UNESCAPED_UNICODE ) );
+	$tpl = w_page( 'Plantilla', array( $C( 'cq00001', array( $W( 'tq00001', 'heading', array( 'title' => 'x' ) ) ) ) ), 'draft', 'elementor_library' );
+	$GLOBALS['meta'][ $tpl ]['_elementor_template_type'] = 'single-post';
+	$card = $T::card( $in + array( 'post_id' => $tpl ) );
+	check( $card && false === strpos( $card['text'], 'sale vacío' ), "W39: $type en una plantilla: sin ese aviso: " . json_encode( $card, JSON_UNESCAPED_UNICODE ) );
+}
+digi_pw_widget( 'aviso-form', 'Formulario', digi_fake_advanced() + array( 'section_form' => $c( 'section_form', 'section', 'content', array( 'label' => 'Formulario' ) ), 'form_name' => $c( 'form_name', 'text', 'content', array( 'label' => 'Nombre', 'section' => 'section_form' ) ), 'webhooks' => $c( 'webhooks', 'text', 'content', array( 'label' => 'Aviso a otro servicio', 'section' => 'section_form' ) ) ) );
+$pw9  = w_page( 'Formulario', array( $C( 'cw00001', array( $W( 'fw00001', 'aviso-form', array( 'form_name' => 'C' ) ) ) ) ) );
+foreach ( array( 'https://hooks.test/T0/B0/secreto-xyz' => 'hooks.test', 'https://hooks.test?token=secreto-xyz' => 'hooks.test', 'https://ana:secreto-xyz@hooks.test' => 'hooks.test', 'hooks.test/secreto-xyz' => 'hooks.test' ) as $url => $host ) {
+	$card = $T::card( array( 'action' => 'configure', 'post_id' => $pw9, 'element_id' => 'fw00001', 'settings' => array( 'webhooks' => $url ) ) );
+	if ( ! $card ) { $card = array( 'error' => w_msg( $raw( array( 'action' => 'configure', 'post_id' => $pw9, 'element_id' => 'fw00001', 'settings' => array( 'webhooks' => $url ) ) ) ) ); }
+	unset( $card['input'], $card['server_input'] );
+	$all  = json_encode( $card, JSON_UNESCAPED_UNICODE );
+	check( false === strpos( $all, 'secreto-xyz' ) && false !== strpos( $all, $host ), 'W40: la tarjeta dice a qué servidor van los datos sin enseñar la clave de la dirección: ' . $all );
+}
+check( 'https://hooks.test/' . Digitalisimo_AI_Assistant_Tools::MASK === $S::seen( 'webhooks', 'https://ana:secreto@hooks.test/x', array( 'type' => 'text' ) ), 'W40: tampoco el usuario y la contraseña que lleve delante' );
 
 /* ---------------- W33: publicar lo confirmado ---------------- */
 // Sin la base de datos: el autoguardado, su huella y la fecha, simulados; con WordPress, MODE=chat del arnés.

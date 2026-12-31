@@ -1036,6 +1036,7 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 				? 'La sección quedó guardada sin publicar: lo que ven los visitantes no cambió. Cuando la persona lo pida, publícala con publish-document (post_id ' . (int) $post->ID . ').'
 				: 'La sección quedó en el borrador: no se ve en el sitio hasta que se publique.',
 		);
+		$out['nota'] .= self::$fell;
 		$out = array_merge( $out, self::links( $saved, (int) $post->ID, $live ) );
 		if ( count( $plan['ids'] ) < (int) $plan['spec']['count'] ) {
 			$out['nota'] .= ' Hoy sólo hay ' . count( $plan['ids'] ) . ' de las ' . (int) $plan['spec']['count'] . ' pedidas: se irá llenando sola conforme se publique.';
@@ -1156,6 +1157,7 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 			'donde'   => self::where( $post ),
 			'nota'    => ( isset( $plan['map'] ) ? 'Volvieron las tarjetas de antes en ' . self::how_many( count( $plan['map'] ), 'sección', 'secciones' ) . '.' : ( $plan['previous'] ? 'La sección volvió a como estaba.' : 'La sección se quitó.' ) ) . ( ! empty( $plan['retouched'] ) ? ' Con eso se perdieron los retoques que alguien le había hecho después a mano (colores, columnas, tamaños, ancla o quién la ve) en ' . self::join( $plan['retouched'] ) . ': dilo.' : '' ) . ( $live ? ' Quedó guardado sin publicar: si la sección ya estaba publicada, sigue a la vista hasta publicar con publish-document (post_id ' . (int) $post->ID . ').' : '' ),
 		);
+		$out['nota'] .= self::$fell;
 		$out = array_merge( $out, self::links( $saved, (int) $post->ID, $live ) );
 		return $out;
 	}
@@ -2655,6 +2657,7 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 		if ( self::self_editing( (int) $post->ID ) ) {
 			$out['nota'] .= ' ' . self::SELF_EDITING;
 		}
+		$out['nota'] .= self::$fell;
 		return array_merge( $out, self::links( $saved, (int) $post->ID, $live ) );
 	}
 
@@ -3932,16 +3935,57 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 			return new WP_Error( self::ERR . 'needs_elements', 'Esta versión del constructor no puede guardar la sección sin publicarla. No cambié nada.', array( 'status' => 422, 'digitalisimo_setting' => true ) );
 		}
 		$post = is_object( $doc ) && method_exists( $doc, 'get_post' ) ? $doc->get_post() : null;
-		$main = $post ? (int) ( 'revision' === (string) ( $post->post_type ?? '' ) ? $post->post_parent : $post->ID ) : 0;
+		$main = $post ? (int) ( 'revision' === (string) ( $post->post_type ?? '' ) ? $post->post_parent : $post->ID ) : ( is_object( $doc ) && method_exists( $doc, 'get_main_id' ) ? (int) $doc->get_main_id() : 0 );
 		$was  = self::before_draft( $main );
 		// Lo que este cambio no toca queda byte por byte, también si quien guarda no tiene permiso de HTML libre.
 		$had   = $doc->get_elements_data();
-		$saved = self::keeping( array_values( $tree ), array( is_array( $had ) ? $had : array() ), function () use ( $class, $doc, $tree ) { return call_user_func( array( $class, 'instance' ) )->save_as_draft( $doc, array_values( $tree ), true ); }, $main );
+		$had   = is_array( $had ) ? array_values( $had ) : array();
+		self::$fell = '';
+		try {
+			$saved = self::keeping( array_values( $tree ), array( $had ), function () use ( $class, $doc, $tree ) { return call_user_func( array( $class, 'instance' ) )->save_as_draft( $doc, array_values( $tree ), true ); }, $main );
+		} catch ( \Throwable $e ) {
+			// Otro complemento falló en los avisos del guardado: puede ser antes de escribir o cuando ya quedó. Se lee de la base.
+			$saved = self::after_crash( $main, $had, array_values( $tree ), self::clip( $e->getMessage(), 160 ) );
+			if ( is_wp_error( $saved ) ) {
+				return $saved;
+			}
+		}
 		if ( is_wp_error( $saved ) || ! is_object( $saved ) ) {
 			return new WP_Error( self::ERR . 'save_failed', 'El constructor no pudo guardar la página' . ( is_wp_error( $saved ) ? ' (' . $saved->get_error_message() . ')' : '' ) . '. No pude confirmar si cambió algo: revísala antes de repetir.', array( 'status' => 500 ) );
 		}
 		self::after_draft( $main, $was );
 		return $saved;
+	}
+
+	/** @var string Lo que falló después de que el cambio ya había quedado guardado; '' si nada. */
+	private static $fell = '';
+
+	/** Qué quedó después de un guardado que reventó: el documento, si el cambio sí está, o el error que dice cómo quedó. */
+	private static function after_crash( $post_id, array $before, array $after, $why ) {
+		$builder = self::builder();
+		Digitalisimo_AI_Change_Tool::reread_post( $post_id );
+		$doc = $builder && isset( $builder->documents ) && is_object( $builder->documents ) ? $builder->documents->get_doc_or_auto_save( (int) $post_id, (int) get_current_user_id() ) : null;
+		if ( is_object( $doc ) && method_exists( $doc, 'set_is_saving' ) ) {
+			$doc->set_is_saving( false );
+		}
+		$now = is_object( $doc ) ? $doc->get_elements_data() : null;
+		$now = is_array( $now ) ? array_values( $now ) : null;
+		$ids = function ( array $tree ) use ( &$ids ) {
+			$out = array();
+			foreach ( array_filter( $tree, 'is_array' ) as $el ) {
+				$out[] = array( (string) ( $el['id'] ?? '' ), $ids( (array) ( $el['elements'] ?? array() ) ) );
+			}
+			return $out;
+		};
+		// Por lo que dice, no por cómo está escrito; y si el constructor acomodó algo, por qué secciones tiene.
+		if ( null !== $now && self::data_print( $now ) === self::data_print( $before ) ) {
+			return self::error( 'save_failed', 'Otro complemento falló al guardar (' . $why . ') y no quedó nada: la página está como estaba.', 422 );
+		}
+		if ( null !== $now && ( self::data_print( $now ) === self::data_print( $after ) || ( $ids( $now ) === $ids( $after ) && $ids( $now ) !== $ids( $before ) ) ) ) {
+			self::$fell = ' El cambio sí quedó guardado, pero después falló otra cosa del sitio (' . $why . '): dilo, y que revise la página en la vista previa.';
+			return $doc;
+		}
+		return new WP_Error( self::ERR . 'save_failed', 'Otro complemento falló al guardar (' . $why . ') y no pude confirmar cómo quedó la página: revísala antes de repetir. La copia para deshacer sigue guardada.', array( 'status' => 500 ) );
 	}
 
 	/**
