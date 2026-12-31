@@ -204,7 +204,9 @@ function digi_tpl_step( WP_REST_Request $r ) {
 				$bars['sidebar-1'] = array( 'elementor-library-2' );
 				wp_set_sidebars_widgets( $bars );
 				if ( class_exists( 'WooCommerce', false ) ) {
-					$out['carrito'] = $put( 'Con carrito', 'woocommerce-cart', array( 'additional_template_switch' => 'active', 'additional_template_select' => (string) $sec ) );
+					// Sin guardarlo por el constructor: al hacerlo pinta el carrito, que en esta ruta no existe.
+					$out['carrito'] = $put( 'Con carrito', 'heading', array( 'title' => 'x' ) );
+					update_post_meta( $out['carrito'], '_elementor_data', wp_slash( wp_json_encode( array( digi_tpl_box( array( digi_tpl_w( 'woocommerce-cart', array( 'additional_template_switch' => 'active', 'additional_template_select' => (string) $sec ) ) ) ) ) ) ) );
 				}
 				break;
 			case 'recien':

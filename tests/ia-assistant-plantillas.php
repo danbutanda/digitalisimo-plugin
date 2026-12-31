@@ -37,7 +37,8 @@ require __DIR__ . '/ia-assistant-agent/elementor-plantillas.php';
 foreach ( array( 'classic-content', 'page-widgets', 'users', 'site-templates' ) as $part ) {
 	if ( file_exists( $root . 'class-digitalisimo-ai-' . $part . '.php' ) ) require_once $root . 'class-digitalisimo-ai-' . $part . '.php';
 }
-function metadata_exists( $type, $id, $k ) { return isset( $GLOBALS['meta'][ (int) $id ][ $k ] ); }
+// Elements contesta la lectura de los ajustes aunque no existan, y con eso WordPress dice que sí están.
+function metadata_exists( $type, $id, $k ) { return '_elementor_page_settings' === $k || isset( $GLOBALS['meta'][ (int) $id ][ $k ] ); }
 function get_metadata( $type, $id, $k = '', $s = false ) { return get_post_meta( $id, $k, $s ); }
 if ( ! function_exists( 'delete_post_meta' ) ) { function delete_post_meta( $id, $k ) { unset( $GLOBALS['meta'][ (int) $id ][ $k ] ); return true; } }
 function get_post_type( $id ) { return get_post( $id )->post_type ?? false; }
@@ -337,6 +338,10 @@ $no_html();
 check( 'sanitized' === $code_of( $mcp( array( 'action' => 'undo', 'change_id' => $did['change_id'] ) ) ), 'T15: deshacer lo que no podría guardar igual se niega' );
 $no_html( false );
 check( ! empty( $go( array( 'action' => 'undo', 'change_id' => $did['change_id'] ) )['ok'] ) && 'a > b{}' === $GLOBALS['meta'][ $css ]['_elementor_page_settings']['custom_css'], 'T15: quien puede, lo deja idéntico' );
+$bare = $make( 'footer', 'Sin ajustes', array( $text ) );
+$was  = $row_of( $bare );
+$did  = $go( array( 'action' => 'settings', 'template_id' => $bare, 'settings' => array( 'width' => 300 ) ) );
+check( ! empty( $did['ok'] ) && ! empty( $go( array( 'action' => 'undo', 'change_id' => $did['change_id'] ) )['ok'] ) && $was === $row_of( $bare ), 'T15: unos ajustes que no existían vuelven a no existir: ' . t_json( $GLOBALS['meta'][ $bare ] ) );
 // Un saneador que cambia lo que se escribe después de la tarjeta: se regresa tal cual y el chat no dice «listo».
 $bad = function ( $v ) { return is_array( $v ) ? array_merge( $v, array( 'custom_css' => 'estropeado' ) ) : $v; };
 $GLOBALS['meta'][ $css ]['_elementor_page_settings'] = array( 'custom_css' => 'a > b{}' );
@@ -399,6 +404,7 @@ check( 3 === $win( $rows, 'include/woocommerce/shop_page' ) && 3 === $win( $rows
 check( $has( $card_of( array( 'action' => 'conditions', 'template_id' => $new, 'conditions' => array( 'include/singular/page' ) ) )['text'], '«Noticias del sitio» y «Tienda» no cuentan' ), 'T18: y la tarjeta lo dice: ' . $card_of( array( 'action' => 'conditions', 'template_id' => $new, 'conditions' => array( 'include/singular/page' ) ) )['text'] );
 $GLOBALS['options']['show_on_front'] = 'posts';
 check( array( 'include/archive/post_archive' ) === $P::check( array( 'include/front_page' ), 'general' ) && is_string( $P::check( array( 'include/front_page' ), 'singular' ) ), 'T18: con las últimas entradas de portada, «inicio» es el blog' );
+check( 'la portada, con tus últimas entradas' === $P::words( 'include/archive/post_archive' ), 'T18: y se dice como lo que ve la persona' );
 $GLOBALS['options']['show_on_front'] = 'page';
 check( array( 'include/singular/front_page' ) === $P::check( array( 'include/front_page' ), 'general' ), 'T18: con una página de portada, sigue igual' );
 $GLOBALS['shop'] = -1;
@@ -407,7 +413,7 @@ $GLOBALS['shop'] = -1;
 $win1 = $make( 'popup', 'Encierro', array( $text ), 'draft', array( 'include/general' ) );
 $shut = array( 'close_button' => '', 'prevent_close_on_background_click' => 'yes' );
 $GLOBALS['meta'][ $win1 ]['_elementor_page_settings'] = $shut;
-check( 'no_way_out' === $code_of( $r = $mcp( array( 'action' => 'turn_on', 'template_id' => $win1 ) ) ) && $has( $msg( $r ), 'cerrarse' ), 'T19: sin forma de cerrarla no se enciende: ' . $msg( $r ) );
+check( 'no_way_out' === $code_of( $r = $mcp( array( 'action' => 'turn_on', 'template_id' => $win1 ) ) ) && $has( $msg( $r ), 'cómo cerrarla' ), 'T19: sin forma de cerrarla no se enciende: ' . $msg( $r ) );
 $GLOBALS['meta'][ $win1 ]['_elementor_page_settings'] = array();
 $GLOBALS['posts'][ $win1 ]->post_status = 'publish';
 check( 'no_way_out' === $code_of( $mcp( array( 'action' => 'settings', 'template_id' => $win1, 'settings' => $shut ) ) ), 'T19: ni se le quita estando encendida' );

@@ -559,13 +559,13 @@ part( 'revision', async () => {
 	// Una ventana sin salida.
 	const trap = await plantilla( 'popup', 'Encierro', [ w( 'f000003', 'heading', { title: 'ENCIERRO' } ) ], { lugares: [ 'include/singular/page/' + P.contacto ], ajustes: { close_button: '', prevent_close_on_background_click: 'yes' } } );
 	const shut = await ask( { action: 'turn_on', template_id: trap } );
-	expect( ! shut.tarjeta && /cerrarse/.test( shut.resultado?.detalle || '' ), 'una ventana que no se puede cerrar no se enciende', shut );
+	expect( ! shut.tarjeta && /cómo cerrarla/.test( shut.resultado?.detalle || '' ), 'una ventana que no se puede cerrar no se enciende', shut );
 	const open_it = await ask( { action: 'settings', template_id: trap, settings: { close_button: 'yes' } } );
 	expect( /Botón para cerrar/.test( open_it.tarjeta?.text || '' ), 'y dándole su botón sí, dicho en español', open_it.tarjeta );
 	await yes( open_it );
 	await yes( await ask( { action: 'turn_on', template_id: trap } ) );
 	const again = await ask( { action: 'settings', template_id: trap, settings: { close_button: '', prevent_close_on_background_click: 'yes' } } );
-	expect( ! again.tarjeta && /cerrarse/.test( again.resultado?.detalle || '' ), 'ni se le quita la salida estando encendida', again );
+	expect( ! again.tarjeta && /cómo cerrarla/.test( again.resultado?.detalle || '' ), 'ni se le quita la salida estando encendida', again );
 	// Ajustes sin publicar: los propios, y un autoguardado igual que taparía el cambio.
 	await step( 'hacer', { ...WHO, que: 'recien', id: trap, ajustes: { close_button: 'yes', prevent_close_on_background_click: 'yes', width: { unit: 'px', size: 700 } } } );
 	const mine = await ask( { action: 'settings', template_id: trap, settings: { width: 900 } } );

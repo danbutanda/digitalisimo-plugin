@@ -1088,7 +1088,7 @@ final class Digitalisimo_AI_Site_Templates extends Digitalisimo_AI_Content_Tool 
 		$trap     = 'popup' === self::kind( $post ) ? self::trapped( $post, $plan, $a, $b ) : '';
 		if ( '' !== $trap ) {
 			if ( $b['on'] && $strict ) {
-				return self::error( 'no_way_out', $trap . ' No cambié nada.' );
+				return self::error( 'no_way_out', self::ucfirst( $trap ) . ' Con settings: {"close_button": "yes"}, o close_automatically con sus segundos. No cambié nada.' );
 			}
 			$plan['text'] .= ' Ojo: ' . $trap;
 			$plan['ack']   = $b['on'] ? 'Sí, sé que no se podrá cerrar.' : $plan['ack'];
@@ -1227,7 +1227,7 @@ final class Digitalisimo_AI_Site_Templates extends Digitalisimo_AI_Content_Tool 
 		if ( ! $had && ( ! $b['on'] || $a['on'] ) && ! array_diff( $b['list'], $a['list'] ) ) {
 			return '';
 		}
-		return self::ucfirst( self::named( $post ) ) . ' no tendría cómo cerrarse en un celular, y taparía tu sitio. Déjale el botón para cerrar (settings {"close_button": "yes"}), que se cierre sola (close_automatically) o una pieza que la cierre.';
+		return 'así no habría cómo cerrarla en un celular, y taparía tu sitio. Déjale su botón para cerrar, que se cierre sola o algo adentro que la cierre.';
 	}
 
 	/** ¿Lleva la pieza que muestra lo escrito en cada página? */
@@ -1640,10 +1640,15 @@ final class Digitalisimo_AI_Site_Templates extends Digitalisimo_AI_Content_Tool 
 				}
 			} else {
 				$key          = self::metas()[ $name ];
-				$out[ $name ] = metadata_exists( 'post', (int) $id, $key ) ? get_post_meta( (int) $id, $key, true ) : null;
+				$out[ $name ] = self::has_meta( $id, $key ) ? get_post_meta( (int) $id, $key, true ) : null;
 			}
 		}
 		return $out;
+	}
+
+	/** ¿Existe ese dato? `metadata_exists()` dice que sí de uno que no está si un filtro de lectura le contesta (el de Elements). */
+	protected static function has_meta( $id, $key ) {
+		return array_key_exists( $key, (array) get_post_meta( (int) $id ) );
 	}
 
 	private static function metas() {
@@ -1848,7 +1853,7 @@ final class Digitalisimo_AI_Site_Templates extends Digitalisimo_AI_Content_Tool 
 	private static function marks( $id ) {
 		$out = array();
 		foreach ( self::TRASHED as $key ) {
-			$out[ $key ] = metadata_exists( 'post', (int) $id, $key ) ? get_post_meta( (int) $id, $key, true ) : null;
+			$out[ $key ] = self::has_meta( $id, $key ) ? get_post_meta( (int) $id, $key, true ) : null;
 		}
 		return $out;
 	}

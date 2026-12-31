@@ -357,6 +357,9 @@ final class Digitalisimo_AI_Template_Places {
 	public static function words( $text ) {
 		$c    = self::parse( $text );
 		$name = '' !== $c['sub_name'] ? $c['sub_name'] : $c['name'];
+		if ( 'post_archive' === $name && 'blog' === self::front() ) {
+			return 'la portada, con tus últimas entradas';
+		}
 		// Puesta así desde el editor, no se cumple nunca: se dice, en vez de dar por hecho que sale.
 		$never = 'front_page' === $name ? self::front() : ( 'page' === $name && '' !== $c['sub_id'] ? self::special( $c['sub_id'] ) : '' );
 		if ( '' !== $never ) {
