@@ -1292,3 +1292,8 @@ function digi_pw_painted( WP_REST_Request $r ) {
 	}
 	return $out + array( 'vistos' => count( $types ) );
 }
+
+// Otro ensayo sobre el mismo sitio (MAS en ia-page-widgets.sh).
+if ( is_readable( '/digi-pw/mas.php' ) ) {
+	require '/digi-pw/mas.php';
+}

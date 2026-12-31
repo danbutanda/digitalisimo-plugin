@@ -34,9 +34,14 @@ final class Digitalisimo_AI_Assistant_Ability {
 	/** Las de contenido, a pedido en el grupo `contenido` (Digitalisimo_AI_Content_Tool): mismas reglas que las de arriba. */
 	const CONTENT_TOOLS = array( 'Digitalisimo_AI_Content_Edit', 'Digitalisimo_AI_Content_Blocks', 'Digitalisimo_AI_Content_Media' );
 
+	/** Las del diseño general del constructor, a pedido en el grupo `estilo` (Digitalisimo_AI_Builder_Tool). */
+	const BUILDER_TOOLS = array( 'Digitalisimo_AI_Builder_Design', 'Digitalisimo_AI_Builder_Code', 'Digitalisimo_AI_Builder_Assets' );
+
 	/** Todas las herramientas de cambio con tarjeta y deshacer. */
 	public static function change_tools() {
-		return array_merge( self::CHANGE_TOOLS, self::CONTENT_TOOLS );
+		// Sin el constructor, las suyas no se ofrecen.
+		$builder = class_exists( '\Elementor\Plugin', false ) || defined( 'ELEMENTOR_VERSION' );
+		return array_merge( self::CHANGE_TOOLS, self::CONTENT_TOOLS, $builder ? self::BUILDER_TOOLS : array() );
 	}
 
 	public static function init() {

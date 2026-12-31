@@ -653,7 +653,7 @@ $GLOBALS['options']['active_plugins'] = array( 'contact-form-7/wp-contact-form-7
 check( ! isset( $run( array( 'action' => 'get', 'widget_type' => 'bdt-contact-form-7' ) )['necesita'] ), 'W15: con el complemento activo, no falta nada' );
 unset( $GLOBALS['options']['active_plugins'] );
 $r = $raw( array( 'action' => 'add', 'post_id' => $inicio, 'widget_type' => 'global' ) );
-check( 'digitalisimo_ia_page_widgets_not_widget' === w_code( $r ) && false !== strpos( w_msg( $r ), 'Widgets globales' ), 'W15: un widget global se explica: ' . w_msg( $r ) );
+check( 'digitalisimo_ia_page_widgets_not_widget' === w_code( $r ) && false !== strpos( w_msg( $r ), 'global_id' ), 'W15: un widget global se explica: ' . w_msg( $r ) );
 digi_pw_widget( 'resenas', 'Reseñas', $adv );
 $GLOBALS['pw_render']['resenas'] = function () { return get_current_user_id() ? '<p>Configura tu clave</p>' : ''; };
 $GLOBALS['product'] = 'el de antes';

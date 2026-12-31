@@ -1,0 +1,190 @@
+<?php
+/**
+ * Sonda del diseño general (se suma a la de ia-page-widgets): ruta POST /digi-pw/v1/diseno con `paso`.
+ *   preparar   páginas, colores que se usan, una plantilla para el mantenimiento, fuentes y un .zip de íconos en la biblioteca
+ *   estado     lo que hay en la base (kit, código, fuentes, íconos, mantenimiento), para comparar antes y después
+ *   visita     una página pública como visitante sin sesión, por HTTP
+ *   actualizar guarda una página como el botón «Actualizar» del editor (otra persona, con el árbol que se le diga)
+ *   pagina, iconos, sobras, errores   los ajustes de una página, los archivos de íconos, carpetas temporales y el registro de PHP
+ *   php        corre un archivo suelto de /digi-pw (sólo para desarrollar)
+ */
+defined( 'ABSPATH' ) || exit;
+
+add_action( 'rest_api_init', function () {
+	register_rest_route( 'digi-pw/v1', '/diseno', array(
+		'methods'             => 'POST',
+		'permission_callback' => function ( WP_REST_Request $r ) {
+			$token = trim( (string) @file_get_contents( '/digi-pw/token.txt' ) );
+			if ( '' === $token || ! hash_equals( $token, (string) $r->get_header( 'x-digi-pw' ) ) ) {
+				return false;
+			}
+			wp_set_current_user( 1 );
+			return true;
+		},
+		'callback'            => 'digi_pw_design',
+	) );
+} );
+
+/** Una fuente .ttf mínima y de verdad (tablas cmap, head, hhea, maxp), y su .woff. */
+function digi_pw_font( $ext ) {
+	$tables = array( 'cmap' => str_repeat( "\0", 40 ), 'head' => str_repeat( "\1", 54 ) . "\0\0", 'hhea' => str_repeat( "\0", 36 ), 'maxp' => str_repeat( "\0", 32 ) );
+	$n      = count( $tables );
+	if ( 'ttf' === $ext ) {
+		$at  = 12 + 16 * $n;
+		$dir = '';
+		foreach ( $tables as $tag => $body ) {
+			$dir .= $tag . pack( 'NNN', 0, $at, strlen( $body ) );
+			$at  += strlen( $body );
+		}
+		return "\x00\x01\x00\x00" . pack( 'nnnn', $n, 64, 2, 0 ) . $dir . implode( '', $tables );
+	}
+	$at  = 44 + 20 * $n;
+	$dir = '';
+	foreach ( $tables as $tag => $body ) {
+		$dir .= $tag . pack( 'NNNN', $at, strlen( $body ), strlen( $body ), 0 );
+		$at  += strlen( $body );
+	}
+	return 'wOFF' . "\x00\x01\x00\x00" . pack( 'Nnn', $at, $n, 0 ) . pack( 'N', 400 ) . pack( 'nn', 1, 0 ) . str_repeat( "\0", 20 ) . $dir . implode( '', $tables );
+}
+
+/** Un archivo en la biblioteca, sin pasar por los tipos que WordPress admite (como si ya estuviera ahí). */
+function digi_pw_attach( $name, $body ) {
+	$up = wp_upload_dir();
+	file_put_contents( $up['path'] . '/' . $name, $body );
+	$id = wp_insert_attachment( array( 'post_title' => pathinfo( $name, PATHINFO_FILENAME ), 'post_mime_type' => 'application/octet-stream', 'guid' => $up['url'] . '/' . $name ), $up['path'] . '/' . $name );
+	return (int) $id;
+}
+
+/** Un conjunto de Fontello de mentira, con sus íconos; `$more` agrega o cambia archivos. */
+function digi_pw_icons( array $more = array(), $name = 'ferreteria', $prefix = 'ferre-' ) {
+	$glyphs = array();
+	foreach ( array( 'martillo', 'taladro', 'llave' ) as $i => $css ) {
+		$glyphs[] = array( 'uid' => 'u' . $i, 'css' => $css, 'code' => 59392 + $i );
+	}
+	$files = $more + array(
+		'config.json'                   => wp_json_encode( array( 'name' => $name, 'css_prefix_text' => $prefix, 'glyphs' => $glyphs ) ),
+		'css/' . $name . '.css'         => "@font-face { font-family: '$name'; src: url('../font/$name.woff') format('woff'); }\n[class^=\"$prefix\"]:before { font-family: '$name'; margin-left: .2em; }\n.{$prefix}martillo:before { content: '\\e800'; }",
+		'font/' . $name . '.woff'       => digi_pw_font( 'woff' ),
+		'demo.html'                     => '<script>alert(1)</script>',
+		'README.txt'                    => 'x',
+		'LICENSE.txt'                   => 'x',
+	);
+	$path  = wp_tempnam( 'iconos.zip' );
+	$zip   = new ZipArchive();
+	$zip->open( $path, ZipArchive::CREATE | ZipArchive::OVERWRITE );
+	foreach ( $files as $file => $body ) {
+		if ( null !== $body ) {
+			$zip->addFromString( 'fontello-abc/' . $file, $body );
+		}
+	}
+	$zip->close();
+	$body = file_get_contents( $path );
+	unlink( $path );
+	return $body;
+}
+
+function digi_pw_design_state() {
+	wp_cache_flush();
+	$kit  = (int) get_option( 'elementor_active_kit' );
+	$rows = array();
+	foreach ( get_posts( array( 'post_type' => array( 'elementor_snippet', 'elementor_font', 'elementor_icons' ), 'post_status' => array( 'publish', 'draft' ), 'posts_per_page' => -1, 'orderby' => 'ID', 'order' => 'ASC' ) ) as $p ) {
+		$metas = array_filter( get_post_meta( $p->ID ), function ( $k ) { return preg_match( '/^(_elementor_(location|priority|code|extra_options|conditions)|elementor_)/', $k ) && ! in_array( $k, array( '_elementor_css' ), true ); }, ARRAY_FILTER_USE_KEY );
+		ksort( $metas );
+		$rows[] = array( $p->ID, $p->post_type, $p->post_status, $p->post_title, $metas );
+	}
+	$opts = array();
+	foreach ( array( 'mode', 'exclude_mode', 'exclude_roles', 'template_id' ) as $o ) {
+		$opts[ $o ] = get_option( 'elementor_maintenance_mode_' . $o, null );
+	}
+	global $wpdb;
+	return array( 'kit' => $wpdb->get_var( $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = '_elementor_page_settings'", $kit ) ), 'piezas' => $rows, 'mantenimiento' => $opts, 'variables' => get_post_meta( $kit, '_elementor_global_variables', true ) );
+}
+
+function digi_pw_visit( $url ) {
+	add_filter( 'pre_http_request', '__return_false', 0 );
+	remove_all_filters( 'pre_http_request' );
+	$res = wp_remote_get( $url, array( 'timeout' => 60, 'cookies' => array() ) );
+	return is_wp_error( $res ) ? array( 'error' => $res->get_error_message() ) : array( 'codigo' => wp_remote_retrieve_response_code( $res ), 'html' => wp_remote_retrieve_body( $res ) );
+}
+
+function digi_pw_design( WP_REST_Request $r ) {
+	$step = (string) $r->get_param( 'paso' );
+	$kit  = (int) get_option( 'elementor_active_kit' );
+	if ( 'php' === $step ) {
+		// Sólo para desarrollar con el sitio encendido.
+		ob_start();
+		$out = include '/digi-pw/' . basename( (string) $r->get_param( 'archivo' ) );
+		return array( 'texto' => ob_get_clean(), 'da' => $out );
+	}
+	if ( 'pagina' === $step ) {
+		wp_cache_flush();
+		global $wpdb;
+		return array( 'da' => $wpdb->get_results( $wpdb->prepare( "SELECT meta_key, meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key IN ( '_elementor_page_settings', '_wp_page_template', '_elementor_data' ) ORDER BY meta_key", (int) $r->get_param( 'post' ) ), ARRAY_N ) );
+	}
+	if ( 'iconos' === $step ) {
+		$dir = wp_upload_dir()['basedir'] . '/elementor/custom-icons';
+		$out = array();
+		foreach ( is_dir( $dir ) ? new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $dir, FilesystemIterator::SKIP_DOTS ) ) : array() as $file ) {
+			$out[] = substr( (string) $file, strlen( $dir ) );
+		}
+		return array( 'da' => $out );
+	}
+	if ( 'sobras' === $step ) {
+		return array( 'da' => array_map( 'basename', (array) glob( trailingslashit( get_temp_dir() ) . 'digi-iconos-*' ) ) );
+	}
+	if ( 'errores' === $step ) {
+		$log = is_readable( '/digi-pw/debug.log' ) ? file( '/digi-pw/debug.log', FILE_IGNORE_NEW_LINES ) : array();
+		return array( 'da' => array_values( array_unique( array_map( function ( $l ) { return preg_replace( '/^\[[^\]]+\] /', '', $l ); }, preg_grep( '/PHP (Warning|Notice|Deprecated|Fatal).*(digitalisimo\.chatbot|modules\/theme-elements)/', $log ) ) ) ) );
+	}
+	if ( 'preparar' === $step ) {
+		require_once ABSPATH . 'wp-admin/includes/file.php';
+		$doc = \Elementor\Plugin::$instance->documents->get( $kit, false );
+		$doc->save( array( 'settings' => array( 'custom_colors' => array( array( '_id' => 'verde01', 'title' => 'Verde marca', 'color' => '#0A7A3B' ) ), 'button_background_color' => '#112233' ) ) );
+		$tree = array( array( 'id' => 'dic0001', 'elType' => 'container', 'settings' => array(), 'isInner' => false, 'elements' => array( array( 'id' => 'dih0001', 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => array( 'title' => 'Diseño', '__globals__' => array( 'title_color' => 'globals/colors?id=verde01' ) ), 'elements' => array() ), array( 'id' => 'dih0002', 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => array( 'title' => 'Segundo' ), 'elements' => array() ) ) ) );
+		$make = function ( $title, $type, $status = 'publish' ) use ( $tree ) {
+			$id = wp_insert_post( array( 'post_type' => $type, 'post_status' => $status, 'post_title' => $title, 'post_author' => 1 ) );
+			update_post_meta( $id, '_elementor_edit_mode', 'builder' );
+			update_post_meta( $id, '_elementor_template_type', 'page' === $type ? 'wp-page' : 'page' );
+			\Elementor\Plugin::$instance->documents->get( $id, false )->save( array( 'elements' => $tree ) );
+			return $id;
+		};
+		$page = $make( 'Página del diseño', 'page' );
+		$two  = $make( 'Otra página', 'page' );
+		$tpl  = $make( 'Volvemos pronto', 'elementor_library' );
+		if ( ! get_option( 'page_on_front' ) ) { update_option( 'digi_pw_x', 1 ); }
+		$files = array( 'woff' => digi_pw_attach( 'Marca-Regular.woff', digi_pw_font( 'woff' ) ), 'ttf' => digi_pw_attach( 'Marca-Regular.ttf', digi_pw_font( 'ttf' ) ), 'negrita' => digi_pw_attach( 'Marca-Bold.woff', digi_pw_font( 'woff' ) ), 'falsa' => digi_pw_attach( 'Falsa.woff', '<?php echo 1; ?>' . str_repeat( 'x', 80 ) ), 'cortada' => digi_pw_attach( 'Cortada.woff', substr( digi_pw_font( 'woff' ), 0, -9 ) ), 'iconos' => digi_pw_attach( 'fontello.zip', digi_pw_icons() ) );
+		foreach ( array( 'programa' => array( 'css/x.php' => '<?php' ), 'escapa' => array( '../fuera.css' => 'a{}' ), 'importa' => array( 'css/otro.css' => '@import url(https://malo.test/x.css);' ), 'dibujo' => array( 'font/ferreteria.svg' => '<svg><script>x()</script></svg>' ), 'nombre' => array( 'config.json' => wp_json_encode( array( 'name' => '../../x', 'css_prefix_text' => 'a-', 'glyphs' => array( array( 'css' => 'b' ) ) ) ) ), 'disfraz' => array( 'font/ferreteria.woff' => 'GIF89a' . str_repeat( 'x', 90 ) ) ) as $what => $more ) {
+			$files[ 'zip_' . $what ] = digi_pw_attach( 'malo-' . $what . '.zip', digi_pw_icons( $more ) );
+		}
+		$front = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Sin constructor' ) );
+		return array( 'kit' => $kit, 'pagina' => $page, 'otra' => $two, 'plantilla' => $tpl, 'suelta' => $front, 'archivos' => $files, 'url' => get_permalink( $page ), 'url_otra' => get_permalink( $two ) );
+	}
+	if ( 'visita' === $step ) {
+		return digi_pw_visit( (string) $r->get_param( 'url' ) );
+	}
+	if ( 'actualizar' === $step ) {
+		// Otra persona (o la misma) pulsa «Actualizar»: el editor manda el árbol y los ajustes, y publica.
+		$post = (int) $r->get_param( 'post' );
+		$who  = get_user_by( 'login', 'otra_admin' );
+		$who  = $who ? $who->ID : wp_insert_user( array( 'user_login' => 'otra_admin', 'user_pass' => wp_generate_password(), 'role' => 'administrator', 'display_name' => 'Otra Admin' ) );
+		if ( $r->get_param( 'otra' ) ) {
+			wp_set_current_user( $who );
+		}
+		$tree = json_decode( (string) get_post_meta( $post, '_elementor_data', true ), true );
+		foreach ( (array) $r->get_param( 'cambia' ) as $from => $to ) {
+			$tree = json_decode( str_replace( wp_json_encode( (string) $from ), wp_json_encode( (string) $to ), wp_json_encode( $tree ) ), true );
+		}
+		if ( $r->get_param( 'pendiente' ) ) {
+			$tree = \Elementor\Plugin::$instance->documents->get_doc_or_auto_save( $post, 1 )->get_elements_data();
+		}
+		$ok = \Elementor\Plugin::$instance->documents->get( $post, false )->save( array( 'elements' => $tree, 'settings' => array( 'post_status' => 'publish' ) + (array) $r->get_param( 'ajustes' ) ) );
+		wp_set_current_user( 1 );
+		wp_cache_flush();
+		$autos = get_posts( array( 'post_type' => 'revision', 'post_parent' => $post, 'post_status' => 'inherit', 'posts_per_page' => -1, 'orderby' => 'ID', 'order' => 'DESC' ) );
+		$told  = Digitalisimo_AI_Pending_Guard::told( $post );
+		ob_start();
+		Digitalisimo_AI_Pending_Guard::notice();
+		return array( 'ok' => $ok, 'aviso' => $told, 'escritorio' => ob_get_clean(), 'publica' => get_post_meta( $post, '_elementor_data', true ), 'revisiones' => array_map( function ( $p ) { return array( $p->ID, $p->post_name, (int) $p->post_author, strlen( (string) get_metadata( 'post', $p->ID, '_elementor_data', true ) ), substr_count( (string) get_metadata( 'post', $p->ID, '_elementor_data', true ), 'CONFIRMADO' ) ); }, $autos ) );
+	}
+	return digi_pw_design_state();
+}

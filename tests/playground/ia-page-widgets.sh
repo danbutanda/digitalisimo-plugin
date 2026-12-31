@@ -68,6 +68,8 @@ if [ "${WOO:-1}" != 0 ]; then
   woo="WooCommerce $WOO_VERSION"
 fi
 cp "$D/setup.php" "$D/probe.php" "$OUT/probe/"
+# Otro ensayo sobre el mismo sitio (ia-elements-diseno.sh): su sonda se suma a ésta y su conductor la reemplaza.
+[ -z "${MAS:-}" ] || cp "$MAS/probe.php" "$OUT/probe/mas.php"
 head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$OUT/probe/token.txt"
 printf '{"atomic":%s}\n' "$([ "${ATOMIC:-0}" = 1 ] && echo true || echo false)" > "$OUT/probe/config.json"
 host="127.0.0.1:$PORT"
@@ -99,7 +101,7 @@ if [ "${HOLD:-0}" = 1 ]; then
   exit 0
 fi
 status=0
-MODE="${MODE:-medir menu chat barrido}" ONLY="${ONLY:-}" ESTRUCTURA="${ESTRUCTURA:-container}" PARTE="${PARTE:-1/1}" node "$D/run.mjs" "$PORT" "$host" "$OUT" || status=1
+MODE="${MODE:-medir menu chat barrido}" ONLY="${ONLY:-}" ESTRUCTURA="${ESTRUCTURA:-container}" PARTE="${PARTE:-1/1}" node "${MAS:-$D}/run.mjs" "$PORT" "$host" "$OUT" || status=1
 if grep -qE 'PHP Fatal error|Uncaught' "$OUT/server.log"; then echo "Errores de PHP en el servidor"; grep -E 'PHP Fatal error|Uncaught' "$OUT/server.log" | head -5; status=1; fi
 [ $status -eq 0 ] || { echo "Cualquier widget: ensayo con fallos ($(( $(date +%s) - start )) s)"; exit 1; }
 echo "Cualquier widget validado en Playground en $(( $(date +%s) - start )) s. Tablas: $OUT/barrido-*.md"
