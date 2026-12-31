@@ -208,12 +208,17 @@ final class Digitalisimo_AI_Design_Uses {
 				break;
 			case 'font':
 				if ( '' !== trim( $id ) ) {
-					// El nombre entero: al principio, entre comillas, en una lista o tras el tamaño (`font: 700 16px/1.5 Sans`). «Sans» no es
-					// «Open Sans» ni «Sans Pro». Ver font_values().
+					// El nombre entero: al principio de su valor, tras una coma, comillas o paréntesis, o después del tamaño, el renglón o una
+					// palabra de `font:` (`font: 700 32px/normal Sans`). «Sans» no es «Open Sans» ni «Sans Pro». Ante la duda, cuenta: es peor
+					// decir que nadie la usa. Ver font_values().
 					$name           = (string) preg_replace( '/\s+/u', '\s+', preg_quote( $id, '#' ) );
-					$out['font'][]  = '#(?:^|[,:=("\')\[]|\d(?:px|r?em|%|pt|v[wh]|vmin|vmax|ch|ex|cm|mm|in|pc)|/\s*[\d.]+[a-z%]*|\b(?:x{1,2}-)?(?:small|large)(?:er|r)?|\bmedium)\s*' . $name . '\s*(?=$|[,:;)"\'!|\]}])#imu';
+					$out['font'][]  = '#(?:^|[,:=("\')\[|`]|(?<![\w-])(?:[\d.]+(?:[a-z][\w./%-]*|%)|/\s*[^\s,;"\'()]+|' . self::FONT_WORDS . ')(?=\s))\s*' . $name . '\s*(?=$|[,:;)"\'!|\]}`<>&]|(?<=\s)[\w-]+\s*[=>])#imu';
 					$out['sure']    = array( 'font_family":' . wp_json_encode( $id ), 'font_family";s:' . strlen( $id ) . ':"' . $id . '"' );
-					$out['like']    = array_values( array_unique( array( $id, trim( (string) wp_json_encode( $id ), '"' ), str_replace( '&', '&amp;', $id ) ) ) );
+					// El nombre pudo quedar escrito de muchos modos (`Marca%20Uno`, con dos espacios, con un comentario en medio, con entidades):
+					// se aparta por su palabra más larga, y lo exacto lo decide PHP.
+					preg_match_all( '/[A-Za-z0-9]{3,}/', $id, $runs );
+					usort( $runs[0], function ( $a, $b ) { return strlen( $b ) - strlen( $a ); } );
+					$out['like']    = $runs[0] ? array( $runs[0][0] ) : array_values( array_unique( array( $id, trim( (string) wp_json_encode( $id ), '"' ), str_replace( '&', '&amp;', $id ), rawurlencode( $id ) ) ) );
 				}
 				break;
 			case 'icons':
@@ -283,27 +288,49 @@ final class Digitalisimo_AI_Design_Uses {
 				return is_string( $text ) ? $text : ' ';
 			}, $raw );
 		}
+		if ( preg_match( '#\\\\(?=[0-9a-f]{2})#i', $raw ) ) {
+			// Así escriben algunos programas una letra con acento en el CSS: `\d1 and\fa`.
+			$raw = (string) preg_replace_callback( '#\\\\{1,2}([0-9a-f]{2,6}) ?#i', function ( $m ) { return function_exists( 'mb_chr' ) ? ( mb_chr( hexdec( $m[1] ), 'UTF-8' ) ?: $m[0] ) : $m[0]; }, $raw );
+		}
 		$raw = strtr( $raw, array( '\\n' => ' ', '\\t' => ' ', '\\r' => ' ', '\\' => '' ) );
 		return false !== strpos( $raw, '&' ) ? str_replace( array( '&quot;', '&#34;', '&#034;', '&#039;', '&#39;', '&apos;', '&amp;', '&#038;' ), array( '"', '"', '"', "'", "'", "'", '&', '&' ), $raw ) : $raw;
 	}
 
+	/** Lo que puede ir antes del nombre en `font:`, además de las medidas. */
+	const FONT_WORDS = '(?:normal|italic|oblique|bold(?:er)?|lighter|small-caps|(?:(?:ultra|extra|semi)-)?(?:condensed|expanded)|(?:x{1,3}-)?(?:small|large)(?:er|r)?|medium)';
+	/** Dónde se dice una letra: una clave o propiedad que hable de ellas, una variable de CSS, `<font face=` o `.css("font-family", …)`. */
+	const FONT_KEYS  = '#(?:(?:font|famil(?:y|ia)|typeface|tipograf)[\w-]*["\']?\s*[:=]|--[\w-]+\s*:|<font\b[^>]*?\bface\s*=|font-?family["\']\s*,)#i';
+
 	/**
 	 * Lo que ese texto dice de letras: el valor de cada clave o propiedad que hable de ellas (`typography_font_family`,
-	 * `font-family`, `font`), hasta donde acaba. El nombre de una fuente suelto en un párrafo no es usarla.
+	 * `font-family`, `font`), hasta donde acaba. El nombre de una fuente suelto en un párrafo no es usarla. Se lee tal cual y además
+	 * sin los comentarios del CSS, con sus entidades y con lo que venga codificado como dirección (`Marca%20Uno%3Aregular`).
 	 */
 	private static function font_values( $text ) {
-		$out = array();
-		if ( preg_match_all( '#font[\w-]*["\']?\s*[:=]#i', $text, $m, PREG_OFFSET_CAPTURE ) ) {
+		$out   = array();
+		$forms = array( $text );
+		if ( false !== strpos( $text, '/*' ) ) {
+			$forms[] = (string) preg_replace( '#/\*.*?\*/#s', ' ', $text );
+		}
+		if ( false !== strpos( $text, '&' ) ) {
+			$forms[] = html_entity_decode( $text, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		}
+		foreach ( $forms as $form ) {
+			if ( ! preg_match_all( self::FONT_KEYS, $form, $m, PREG_OFFSET_CAPTURE ) ) {
+				continue;
+			}
 			foreach ( $m[0] as $one ) {
-				$bit   = substr( $text, $one[1] + strlen( $one[0] ), 300 );
-				$end   = strcspn( $bit, ';}' );
-				$bit   = substr( $bit, 0, $end );
+				$bit = substr( $form, $one[1] + strlen( $one[0] ), 1000 );
+				$bit = substr( $bit, 0, strcspn( $bit, ';}' ) );
 				// En JSON acaba en la clave siguiente; `$$type` y `value` son del mismo dato.
-				$bit   = (string) preg_split( '#["\'\]],\s*["\'](?!value["\']|\$\$type["\'])[\w$-]+["\']\s*:#', $bit )[0];
-				$out[] = function_exists( 'mb_convert_encoding' ) ? mb_convert_encoding( $bit, 'UTF-8', 'UTF-8' ) : $bit; // El corte pudo partir una letra.
+				$bit         = (string) preg_split( '#["\'\]],\s*["\'](?!value["\']|\$\$type["\'])[\w$-]+["\']\s*:#', $bit )[0];
+				$out[ $bit ] = true;
+				$url         = false !== strpos( $bit, '%' ) || false !== strpos( $bit, '+' ) ? urldecode( $bit ) : $bit;
+				$out[ $url ] = true;
 			}
 		}
-		return implode( "\n", array_unique( $out ) );
+		$out = implode( "\n", array_map( 'strval', array_keys( $out ) ) );
+		return function_exists( 'mb_convert_encoding' ) ? mb_convert_encoding( $out, 'UTF-8', 'UTF-8' ) : $out; // El corte pudo partir una letra.
 	}
 
 	/** Cuáles de las cosas buscadas salen en ese texto. @return array Sus claves. */

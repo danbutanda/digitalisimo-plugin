@@ -975,7 +975,7 @@ final class Digitalisimo_AI_Widget_Schema {
 			return true;
 		}
 		$name   = '(?>-{0,2}[\p{L}_][\p{L}\p{N}_-]*)';
-		$quoted = '(?>"[^"\\\\<>{};\r\n]*"|\'[^\'\\\\<>{};\r\n]*\')';
+		$quoted = '(?>"[^"\\\\<>{};\r\n\f]*"|\'[^\'\\\\<>{};\r\n\f]*\')';
 		$part   = '(?>[\#.]' . $name . '|\[\s*' . $name . '\s*(?:[~|^$*]?=\s*(?:' . $name . '|' . $quoted . ')\s*[iIsS]?\s*)?\]|::?' . $name . '(?:\(\s*(?:odd|even|[0-9n+\s-]+)\))?(?!\())';
 		$inner  = '(?:(?:' . $name . '|\*)' . $part . '*|' . $part . '+)';
 		$part   = '(?>:(?:not|is|where)\(\s*' . $inner . '(?:\s*,\s*' . $inner . ')*\s*\)|' . $part . ')';

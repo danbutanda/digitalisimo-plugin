@@ -802,6 +802,20 @@ $sans = array( 'kind' => 'font', 'id' => 'Sans' );
 foreach ( array( 'font-family:Sans' => true, 'font-family: "Sans", serif' => true, "font-family:Arial,'Sans'!important" => true, 'font: 700 16px/1.5 Sans, serif' => true, 'font:italic 1rem Sans' => true, 'font-family:Open Sans' => false, 'font-family:"Open Sans"' => false, 'font-family:Sans Pro' => false, 'font-family:Exo 2 Sans' => false, 'font: 16px Open Sans, sans-serif' => false, 'font-family: sans-serif' => false ) as $css => $yes ) check( $yes === $see( $sans, array( 'css' => $css ) ), 'D19: «Sans» en «' . $css . '»: ' . ( $yes ? 'sí' : 'no' ) );
 foreach ( array( 'Open Sans' => false, 'Sans' => true ) as $family => $yes ) foreach ( array( 'una pieza', 'el estilo propio de una pieza del editor nuevo', 'una variable' ) as $where ) check( $yes === $see( $sans, array( 'family' => $family ), $where ), "D19: «Sans» en $where con «{$family}»" );
 foreach ( array( "L'Encre", 'Lino & Seda', 'Marca (Negra)', 'A+B/C', 'हिन्दी लिपि' ) as $family ) foreach ( array( 'una pieza', 'el estilo propio de una pieza del editor nuevo', 'los ajustes de una página' ) as $where ) check( $see( array( 'kind' => 'font', 'id' => $family ), array( 'family' => $family ), $where ), "D19: «{$family}» se cuenta en $where" );
+// Lo que alguien puede haber escrito a mano: ante la duda, cuenta.
+$uno = array( 'kind' => 'font', 'id' => 'Marca Uno' );
+foreach ( array(
+	'font:700 32px/normal Marca Uno,serif' => true, 'font:10svh Marca Uno' => true, 'font:italic 5cqw/1.2 Marca Uno' => true, 'font: calc(1rem + 2vw)/1.2 Marca Uno, serif' => true, 'font:700 xxx-large Marca Uno' => true,
+	'font-family:/* la de la marca */Marca Uno/**/,serif' => true, 'font-family/**/:Marca/**/Uno' => true, 'font-family:Marca  Uno' => true, 'font-family:Marca\ Uno' => true, 'font-family:Marca\20 Uno' => true, '--titulos:Marca Uno' => true,
+	'font-family:Marca Unos' => false, 'font:700 32px/normal La Marca Uno' => false, 'font-family:Marca/**/,Uno' => false,
+) as $css => $yes ) check( $yes === $see( $uno, array( 'css' => $css ) ), 'D19: «Marca Uno» en «' . $css . '»: ' . ( $yes ? 'sí' : 'no' ) );
+foreach ( array(
+	'[vc_custom_heading google_fonts="font_family:Marca%20Uno%3Aregular%2C700|font_style:700"]' => true, '[vc_custom_heading google_fonts="font_family:Marca+Uno%3Aregular"]' => true,
+	'<link href="https://letras.test/css2?family=Lato|Marca+Uno:wght@400&display=swap">' => true, '<font size=3 face="Marca Uno">x</font>' => true, '<p style="font-family:&#x27;Marca Uno&#x27;">x</p>' => true,
+	"<script>jQuery('.x').css('font-family','Marca Uno')</script>" => true, '<p>Marca Uno es nuestra letra: Marca Uno</p>' => false, '<p style="font-family:Arial">Marca Uno</p>' => false,
+) as $html => $yes ) check( $yes === $see( $uno, array( 'html' => $html ), 'el contenido de una entrada' ), 'D19: «Marca Uno» en ' . $html . ': ' . ( $yes ? 'sí' : 'no' ) );
+foreach ( array( '<p style=font-family:Marca>x</p>' => true, '<p style=font-family:Marca class=y>x</p>' => true, '<p style=font-family:Marca hidden>x</p>' => true, '<p style=font-family:Marcas>Marca</p>' => false, '[vc_x google_fonts="font_family:Marca%3Aregular"]' => true ) as $html => $yes ) check( $yes === $see( array( 'kind' => 'font', 'id' => 'Marca' ), array( 'html' => $html ), 'una pieza HTML' ), 'D19: «Marca» en ' . $html . ': ' . ( $yes ? 'sí' : 'no' ) );
+check( $see( array( 'kind' => 'font', 'id' => 'Ñandú Sans' ), array( 'css' => 'font-family:\d1 and\fa  Sans' ) ), 'D19: con los acentos escritos en clave' );
 $set = array( 'kind' => 'icons', 'id' => 'ferreteria', 'prefix' => 'icon-', 'names' => array( 'llave', 'casa, hogar' ) );
 foreach ( array( '<i class="icon-llave"></i>' => true, "<i class='x icon-hogar'></i>" => true, '<div class="icon-box">x</div>' => false, '<b class="icon-llavero">x</b>' => false, '<p>icon-llave</p>' => false ) as $html => $yes ) check( $yes === $see( $set, array( 'html' => $html ), 'una pieza HTML' ), 'D19: un ícono del conjunto por su nombre: ' . $html );
 // Las páginas pesadas no vienen en la tanda: se leen de una en una, y se cuentan igual.
@@ -816,7 +830,19 @@ list( $GLOBALS['posts'], $GLOBALS['meta'], $GLOBALS['d_classes'], $GLOBALS['d_ta
 if ( ! class_exists( 'Elementor\Fonts' ) ) eval( 'namespace Elementor; class Fonts { public static function get_fonts() { return array_fill_keys( $GLOBALS["d_fonts"] ?? array(), "custom" ); } }' );
 if ( ! class_exists( 'ElementorPro\Modules\AssetsManager\AssetTypes\Fonts\Custom_Fonts' ) ) eval( 'namespace ElementorPro\Modules\AssetsManager\AssetTypes\Fonts; class Custom_Fonts { public function save_meta( $id, $data ) { $name = str_replace( array( "&", "\'" ), array( "&#038;", "&#8217;" ), get_post( $id )->post_title ); $GLOBALS["meta"][ $id ]["elementor_font_files"] = $data["font_face"]; $GLOBALS["meta"][ $id ]["elementor_font_face"] = implode( "\n", array_map( function () use ( $name ) { return "@font-face {\n\tfont-family: \'" . $name . "\';\n\tfont-weight: 400;\n}"; }, $data["font_face"] ) ); } }' );
 foreach ( array( 'wp_set_object_terms' => 'return true;', 'get_term_by' => 'return false;' ) as $fn => $body ) if ( ! function_exists( $fn ) ) eval( "function $fn( ...\$a ) { $body }" );
-foreach ( array( "L'Encre", 'Lino & Seda', 'Marca (Negra)', 'A+B/C', 'हिन्दी लिपि' ) as $family ) {
+// Sin espacios, el editor nuevo no le pone comillas: uno con esos signos rompería los estilos de la pieza. No se crea.
+foreach ( array( "L'Encre", "L'Amour", 'A(B', 'A(B)', 'A+B/C', 'Lino&Seda', '3Dimensiones' ) as $family ) {
+	$r = $A::execute( array( 'action' => 'add_font', 'family' => $family, 'files' => array( array( 'file' => $ok ) ) ) );
+	check( 400 === $stat( $r ) && false !== strpos( $msg( $r ), 'con espacio' ), "D20: «{$family}» no se crea, y dice qué nombre sí: " . $msg( $r ) );
+}
+// Una que ya estaba se lee, se elige en una pieza clásica y se quita.
+$had = wp_insert_post( array( 'post_type' => 'elementor_font', 'post_status' => 'publish', 'post_title' => "L'Amour" ) );
+$GLOBALS['meta'][ $had ]['elementor_font_files'] = array( array( 'font_weight' => '400', 'font_style' => 'normal' ) );
+$GLOBALS['d_fonts'] = array( "L'Amour" );
+check( false !== strpos( t_json( $A::execute( array( 'action' => 'get', 'id' => $had ) ) ), "L'Amour" ) && is_array( Digitalisimo_AI_Widget_Schema::value( $c( 'letra', 'font', 'x' ), "L'Amour" ) ), 'D20: la que ya estaba se lee y se elige' );
+$r = $A::execute( array( 'action' => 'remove', 'id' => $had ) );
+check( ! is_wp_error( $r ) && 'publish' !== get_post_status( $had ), 'D20: y se quita: ' . $msg( $r ) );
+foreach ( array( "L'Encre Noire", 'Lino & Seda', 'Marca (Negra)', 'A+B C/D', 'हिन्दी लिपि', 'Encre-2' ) as $family ) {
 	$r    = $A::execute( array( 'action' => 'add_font', 'family' => $family, 'files' => array( array( 'file' => $ok ) ) ) );
 	$face = is_array( $r ) ? (string) $GLOBALS['meta'][ $r['id'] ]['elementor_font_face'] : '';
 	$line = array( 'font-family: "' . $family . '";', "font-family: '" . $family . "';" );
@@ -824,10 +850,11 @@ foreach ( array( "L'Encre", 'Lino & Seda', 'Marca (Negra)', 'A+B/C', 'हिन�
 	$GLOBALS['d_fonts'][] = $family;
 }
 $fc = $c( 'letra', 'font', 'x' );
-foreach ( array( "L'Encre" => true, 'Lino & Seda' => true, 'हिन्दी लिपि' => true, "L'Otra" => false, 'Roboto Slab' => true ) as $family => $yes ) check( $yes === is_array( Digitalisimo_AI_Widget_Schema::value( $fc, $family ) ), "D20: elegir «{$family}»: " . ( $yes ? 'sí' : 'no está en el sitio' ) );
+foreach ( array( "L'Encre Noire" => true, "L'Amour" => true, 'Lino & Seda' => true, 'हिन्दी लिपि' => true, "L'Otra" => false, 'Roboto Slab' => true ) as $family => $yes ) check( $yes === is_array( Digitalisimo_AI_Widget_Schema::value( $fc, $family ) ), "D20: elegir «{$family}»: " . ( $yes ? 'sí' : 'no está en el sitio' ) );
 foreach ( array( 'A"; } body { x', "A'; } body {", 'A\\7d', 'A;B', 'A{B', 'A/*B', '(A', "'A", '<b>', "A\nB\"", 'A:B', 'A@B' ) as $family ) check( 400 === $stat( $A::execute( array( 'action' => 'add_font', 'family' => $family, 'files' => array( array( 'file' => $ok ) ) ) ) ) && ! is_array( Digitalisimo_AI_Widget_Schema::value( $fc, $family ) ), 'D20: nada que se salga de las comillas: ' . t_json( $family ) );
 
 /* ---------------- D21: selectores ---------------- */
+check( ! Digitalisimo_AI_Widget_Schema::is_css_selector( "[title=\"a\fb\"]" ) && ! Digitalisimo_AI_Widget_Schema::is_css_selector( "[title='a\fb']" ) && Digitalisimo_AI_Widget_Schema::is_css_selector( '[title="a b"]' ), 'D21: un salto de página adentro de las comillas las corta: no pasa' );
 $IS = array( 'Digitalisimo_AI_Widget_Schema', 'is_css_selector' );
 foreach ( array( '', 'h1.entry-title', 'h1.entry-title, .page > h1', '.a:not(.b, #c) h1', '[class*="entry-title"]', "main > [data-x='a b' i]::before", 'li:nth-child(2n+1) ~ p', '*', '.título', 'body.home h1:not([hidden])' ) as $sel ) check( $IS( $sel ), "D21: «{$sel}» sí" );
 foreach ( array( 'h1{}body', '.a;}b', '.a,', '> h1', '.a >', 'h1:not(', 'h1:not(.a{})', '[class*="a}b"]', '[class*="a\\"]', '.a/**/b', '@import', '.a:not(:not(.b))x)', '[a="x"', 'url(x)', '.a\\7d', '</style>', '.a"b"', str_repeat( '.a', 160 ), array( 'x' ) ) as $sel ) check( ! $IS( $sel ), 'D21: ' . t_json( $sel ) . ' no' );

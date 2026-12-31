@@ -578,6 +578,11 @@ final class Digitalisimo_AI_Builder_Assets extends Digitalisimo_AI_Builder_Tool 
 		if ( ! preg_match( Digitalisimo_AI_Widget_Schema::FONT_NAME, $family ) ) {
 			return self::error( 'family', 'Falta family: el nombre de la fuente. Empieza con una letra o un número y lleva letras, números, espacios, guiones y, si su nombre los tiene, & \' ( ) + /.' );
 		}
+		// En las piezas del editor nuevo el constructor sólo le pone comillas a un nombre con espacios: sin ellas, uno con otro signo (o
+		// que empieza con un número) no se entiende y se lleva los demás estilos de la pieza.
+		if ( ! preg_match( '/\s/u', $family ) && ! preg_match( '/^[\p{L}_][\p{L}\p{M}\p{N}_-]*$/u', $family ) ) {
+			return self::error( 'family', 'Con el nombre «' . $family . '» se romperían los estilos de las piezas del editor nuevo que lleven esa fuente. Usa uno con espacio («' . $family . ' Sitio») o sin ese signo («' . ( preg_replace( '/^\d+|[^\p{L}\p{M}\p{N}_-]+/u', '', $family ) ?: 'Marca' ) . '»): sólo cambia cómo se llama aquí, no la fuente.' );
+		}
 		if ( function_exists( 'sanitize_post_field' ) && $family !== (string) wp_unslash( sanitize_post_field( 'post_title', wp_slash( $family ), 0, 'db' ) ) ) {
 			return self::error( 'family', 'Con tu usuario, WordPress guardaría ese nombre escrito de otra forma y la fuente no se vería. Ponle uno sin «&» o pídeselo a un administrador del sitio.', 409 );
 		}
