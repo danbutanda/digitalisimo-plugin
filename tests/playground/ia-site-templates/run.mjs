@@ -310,13 +310,15 @@ async function open() {
 	const dir = fs.mkdtempSync( path.join( os.tmpdir(), 'digi-tpl-chrome-' ) );
 	// Sin salir a internet: las tipografías de fuera, si no contestan, dejan la página a medio cargar.
 	const process_ = spawn( chrome, [ '--headless=new', '--no-sandbox', '--disable-gpu', '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1', `--user-data-dir=${ dir }`, '--remote-debugging-port=0', 'about:blank' ], { stdio: [ 'ignore', 'ignore', 'pipe' ] } );
-	const address = await new Promise( ( done ) => { let text = ''; process_.stderr.on( 'data', ( d ) => { text += d; const m = text.match( /ws:\/\/\S+/ ); if ( m ) { done( m[ 0 ] ); } } ); } );
+	const address = await new Promise( ( done, fail ) => { let text = ''; process_.on( 'exit', ( code ) => fail( new Error( `Chrome se cerró (${ code }): ${ text.slice( -600 ) }` ) ) ); process_.on( 'error', fail ); process_.stderr.on( 'data', ( d ) => { text += d; const m = text.match( /ws:\/\/\S+/ ); if ( m ) { done( m[ 0 ] ); } } ); } );
 	const socket = new WebSocket( address );
 	await new Promise( ( done ) => { socket.onopen = done; } );
 	const waiting = {};
 	let n = 0;
+	// Si Chrome se cae a medio ensayo, lo que se esperaba de él contesta vacío y la comprobación falla, en vez de colgarse.
+	socket.onclose = () => Object.values( waiting ).forEach( ( answer ) => answer( { result: {} } ) );
 	socket.onmessage = ( e ) => { const m = JSON.parse( e.data ); if ( m.id ) { waiting[ m.id ]( m ); } };
-	const send = ( method, params = {}, sessionId ) => new Promise( ( done ) => { waiting[ ++n ] = ( m ) => done( m.result || m ); socket.send( JSON.stringify( { id: n, method, params, ...( sessionId ? { sessionId } : {} ) } ) ); } );
+	const send = ( method, params = {}, sessionId ) => new Promise( ( done ) => { if ( 1 !== socket.readyState ) { done( { result: {} } ); return; } waiting[ ++n ] = ( m ) => done( m.result || m ); socket.send( JSON.stringify( { id: n, method, params, ...( sessionId ? { sessionId } : {} ) } ) ); } );
 	return { send, visitor: async () => ( await send( 'Target.createBrowserContext' ) ).browserContextId, close: () => { socket.close(); process_.kill(); return dir; } };
 }
 /** ¿Sale una ventana en esa página? `gesture`: lo que hace el visitante cuando ya cargó; `stay`: cuánto se queda. */
