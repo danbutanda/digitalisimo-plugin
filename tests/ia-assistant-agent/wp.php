@@ -265,8 +265,10 @@ function t_uses_rows( $db, $q ) {
 	if ( ! is_array( $q ) || false === strpos( $q[0], 'AS texto' ) ) return null;
 	$a     = is_array( $q[1][0] ?? null ) ? $q[1][0] : $q[1];
 	$GLOBALS['t_uses_queries'] = 1 + ( $GLOBALS['t_uses_queries'] ?? 0 );
-	$metas = false !== strpos( $q[0], 'meta_value AS texto' );
+	$metas = false !== strpos( $q[0], 'm.meta_value LIKE' );
 	$like  = array_map( function ( $n ) { return trim( $n, '%' ); }, preg_grep( '/^%.*%$/s', array_slice( $a, 2, -1 ) ) );
+	$not   = strpos( $q[0], 'AND NOT (' ) ? array_splice( $like, count( $like ) - substr_count( substr( $q[0], strpos( $q[0], 'AND NOT (' ) ), 'LIKE' ) ) : array();
+	$bare  = false !== strpos( $q[0], "'' AS texto" );
 	$rev   = false === strpos( $q[0], "'revision'" );
 	$out   = array();
 	$n     = 0;
@@ -276,7 +278,8 @@ function t_uses_rows( $db, $q ) {
 			$text = $metas ? ( $GLOBALS['meta'][ $p->ID ][ $k ] ?? '' ) : (string) ( $p->post_content ?? '' );
 			$text = is_array( $text ) ? serialize( $text ) : (string) $text;
 			if ( $n <= $a[0] || (int) $p->ID === (int) $a[1] || in_array( $p->post_status, $rev ? array( 'trash', 'auto-draft' ) : array( 'trash', 'auto-draft', 'inherit' ), true ) || ( ! $rev && 'revision' === $p->post_type ) || in_array( $p->post_type, array( 'attachment', 'digitalisimo_ai_chat' ), true ) ) continue;
-			foreach ( $like as $one ) if ( false !== stripos( $text, $one ) ) { $out[] = (object) array( 'fila' => $n, 'texto' => $text, 'ID' => $p->ID, 'post_title' => $p->post_title, 'post_type' => $p->post_type, 'post_name' => $p->post_name ?? '', 'post_parent' => $p->post_parent ?? 0, 'post_status' => $p->post_status ); break; }
+			foreach ( $not as $one ) if ( false !== stripos( $text, $one ) ) continue 2;
+			foreach ( $like as $one ) if ( false !== stripos( $text, $one ) ) { $out[] = (object) array( 'fila' => $n, 'texto' => $bare ? '' : $text, 'ID' => $p->ID, 'post_title' => $p->post_title, 'post_type' => $p->post_type, 'post_name' => $p->post_name ?? '', 'post_parent' => $p->post_parent ?? 0, 'post_status' => $p->post_status ); break; }
 		}
 	}
 	return array_slice( $out, 0, (int) end( $a ) );

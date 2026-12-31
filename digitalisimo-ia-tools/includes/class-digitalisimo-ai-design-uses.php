@@ -13,8 +13,8 @@ require_once __DIR__ . '/class-digitalisimo-ai-change-tool.php';
  * - Variables, clases y estilos de fábrica del editor nuevo. Lo que está dentro de una variable o de una clase se usa también donde
  *   se usa ella: se sigue la cadena. Su CSS propio va en base64 y se lee descifrado.
  *
- * La consulta sólo aparta candidatos; lo que cuenta lo decide PHP sobre el texto ya descifrado. Varias cosas se cuentan en una sola
- * pasada. Al llegar al tope se deja de contar, y se dice. Nunca se afirma que nadie lo usa: se dice que no se encontró.
+ * La consulta sólo aparta candidatos; lo que cuenta lo decide PHP sobre el texto ya descifrado. Con una sola cosa, lo que la nombra
+ * con todas sus letras (`sure`) se cuenta sin leer la página, que puede pesar mucho. Varias cosas se cuentan en una sola pasada. Al llegar al tope se deja de contar, y se dice. Nunca se afirma que nadie lo usa: se dice que no se encontró.
  */
 final class Digitalisimo_AI_Design_Uses {
 	const METAS = array( '_elementor_data', '_elementor_page_settings', '_elementor_code' );
@@ -121,10 +121,10 @@ final class Digitalisimo_AI_Design_Uses {
 	/* Cómo se reconoce cada cosa.                                          */
 	/* ------------------------------------------------------------------ */
 
-	/** Las señas de una cosa: `tokens` (referencias exactas), `regex` (sobre el texto descifrado), `font` (sólo donde se dice una letra) y `like` (para apartar candidatos). */
+	/** Las señas de una cosa: `tokens` (referencias exactas), `regex` (sobre el texto descifrado), `font` (sólo donde se dice una letra) `like` (para apartar candidatos) y `sure` (si está así en la base, lo usa). */
 	private static function signs( array $thing ) {
 		$id   = (string) $thing['id'];
-		$out  = array( 'tokens' => array(), 'regex' => array(), 'font' => array(), 'like' => array() );
+		$out  = array( 'tokens' => array(), 'regex' => array(), 'font' => array(), 'like' => array(), 'sure' => array() );
 		$safe = preg_match( '/^[A-Za-z0-9_-]{1,80}$/', $id );
 		switch ( $thing['kind'] ) {
 			case 'color':
@@ -132,6 +132,7 @@ final class Digitalisimo_AI_Design_Uses {
 				$color = 'color' === $thing['kind'];
 				if ( $safe ) {
 					$out['tokens'][] = $thing['kind'] . ':' . $id;
+					$out['sure'][]   = ( $color ? 'colors?id=' : 'typography?id=' ) . $id . '"';
 					$out['like']     = array( ( $color ? 'colors?id=' : 'typography?id=' ) . $id, '--e-global-' . $thing['kind'] . '-' . $id );
 				}
 				break;
@@ -145,12 +146,14 @@ final class Digitalisimo_AI_Design_Uses {
 				if ( '' !== trim( $id ) ) {
 					$name           = str_replace( '\ ', '\s+', preg_quote( $id, '#' ) );
 					$out['font'][]  = '#(?<![\p{L}\p{N}_-])' . $name . '(?![\p{L}\p{N}_-]|\s+[\p{L}\p{N}])#iu'; // Solo, entre comillas o en una lista: ver font_values().
+					$out['sure']    = array( 'font_family":' . wp_json_encode( $id ), 'font_family";s:' . strlen( $id ) . ':"' . $id . '"' );
 					$out['like']    = array_values( array_unique( array( $id, trim( (string) wp_json_encode( $id ), '"' ) ) ) );
 				}
 				break;
 			case 'icons':
 				$out['regex'][] = '#["\']?library["\']?\s*:\s*["\']' . preg_quote( $id, '#' ) . '["\']#i';
 				$out['like'][]  = $id;
+				$out['sure'][]  = '"library":' . wp_json_encode( $id );
 				$prefix         = (string) ( $thing['prefix'] ?? '' );
 				if ( '' !== $prefix ) {
 					$out['regex'][] = '#class\s*=\s*["\'](?:[^"\'>]*\s)?' . preg_quote( $prefix, '#' ) . '[A-Za-z0-9_-]#';
@@ -159,6 +162,7 @@ final class Digitalisimo_AI_Design_Uses {
 				break;
 			case 'global':
 				$out['regex'][] = '#["\']templateID["\']\s*:\s*["\']?' . (int) $id . '(?!\d)|\[elementor-template\b[^\]]*\bid\s*=\s*["\']?' . (int) $id . '(?!\d)#';
+				$out['sure']    = array( '"templateID":' . (int) $id . ',', '"templateID":' . (int) $id . '}', '"templateID":"' . (int) $id . '"' );
 				$out['like']    = array( '"templateID":' . (int) $id, '"templateID":"' . (int) $id . '"', '[elementor-template' );
 		}
 		if ( in_array( $thing['kind'], array( 'color', 'typography', 'variable', 'font' ), true ) ) {
@@ -171,6 +175,7 @@ final class Digitalisimo_AI_Design_Uses {
 	private static function carry( array &$signs, $kind, $id, $label ) {
 		$signs['tokens'][] = 'id:' . $id;
 		$signs['like'][]   = '"' . $id . '"';
+		$signs['sure'][]   = '"' . $id . '"';
 		if ( preg_match( '/^[A-Za-z0-9_-]{1,80}$/', $label ) ) {
 			if ( 'variable' === $kind ) {
 				$signs['tokens'][] = 'var:' . $label;
@@ -227,7 +232,9 @@ final class Digitalisimo_AI_Design_Uses {
 
 	/** Cuáles de las cosas buscadas salen en ese texto. @return array Sus claves. */
 	private static function hits( $raw, array $find ) {
-		$text   = self::plain( $raw );
+		// Descifrar cuesta: una referencia sola se lee igual sin hacerlo, salvo que haya CSS en base64.
+		$bare   = is_string( $raw ) && false === strpos( $raw, '"raw"' ) && ! array_filter( $find, function ( $signs ) { return $signs['regex'] || $signs['font']; } );
+		$text   = $bare ? $raw : self::plain( $raw );
 		$tokens = array();
 		if ( preg_match_all( '#(color|typography)s?\?id=([A-Za-z0-9_-]+)#', $text, $m, PREG_SET_ORDER ) ) {
 			foreach ( $m as $one ) {
@@ -339,30 +346,40 @@ final class Digitalisimo_AI_Design_Uses {
 		if ( ! $like ) {
 			return 0;
 		}
+		$sure  = 1 === count( $find ) ? array_values( array_unique( current( $find )['sure'] ) ) : array();
+		$key   = key( $find );
 		$metas = 'metas' === $source;
 		$text  = $metas ? 'm.meta_value' : 'p.post_content';
 		$row   = $metas ? 'm.meta_id' : 'p.ID';
-		$sql   = "SELECT {$row} AS fila, {$text} AS texto, p.ID, p.post_title, p.post_type, p.post_name, p.post_parent, p.post_status FROM " . ( $metas ? "{$db->postmeta} m INNER JOIN {$db->posts} p ON p.ID = m.post_id" : "{$db->posts} p" )
+		$any   = function ( array $list ) use ( $text ) { return '( ' . implode( ' OR ', array_fill( 0, count( $list ), "{$text} LIKE %s" ) ) . ' )'; };
+		$sql   = "SELECT {$row} AS fila, %%s AS texto, p.ID, p.post_title, p.post_type, p.post_name, p.post_parent, p.post_status FROM " . ( $metas ? "{$db->postmeta} m INNER JOIN {$db->posts} p ON p.ID = m.post_id" : "{$db->posts} p" )
 			. " WHERE {$row} > %d AND p.ID <> %d AND p.post_status NOT IN ( 'trash', 'auto-draft'" . ( $pending ? '' : ", 'inherit'" ) . " ) AND p.post_type NOT IN ( 'attachment', 'digitalisimo_ai_chat'" . ( $pending && $metas ? '' : ", 'revision'" ) . ' )'
 			. ( $metas ? ' AND m.meta_key IN ( ' . implode( ', ', array_fill( 0, count( self::METAS ), '%s' ) ) . ' )' : '' )
-			. ' AND ( ' . implode( ' OR ', array_fill( 0, count( $like ), "{$text} LIKE %s" ) ) . " ) ORDER BY {$row} ASC LIMIT %d";
-		$like  = array_map( function ( $one ) use ( $db ) { return '%' . $db->esc_like( $one ) . '%'; }, $like );
+			. ' AND %%s' . " ORDER BY {$row} ASC LIMIT %d";
+		$wild  = function ( array $list ) use ( $db ) { return array_map( function ( $one ) use ( $db ) { return '%' . $db->esc_like( $one ) . '%'; }, $list ); };
+		$runs  = array( array( $text, $any( $like ) . ( $sure ? ' AND NOT ' . $any( $sure ) : '' ), array_merge( $wild( $like ), $wild( $sure ) ), self::BATCH, false ) );
+		if ( $sure ) {
+			array_unshift( $runs, array( "''", $any( $sure ), $wild( $sure ), 1000, true ) );
+		}
 		$max   = (int) apply_filters( 'digitalisimo_ai_design_uses_max', self::MAX );
-		$last  = 0;
 		$total = 0;
-		do {
-			$rows = (array) $db->get_results( $db->prepare( $sql, array_merge( array( $last, (int) $kit ), $metas ? self::METAS : array(), $like, array( self::BATCH ) ) ) ); // phpcs:ignore WordPress.DB
-			foreach ( $rows as $one ) {
-				$last = (int) $one->fila;
-				if ( ++$total > $max ) {
-					return $max;
+		foreach ( $runs as $run ) {
+			list( $column, $where, $args, $batch, $certain ) = $run;
+			$last = 0;
+			do {
+				$rows = (array) $db->get_results( $db->prepare( str_replace( array( '%%s AS texto', 'AND %%s' ), array( $column . ' AS texto', 'AND ' . $where ), $sql ), array_merge( array( $last, (int) $kit ), $metas ? self::METAS : array(), $args, array( $batch ) ) ) ); // phpcs:ignore WordPress.DB
+				foreach ( $rows as $one ) {
+					$last = (int) $one->fila;
+					if ( ++$total > $max ) {
+						return $max;
+					}
+					$keys = $certain ? array( $key ) : self::hits( (string) $one->texto, $find );
+					if ( $keys ) {
+						$found( $one, $keys );
+					}
 				}
-				$keys = self::hits( (string) $one->texto, $find );
-				if ( $keys ) {
-					$found( $one, $keys );
-				}
-			}
-		} while ( count( $rows ) === self::BATCH );
+			} while ( count( $rows ) === $batch );
+		}
 		return 0;
 	}
 
