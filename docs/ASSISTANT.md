@@ -1738,7 +1738,7 @@ emergentes) va en su propia sección. Diseño escrito antes de programar; «Así
 | Qué trae el constructor | Dónde vive | Qué podía el Asistente | Qué falta |
 |---|---|---|---|
 | Colores y tipografías globales | kit, `system_*` y `custom_*` (`_elementor_page_settings`) | escribirlos con `update-page-settings` sobre el kit, sin esquema, sin decir quién los usa ni deshacer | esquema, tarjeta con antes y después, cuántas páginas los usan, deshacer |
-| Botones, imágenes, campos, títulos y enlaces, fondo, ancho y espaciado, puntos de quiebre, lightbox, CSS del sitio | kit, 13 pestañas (`get_tabs()`), unos 1 900 controles con sus variantes | igual | igual |
+| Botones, imágenes, campos, títulos y enlaces, fondo, ancho y espaciado, puntos de quiebre, lightbox, CSS del sitio | kit, 15 pestañas, unos 390 ajustes (630 con sus variantes por pantalla) | igual | igual |
 | Identidad (nombre, descripción, logo, ícono) | opciones de WordPress; el kit las copia | `site-settings` y `site-identity`, con tarjeta y deshacer | nada: aquí se manda a esas |
 | Página de mantenimiento o «próximamente» | opciones `elementor_maintenance_mode_*` | nada | verla, encenderla y apagarla |
 | Ajustes de una página (plantilla, fondo, relleno, ocultar título, CSS) | `_elementor_page_settings` de la entrada | `update-page-settings`, sin esquema ni deshacer | lo mismo que en el kit |
