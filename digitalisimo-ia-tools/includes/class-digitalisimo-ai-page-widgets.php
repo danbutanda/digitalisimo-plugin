@@ -191,6 +191,24 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 				$post_id = is_array( $params[0] ?? null ) ? (int) ( $params[0]['post_id'] ?? 0 ) : 0;
 				if ( is_array( $result ) && isset( $result['elements'] ) && self::hidden_pending( $post_id ) ) {
 					$result['pending_note'] = self::HIDDEN . ' Esta lectura no los trae: digitalisimo-ia/page-widgets sí los toma en cuenta, y elementor/publish-document los publica.';
+				} elseif ( is_array( $result ) && isset( $result['elements'] ) && '' !== self::archived_note( $post_id ) ) {
+					$result['pending_note'] = trim( (string) ( $result['pending_note'] ?? '' ) . ' ' . self::archived_note( $post_id ) );
+				}
+				return $result;
+			};
+			return $args;
+		}
+		if ( 'elementor/update-page-settings' === $name ) {
+			// Guarda directo en la página publicada: si la persona tiene cambios suyos sin publicar ahí, se le dice que siguen.
+			if ( isset( $args['output_schema']['properties'] ) && is_array( $args['output_schema']['properties'] ) ) {
+				$args['output_schema']['properties']['pending_note'] = array( 'type' => 'string', 'description' => 'A short note (Spanish) on changes of yours that are saved and not published.' );
+			}
+			$args['execute_callback'] = static function ( ...$params ) use ( $inner ) {
+				$post_id = is_array( $params[0] ?? null ) ? (int) ( $params[0]['post_id'] ?? 0 ) : 0;
+				$had     = $post_id && current_user_can( 'edit_post', $post_id ) && self::own_pending( $post_id );
+				$result  = call_user_func_array( $inner, $params );
+				if ( $had && is_array( $result ) ) {
+					$result['pending_note'] = self::own_pending( $post_id ) ? 'Estos ajustes ya se ven en el sitio. Tus demás cambios en esa página siguen guardados sin publicar: se publican con elementor/publish-document.' : trim( 'Estos ajustes ya se ven en el sitio. ' . self::archived_note( $post_id ) );
 				}
 				return $result;
 			};
@@ -216,6 +234,12 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			return $result;
 		};
 		return $args;
+	}
+
+	/** Lo confirmado que pasó al historial porque alguien guardó la página con otro diseño (Digitalisimo_AI_Pending_Guard), dicho; o ''. */
+	private static function archived_note( $post_id ) {
+		$told = class_exists( 'Digitalisimo_AI_Pending_Guard' ) ? Digitalisimo_AI_Pending_Guard::told( $post_id ) : null;
+		return $told ? $told['texto'] . ' (revisión ' . $told['revision_id'] . ')' : '';
 	}
 
 	const HIDDEN = 'Tus cambios confirmados en esta página siguen sin publicar: después cambió otra cosa suya (el título, la contraseña, el autor…) y el constructor ya no los muestra.';
@@ -602,9 +626,12 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 	 * Guarda el árbol como las herramientas del constructor. Antes comprueba que guardar no borraría piezas de un
 	 * complemento apagado, y después relee para confirmar.
 	 *
+	 * @param array|null $was El árbol sobre el que se armó `$tree`. Entre leerlo y escribir puede guardar otra persona desde el
+	 *                        editor, que no usa nuestro candado: si ya no es el mismo, no se escribe. null: devolver lo de antes.
+	 * @param string     $base La huella del diseño de la página cuando se leyó (`design_of()`).
 	 * @return array|WP_Error El árbol como quedó guardado.
 	 */
-	private static function save( $post_id, array $tree ) {
+	private static function save( $post_id, array $tree, $was = null, $base = '' ) {
 		$lost = self::unregistered( $tree );
 		if ( $lost ) {
 			return self::error( 'would_lose', 'Esta página tiene ' . self::count_words( count( $lost ), 'pieza', 'piezas' ) . ' de un complemento que no está activo (' . self::join( array_slice( array_values( array_unique( $lost ) ), 0, 4 ) ) . '): si la guardo desde aquí, el constructor las borraría. No cambié nada: activa ese complemento o quita esas piezas en el editor.', 409 );
@@ -612,6 +639,15 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		$doc = self::builder_doc( $post_id );
 		if ( ! $doc || ! class_exists( self::MUTATOR ) ) {
 			return self::error( 'no_document', 'No pude abrir ese documento con el constructor. No cambié nada.', 409 );
+		}
+		if ( null !== $was ) {
+			self::reread_post( $post_id );
+			$now = self::tree( $post_id );
+			if ( is_wp_error( $now ) || self::hash( $now ) !== self::hash( $was ) || ( '' !== $base && self::design_of( $post_id ) !== $base ) ) {
+				return self::stale();
+			}
+			$doc = self::builder_doc( $post_id );
+			self::set_aside( $post_id, $doc );
 		}
 		// ¿Se suma a lo que ya estaba pendiente, o es un autoguardado nuevo sobre el diseño de hoy?
 		$added = method_exists( $doc, 'get_post' ) && (int) $doc->get_post()->ID !== (int) $post_id;
@@ -638,21 +674,25 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		if ( $hidden && is_array( $kept ) && (int) $saved->get_post()->ID === $hidden ) {
 			update_metadata( 'post', $hidden, '_elementor_page_settings', wp_slash( $kept ) );
 		}
-		self::mark_base( $post_id, $saved, $added );
+		self::mark_base( $post_id, $saved, $added, $base );
 		// El CSS y la caché de ESE documento los quita el propio guardado del constructor (Document::save()): no se vacía
 		// la caché de todo el sitio por una pieza.
 		$now = self::tree( $post_id );
 		return is_wp_error( $now ) ? self::error( 'save_failed', 'No pude confirmar que se guardó. Revisa la página antes de repetir.', 500 ) : $now;
 	}
 
-	/** Anota en el autoguardado sobre qué diseño de la página se hizo (BASE_META). Si se sumó a lo de otra herramienta, no se sabe. */
-	private static function mark_base( $post_id, $saved, $added ) {
+	/**
+	 * Anota en el autoguardado sobre qué diseño de la página se hizo (BASE_META). Si se sumó a lo de otra herramienta, no se sabe.
+	 * La huella es la que se tomó AL LEER la página (`$read`), nunca la de después de escribir: si alguien la rediseñó en ese
+	 * instante, tomarla al final decía que lo confirmado se hizo sobre lo de ahora, y publicarlo borraba lo de esa persona.
+	 */
+	private static function mark_base( $post_id, $saved, $added, $read = '' ) {
 		$auto = is_object( $saved ) && method_exists( $saved, 'get_post' ) ? (int) $saved->get_post()->ID : 0;
 		if ( ! $auto || $auto === (int) $post_id || ! function_exists( 'update_metadata' ) ) {
 			return;
 		}
 		$mark = get_metadata( 'post', $auto, self::BASE_META, true );
-		$base = $added ? ( is_array( $mark ) && self::$adding === (string) ( $mark['suyo'] ?? '' ) ? (string) $mark['base'] : '' ) : self::design_of( $post_id );
+		$base = $added ? ( is_array( $mark ) && self::$adding === (string) ( $mark['suyo'] ?? '' ) ? (string) $mark['base'] : '' ) : ( '' !== $read ? $read : self::design_of( $post_id ) );
 		if ( '' === $base ) {
 			delete_metadata( 'post', $auto, self::BASE_META );
 			return;
@@ -662,6 +702,69 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 
 	/** @var string El diseño del autoguardado justo antes de sumarle un cambio. */
 	private static $adding = '';
+
+	/** En el autoguardado (o el borrador): su diseño de antes, mientras se escribe el nuevo. Se quita en cuanto se comprueba qué quedó. */
+	const ASIDE_META = '_digitalisimo_ai_aside';
+
+	/** @var array|null Lo apartado en esta petición: `id` (0: no había autoguardado), `data` y la marca de su base. */
+	private static $aside = null;
+
+	/**
+	 * Aparta el diseño que se va a sobrescribir. Devolver lo de antes guardándolo otra vez con el constructor no sirve si lo que
+	 * falla es otro complemento en cada guardado: con esto se devuelve directo a la base (put_back()).
+	 */
+	private static function set_aside( $post_id, $doc ) {
+		self::$aside = null;
+		if ( ! $doc || ! method_exists( $doc, 'get_post' ) || ! function_exists( 'get_metadata' ) || ! function_exists( 'update_metadata' ) ) {
+			return;
+		}
+		$id    = (int) $doc->get_post()->ID;
+		$live  = in_array( (string) get_post_status( $post_id ), array( 'publish', 'private' ), true );
+		$fresh = $id === (int) $post_id && $live; // Se escribirá en un autoguardado: ¿ya había uno?
+		$auto  = $fresh ? self::own_autosave( $post_id ) : null;
+		$id    = $fresh ? ( $auto ? (int) $auto->ID : 0 ) : $id;
+		self::$aside = array( 'post' => (int) $post_id, 'id' => $id, 'data' => $id ? get_metadata( 'post', $id, '_elementor_data', true ) : '', 'base' => $id ? get_metadata( 'post', $id, self::BASE_META, true ) : '' );
+		if ( $id && is_string( self::$aside['data'] ) && '' !== self::$aside['data'] ) {
+			update_metadata( 'post', $id, self::ASIDE_META, wp_slash( self::$aside['data'] ) );
+		}
+	}
+
+	/** Devuelve a la base lo que se apartó, sin pasar por el guardado del constructor. ¿Se pudo? */
+	private static function put_back( $post_id ) {
+		$aside = self::$aside;
+		if ( ! $aside || $aside['post'] !== (int) $post_id ) {
+			return false;
+		}
+		if ( ! $aside['id'] ) {
+			// No había autoguardado: el que dejó este intento se quita, y la página sigue como estaba.
+			$auto = self::own_autosave( $post_id );
+			if ( $auto && function_exists( 'wp_delete_post_revision' ) ) {
+				wp_delete_post_revision( (int) $auto->ID );
+			}
+			return true;
+		}
+		if ( ! is_string( $aside['data'] ) || '' === $aside['data'] ) {
+			return false;
+		}
+		update_metadata( 'post', $aside['id'], '_elementor_data', wp_slash( $aside['data'] ) );
+		if ( is_array( $aside['base'] ) ) {
+			update_metadata( 'post', $aside['id'], self::BASE_META, $aside['base'] );
+		} else {
+			delete_metadata( 'post', $aside['id'], self::BASE_META );
+		}
+		foreach ( array( '_elementor_css', '_elementor_element_cache' ) as $stale ) {
+			delete_metadata( 'post', $aside['id'], $stale );
+		}
+		return true;
+	}
+
+	/** Ya se sabe qué quedó: lo apartado sobra. */
+	private static function clear_aside() {
+		if ( self::$aside && self::$aside['id'] && function_exists( 'delete_metadata' ) ) {
+			delete_metadata( 'post', self::$aside['id'], self::ASIDE_META );
+		}
+		self::$aside = null;
+	}
 
 	/**
 	 * Después de un guardado que falló o que no dejó lo esperado, lo que de verdad quedó, leído de la base: `before` (nada
@@ -689,6 +792,13 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			$now = self::tree( $post_id );
 			if ( ! is_wp_error( $now ) && self::hash( $now ) === self::hash( $before ) ) {
 				return array( 'before', true );
+			}
+			if ( self::put_back( $post_id ) ) {
+				self::unstick( $post_id );
+				$now = self::tree( $post_id );
+				if ( ! is_wp_error( $now ) && self::hash( $now ) === self::hash( $before ) ) {
+					return array( 'before', true );
+				}
 			}
 		}
 		return array( '', false );
@@ -1203,6 +1313,10 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		$note = null === $values ? '' : self::menu_note( $at['node'], $values );
 		if ( '' !== $note ) {
 			$out['menu'] = $note;
+		}
+		$told = isset( $post ) ? self::archived_note( $post->ID ) : '';
+		if ( '' !== $told ) {
+			$out['aviso'] = $told;
 		}
 		$route = self::route( (string) $widget->get_name() );
 		if ( $route ) {
@@ -2590,6 +2704,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			// Otra vez, con el candado puesto y sobre lo guardado AHORA (de la base, no de lo que esta petición ya tenía leído).
 			// Si la página ya no es la que vio la persona en la tarjeta (`plan_seal`), o cambió en este instante, no se escribe.
 			self::reread_post( $post->ID );
+			$base  = self::design_of( $post->ID ); // Antes de leer el árbol: ver save() y mark_base().
 			$input = is_array( self::$input ) ? self::$input : array();
 			$fresh = self::plan( $input );
 			if ( is_wp_error( $fresh ) ) {
@@ -2617,7 +2732,11 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			}
 			// La copia para deshacer, ANTES de escribir. Desde aquí sólo se quita si se comprobó que la página está como antes.
 			$id     = self::add( $entry );
-			$saved  = self::save( (int) $post->ID, $plan['after'] );
+			$saved  = self::save( (int) $post->ID, $plan['after'], $plan['tree'], $base );
+			if ( is_wp_error( $saved ) && self::ERR . 'stale' === $saved->get_error_code() ) {
+				self::drop( $id ); // Alguien guardó la página en este instante: no se escribió nada.
+				return $saved;
+			}
 			$target = 'duplicate' === $action ? (string) $plan['piece'] : (string) $plan['element'];
 			$why    = '';
 			$fell   = '';
@@ -2641,7 +2760,8 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 					return self::error( 'save_failed', $why . ( $returned ? ' Devolví la página a como estaba.' : ' La página está como estaba: no cambié nada.' ), $returned || ! is_wp_error( $saved ) ? 500 : 409 );
 				}
 				if ( 'after' !== $state ) {
-					$left = self::tree( (int) $post->ID );
+					self::$aside = null; // Lo apartado se queda en la base (ASIDE_META): es lo único que tiene el diseño de antes.
+					$left        = self::tree( (int) $post->ID );
 					if ( 'move' === $action && ! is_wp_error( $left ) && ! self::locate( $left, (string) $plan['element'] ) ) {
 						// Se quería mover y se perdió: deshacer es devolverla a su lugar, y para eso hace falta la pieza.
 						list( $copy ) = self::without_secrets( $plan['node'] );
@@ -2721,6 +2841,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			$out['nota'] = implode( ' ', $note );
 			return $out;
 		} finally {
+			self::clear_aside();
 			Digitalisimo_AI_Assistant_Guard::unlock( $lock );
 		}
 	}
@@ -2855,6 +2976,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		try {
 			// Otra vez sobre lo guardado ahora, con el candado puesto.
 			self::reread_post( $post->ID );
+			$base  = self::design_of( $post->ID );
 			$fresh = self::undo_check( $entry );
 			if ( is_wp_error( $fresh ) ) {
 				return $fresh;
@@ -2866,13 +2988,17 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 				return self::stale();
 			}
 			$warn  = array();
-			$saved = self::save( (int) $post->ID, $fresh['after'] );
+			$saved = self::save( (int) $post->ID, $fresh['after'], $fresh['tree'], $base );
+			if ( is_wp_error( $saved ) && self::ERR . 'stale' === $saved->get_error_code() ) {
+				return $saved;
+			}
 			$rest  = is_wp_error( $saved ) ? null : self::diff( $fresh['after'], $saved );
 			if ( null === $rest || $rest['removed'] ) {
 				$why                      = null === $rest ? $saved->get_error_message() : 'Al guardar, el constructor quitó ' . self::count_words( count( $rest['removed'] ), 'pieza', 'piezas' ) . ' que nadie pidió quitar.';
 				$why                      = rtrim( str_replace( ' No cambié nada.', '', $why ) );
 				list( $state, $returned ) = self::settle( (int) $post->ID, $fresh['tree'], $fresh['after'] );
 				if ( 'after' !== $state ) {
+					self::$aside = 'before' === $state ? self::$aside : null;
 					// La copia sigue guardada: no se deshizo.
 					return self::error( 'save_failed', $why . ( 'before' === $state ? ' No se deshizo: la página está como antes de intentarlo.' : ' Se deshizo a medias: revisa la página. La copia sigue guardada para intentarlo otra vez.' ), 'before' === $state && ! $returned ? 409 : 500 );
 				}
@@ -2903,6 +3029,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			}
 			return $out;
 		} finally {
+			self::clear_aside();
 			Digitalisimo_AI_Assistant_Guard::unlock( $lock );
 		}
 	}

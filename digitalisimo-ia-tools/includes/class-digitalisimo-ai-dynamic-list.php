@@ -379,6 +379,15 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 	/* Permiso y lectura.                                                   */
 	/* ------------------------------------------------------------------ */
 
+	/**
+	 * Por el MCP, WordPress cambia cualquier negativa del permiso por un «sin permiso» sin motivo. Que la persona tenga
+	 * cambios confirmados sin publicar no es un permiso que falte: lo dice execute(), con su motivo (el plan se arma igual).
+	 */
+	public static function permission( $input = null ) {
+		$can = parent::permission( $input );
+		return is_wp_error( $can ) && self::ERR . 'pending' === $can->get_error_code() && ! ( class_exists( 'Digitalisimo_AI_Assistant_Context', false ) && Digitalisimo_AI_Assistant_Context::allows( self::NAME ) ) ? true : $can;
+	}
+
 	protected static function can( $action, array $input ) {
 		if ( ! current_user_can( 'edit_posts' ) ) {
 			return self::forbidden( 'Tu usuario no puede editar páginas.' );

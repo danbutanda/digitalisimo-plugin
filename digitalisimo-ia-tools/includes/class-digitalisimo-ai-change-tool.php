@@ -328,13 +328,13 @@ abstract class Digitalisimo_AI_Change_Tool {
 	 * ¿Sobre qué diseño de la página se hizo ese autoguardado? '' si no se sabe: lo hizo otra herramienta, o ésta y después
 	 * otra lo volvió a escribir (WordPress reutiliza el mismo autoguardado de cada persona).
 	 */
-	protected static function base_of( $autosave_id ) {
+	public static function base_of( $autosave_id ) {
 		$mark = function_exists( 'get_metadata' ) ? get_metadata( 'post', (int) $autosave_id, self::BASE_META, true ) : '';
 		return is_array( $mark ) && (string) ( $mark['suyo'] ?? '' ) === self::design_of( $autosave_id ) ? (string) ( $mark['base'] ?? '' ) : '';
 	}
 
 	/** ¿Ese autoguardado es de un diseño que la página ya no tiene? */
-	protected static function is_outdated( $autosave_id, $post_id ) {
+	public static function is_outdated( $autosave_id, $post_id ) {
 		$base = self::base_of( $autosave_id );
 		return '' !== $base && self::design_of( $post_id ) !== $base;
 	}
@@ -345,7 +345,7 @@ abstract class Digitalisimo_AI_Change_Tool {
 	 * diseño que la página tiene ahora. Nunca se le cambia la fecha para que lo vea: con otra persona guardando a la vez, lo
 	 * viejo tapaba su rediseño.
 	 */
-	protected static function hidden_pending( $post_id ) {
+	public static function hidden_pending( $post_id ) {
 		$post_id = (int) $post_id;
 		$auto    = $post_id > 0 ? self::own_autosave( $post_id ) : null;
 		$page    = $auto ? get_post( $post_id ) : null;
