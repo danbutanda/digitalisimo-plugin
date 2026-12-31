@@ -2031,6 +2031,12 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		}
 		// Lo que una versión anterior trae ya puesto al crearse (vacío en los demás): encima va lo pedido.
 		$base    = self::loaded_settings( array( 'id' => 'nuevo00', 'elType' => 'widget', 'widgetType' => (string) $widget->get_name(), 'settings' => array(), 'elements' => array(), 'isInner' => false ) );
+		foreach ( array_keys( $wanted ) as $key ) {
+			// Una pieza nueva lleva la lista que se pide: la de fábrica no se empareja con ella.
+			if ( 'repeater' === (string) ( $controls[ $key ]['type'] ?? '' ) ) {
+				unset( $base[ $key ] );
+			}
+		}
 		$fonts   = self::own_fonts( $wanted, $controls, $base );
 		$checked = Digitalisimo_AI_Widget_Schema::validate( self::with_fonts( $wanted, $fonts ), $controls, $base ) + array( 'fonts' => $fonts );
 		if ( $checked['errors'] ) {

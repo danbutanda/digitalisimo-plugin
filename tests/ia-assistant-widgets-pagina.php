@@ -1105,6 +1105,11 @@ $raw( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) );
 check( $old === w_raw( $px ), 'W31: y deshacer la deja idéntica' );
 $g    = $T::definition()['description'];
 check( false !== strpos( $g, '_id' ), 'W31: la descripción de la herramienta ya dice que cada elemento va con su _id' );
+// Al poner una heredada, su lista de fábrica ya venía cargada y la que se pedía se comparaba contra ésa: no se podía poner.
+\Elementor\Plugin::$instance->widgets_manager->types['lista-antes'] = new Digi_PW_Widget( 'lista-antes', 'Lista de antes', $adv + array( 'section_i' => $c( 'section_i', 'section' ), 'icon_list' => $c( 'icon_list', 'repeater', 'content', array( 'section' => 'section_i', 'fields' => array( 'text' => $c( 'text', 'text', '' ) ) ) ) ), array( 'panel' => false ) );
+$GLOBALS['pw_load']['lista-antes'] = function ( array $s ) { return $s + array( 'icon_list' => array( array( '_id' => '', 'text' => 'De fábrica 1' ), array( '_id' => '', 'text' => 'De fábrica 2' ) ) ); };
+$add  = $raw( array( 'action' => 'add', 'post_id' => $px, 'widget_type' => 'lista-antes', 'settings' => array( 'icon_list' => array( array( 'text' => 'La mía' ) ) ), 'place' => array( 'after' => 'lz00001' ) ) );
+check( ! is_wp_error( $add ) && array( 'La mía' ) === array_column( w_find( w_tree( $px ), $add['element_id'] )['settings']['icon_list'], 'text' ), 'W31: una heredada se pone con su lista, sin pedir los _id de la de fábrica: ' . w_msg( $add ) );
 
 /* ---------------- W32: qué cuenta como clave ---------------- */
 $S = 'Digitalisimo_AI_Widget_Schema';

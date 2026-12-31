@@ -1671,6 +1671,8 @@ poner ni configurar. Diseño (esta sección se escribió antes de programar; lo 
     borraría código o cambiaría el CSS de otra pieza.
   - **A dónde se mandan datos**: `link_to`, `…_visibility_to` o el color de un aviso ya no piden casilla (`NOT_DATA`). Una
     condición de visibilidad se nombra en la tarjeta y, si esconde la pieza, se dice eso y no que «sale vacía».
+  - **Una heredada se pone con su lista**: la de fábrica ya venía cargada y la pedida se comparaba contra ésa (lo encontró el
+    barrido con `bdt-hover-video`).
   - **Sin corregir**: sin permiso de HTML libre, guardar puede reescribir otra pieza de una forma que se ve igual (`&` por
     `&amp;`, el orden de los atributos) y sólo se avisa; un texto entre corchetes con un signo igual («[Promo 2x1 = gratis]»)
     pide casilla de más; y una clave quitada no vuelve nunca al deshacer.
@@ -1680,25 +1682,25 @@ poner ni configurar. Diseño (esta sección se escribió antes de programar; lo 
   secciones como piezas (se crean sólo como envoltorio de un widget); insertar un widget global existente en otra
   página; el grupo `seo` a pedido (liberaría otros 21 000 caracteres en todos los sitios).
 
-**Barrido real** (2026-12-29, WordPress 7.2, el constructor y WooCommerce 11.2.1, página con contenedores): de 553 widgets
-registrados, 22 son atómicos y 4 no son piezas; se probaron los 527 restantes, cada uno de punta a punta (esquema entero,
+**Barrido real** (2026-12-29, y 55 repetidos el 30; WordPress 7.2, el constructor y WooCommerce 11.2.1, página con
+contenedores): de 554 widgets registrados, 23 son atómicos y 4 no son piezas; se probaron los 527 restantes, cada uno de punta a punta (esquema entero,
 agregar, deshacer idéntico, un ajuste de cada tipo de control, duplicar, mover, quitar y verlo como visitante).
 
 | Resultado | Widgets |
 |---|---|
-| Pasan todo | 455 |
-| … se ven en una página corriente / sólo con su contenido o en su lugar (ficha, pedido, archivo…) / sale su caja, lo de dentro lo pone JavaScript o un servicio | 345 / 104 / 6 |
+| Pasan todo | 456 |
+| … se ven en una página corriente / sólo con su contenido o en su lugar (ficha, pedido, archivo…) / sale su caja, lo de dentro lo pone JavaScript o un servicio | 357 / 93 / 6 |
 | No se ponen y se dice por qué: les falta su complemento (62) o son copias de un widget global (2) | 64 |
 | La herramienta hace todo bien, pero no se vieron en el ensayo, y lo avisa: tres piden encender un módulo de la Tienda; uno, un atributo de muestras; la galería de WordPress, sin aclarar | 5 |
-| Dejan un aviso de PHP con la depuración encendida | 3 |
+| Dejan un aviso de PHP con la depuración encendida | 2 |
 
-Lo que falta de esos tres: `author-box` y su heredado leen `author_avatar.id` sin comprobar que exista
-(`modules/theme-elements/widgets/author-box.php`, en Elements), y `bdt-post-gallery` registra dos veces los estilos de su
-paginación. Además, `digitalisimo-post-content` y `digitalisimo-woo-product-content` en una página corriente salen vacíos y la
-herramienta no lo avisa. Los demás avisos de ese tipo (nueve heredados) eran una sola causa y se corrigieron en DIGITALÍSIMO
-Migración (`Legacy_Adapter`). De los que el editor ofrece en su panel pasan 247 de 252. 461 se barrieron
-antes de unir los grupos de contenido y de administración; 66, los que dependían de un arreglo entre ellos, se repitieron
-después de unir el de contenido (44) o los dos (25).
+Lo que falta de esos dos: `author-box` y su heredado leen `author_avatar.id` sin comprobar que exista
+(`modules/theme-elements/widgets/author-box.php`, en Elements). Además, `digitalisimo-post-content` y
+`digitalisimo-woo-product-content` en una página corriente salen vacíos y la herramienta no lo avisa. Los avisos de estilos
+repetidos de los heredados eran una sola causa y se corrigieron en DIGITALÍSIMO Migración (`Legacy_Adapter::all_names()`),
+también en la página pública. De los que el editor ofrece en su panel pasan 247 de 252. Los 527 se barrieron
+el 29; los 43 cuyas listas venían sin `_id`, los 7 con avisos de PHP y los 5 que no se vieron, se repitieron el 30 con
+el código final. No se barrió otra estructura (secciones y columnas) ni una red de sitios.
 
 Pruebas: `tests/ia-assistant-widgets-pagina.php` (W1–W33, con un constructor simulado en
 `tests/ia-assistant-agent/elementor-widgets.php`; el nombre `ia-assistant-widgets.php` ya era de las barras laterales
