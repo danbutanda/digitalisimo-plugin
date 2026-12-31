@@ -499,6 +499,146 @@ abstract class Digitalisimo_AI_Change_Tool {
 		return function_exists( 'sanitize_meta' ) ? sanitize_meta( $key, $value, 'post', $type ) : $value;
 	}
 
+	/**
+	 * Lo que YA estaba en el diseño y esta persona no toca, byte por byte, mientras corre `$fn` (un guardado del constructor).
+	 * Sin `unfiltered_html`, el constructor limpia el diseño ENTERO al guardarlo, dos veces: un «&» en el enlace de otra pieza
+	 * pasaba a «&amp;» y un mapa se borraba. El saneado sigue corriendo igual; después, a cada valor que el cambio no toca se le
+	 * regresa el que tiene AHORA la base en esa misma pieza y ese mismo ajuste. Lo que se guarda es, siempre, o lo saneado o lo
+	 * que ya estaba ahí: nada de lo que escriba esta persona se salta la limpieza.
+	 *
+	 * @param array   $after El diseño que se va a guardar.
+	 * @param array[] $bases El diseño (o sus dos formas: guardado y como lo carga el constructor) que hay ahora en la base.
+	 * @param int     $post_id La página, para saber qué filtro usa su tipo.
+	 */
+	protected static function keeping( array $after, array $bases, callable $fn, $post_id = 0 ) {
+		if ( current_user_can( 'unfiltered_html' ) || ! function_exists( 'add_filter' ) || ! function_exists( 'remove_filter' ) ) {
+			return $fn();
+		}
+		$same = self::kept_values( $after, $bases );
+		$back = static function ( $value ) use ( $same ) {
+			$tree = is_string( $value ) && $same ? json_decode( $value, true ) : null;
+			if ( ! is_array( $tree ) ) {
+				return $value;
+			}
+			$new = wp_json_encode( self::give_back( $tree, $same ) );
+			return is_string( $new ) ? $new : $value;
+		};
+		// WordPress usa uno u otro según el tipo tenga o no el suyo: agregar el de un tipo que no lo tiene apagaría el general.
+		$hooks = array( 'sanitize_post_meta__elementor_data' );
+		$type  = (string) ( get_post( (int) $post_id )->post_type ?? '' );
+		if ( '' !== $type && function_exists( 'has_filter' ) && has_filter( 'sanitize_post_meta__elementor_data_for_' . $type ) ) {
+			$hooks[] = 'sanitize_post_meta__elementor_data_for_' . $type;
+		}
+		foreach ( $hooks as $hook ) {
+			add_filter( $hook, $back, PHP_INT_MAX );
+		}
+		try {
+			return $fn();
+		} finally {
+			foreach ( $hooks as $hook ) {
+				remove_filter( $hook, $back, PHP_INT_MAX );
+			}
+		}
+	}
+
+	/** Un diseño con lo intacto de vuelta: lo saneado, salvo los valores de `$same` (kept_values()). */
+	protected static function give_back( array $tree, array $same ) {
+		foreach ( $tree as $i => $el ) {
+			if ( ! is_array( $el ) ) {
+				continue;
+			}
+			$one = $same[ (string) ( $el['id'] ?? '' ) ] ?? null;
+			if ( $one && self::kind_print( $el ) === $one['kind'] ) {
+				$el = self::put_same( $el, $one['has'] ); // `has` nunca trae `elements`.
+			}
+			if ( is_array( $el['elements'] ?? null ) ) {
+				$el['elements'] = self::give_back( $el['elements'], $same );
+			}
+			$tree[ $i ] = $el;
+		}
+		return $tree;
+	}
+
+	/** De cada pieza que sigue siendo la misma, los textos que quedan como están en la base y que el saneado cambiaría. */
+	protected static function kept_values( array $after, array $bases ) {
+		$index = function ( array $tree ) use ( &$index ) {
+			$out = array();
+			foreach ( $tree as $el ) {
+				if ( is_array( $el ) ) {
+					$out[] = $el;
+					$out   = array_merge( $out, $index( is_array( $el['elements'] ?? null ) ? $el['elements'] : array() ) );
+				}
+			}
+			return $out;
+		};
+		// Un id repetido no dice cuál es cuál: esa pieza se sanea como siempre.
+		$by_id = function ( array $tree ) use ( $index ) {
+			$out = array();
+			foreach ( $index( $tree ) as $el ) {
+				$id         = (string) ( $el['id'] ?? '' );
+				$out[ $id ] = '' === $id || array_key_exists( $id, $out ) ? null : $el;
+			}
+			return array_filter( $out );
+		};
+		$bases = array_map( $by_id, $bases );
+		$out   = array();
+		foreach ( $by_id( $after ) as $id => $el ) {
+			foreach ( $bases as $base ) {
+				if ( ! isset( $base[ $id ] ) || self::kind_print( $base[ $id ] ) !== self::kind_print( $el ) ) {
+					continue;
+				}
+				$was = $base[ $id ];
+				$now = $el;
+				unset( $was['elements'], $now['elements'] );
+				$has = self::same_values( $now, $was );
+				if ( $has ) {
+					$out[ $id ] = array( 'kind' => self::kind_print( $el ), 'has' => isset( $out[ $id ] ) ? array_replace_recursive( $has, $out[ $id ]['has'] ) : $has );
+				}
+			}
+		}
+		return $out;
+	}
+
+	private static function kind_print( array $el ) {
+		return (string) ( $el['elType'] ?? '' ) . '|' . (string) ( $el['widgetType'] ?? '' );
+	}
+
+	/** Los textos iguales en `$now` y `$was` que el saneado cambiaría, con la forma de `$now`; en una lista, cada elemento con el de su `_id`. */
+	private static function same_values( array $now, array $was ) {
+		$out = array();
+		foreach ( $now as $k => $v ) {
+			$old = $was[ $k ] ?? null;
+			if ( is_int( $k ) && is_array( $v ) && is_scalar( $v['_id'] ?? null ) && '' !== (string) $v['_id'] ) {
+				$hits = array_values( array_filter( $was, function ( $one ) use ( $v ) { return is_array( $one ) && (string) ( $one['_id'] ?? '' ) === (string) $v['_id']; } ) );
+				$old  = 1 === count( $hits ) ? $hits[0] : null;
+			}
+			if ( is_array( $v ) && is_array( $old ) ) {
+				$in = self::same_values( $v, $old );
+				if ( $in ) {
+					$out[ $k ] = $in;
+				}
+			} elseif ( is_string( $v ) && $v === $old && wp_kses_post( $v ) !== $v ) {
+				$out[ $k ] = $v;
+			}
+		}
+		return $out;
+	}
+
+	/** Regresa cada texto intacto, sólo donde quedó su versión saneada: si algo más lo cambió al guardar, no se pisa. */
+	private static function put_same( array $value, array $has ) {
+		foreach ( $has as $k => $v ) {
+			if ( ! array_key_exists( $k, $value ) ) {
+				continue;
+			}
+			if ( is_array( $v ) ) {
+				$value[ $k ] = is_array( $value[ $k ] ) ? self::put_same( $value[ $k ], $v ) : $value[ $k ];
+			} elseif ( is_string( $value[ $k ] ) && in_array( $value[ $k ], array( wp_kses_post( $v ), wp_kses_post( wp_kses_post( $v ) ) ), true ) ) {
+				$value[ $k ] = $v;
+			}
+		}
+		return $value;
+	}
+
 	/** Los de esos ajustes que a esta persona se le guardarían distintos: [] si puede guardarlos todos tal cual. @return string[] */
 	protected static function would_alter( array $settings, $key, $type ) {
 		if ( current_user_can( 'unfiltered_html' ) ) {

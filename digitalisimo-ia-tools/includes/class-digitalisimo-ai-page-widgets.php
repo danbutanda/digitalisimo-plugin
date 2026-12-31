@@ -242,13 +242,32 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			$auto    = $may ? self::own_autosave( $post_id ) : null;
 			$real    = $auto && self::base_of( $auto->ID ) !== self::design_of( $auto->ID );
 			$old     = $may && self::shelve_old_design( $post_id ) && $real;
-			$result  = call_user_func_array( $inner, $params );
+			$draft   = $auto && ! $old && ! current_user_can( 'unfiltered_html' ) ? self::stored_tree( $auto->ID ) : array();
+			if ( $draft ) {
+				// Publicar copia el diseño entero a la página, y a esta persona se lo limpia otra vez: lo que la página ya tiene, igual.
+				$live  = self::stored_tree( $post_id );
+				$bases = array( $live, self::loaded( $live ) );
+				$dirty = self::scrubbed( $draft, array(), $bases[0], $bases[1] );
+				if ( '' !== $dirty ) {
+					return self::error( 'sanitized', 'No lo publiqué. ' . $dirty, 409 );
+				}
+				$result = self::keeping( $draft, $bases, function () use ( $inner, $params ) { return call_user_func_array( $inner, $params ); }, $post_id );
+			} else {
+				$result = call_user_func_array( $inner, $params );
+			}
 			if ( $old && is_array( $result ) ) {
 				$result['old_changes'] = 'Tenías cambios sin publicar hechos sobre un diseño anterior de la página (alguien la rediseñó después): no se publicaron, para no borrar lo de ahora. Siguen en el historial de la página, en el editor.';
 			}
 			return $result;
 		};
 		return $args;
+	}
+
+	/** El diseño como está escrito en la base, sin pasar por el constructor. */
+	private static function stored_tree( $id ) {
+		$raw  = function_exists( 'get_metadata' ) ? get_metadata( 'post', (int) $id, '_elementor_data', true ) : '';
+		$tree = is_string( $raw ) ? json_decode( $raw, true ) : $raw;
+		return is_array( $tree ) ? array_values( array_filter( $tree, 'is_array' ) ) : array();
 	}
 
 	/** Lo confirmado que pasó al historial porque alguien guardó la página con otro diseño (Digitalisimo_AI_Pending_Guard), dicho; o ''. */
@@ -634,9 +653,10 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 	 * @param array|null $was El árbol sobre el que se armó `$tree`. Entre leerlo y escribir puede guardar otra persona desde el
 	 *                        editor, que no usa nuestro candado: si ya no es el mismo, no se escribe. null: devolver lo de antes.
 	 * @param string     $base La huella del diseño de la página cuando se leyó (`design_of()`).
+	 * @param array|null $had  Al devolver lo de antes: el diseño que ya estaba, para que quede byte por byte (keeping()).
 	 * @return array|WP_Error El árbol como quedó guardado.
 	 */
-	private static function save( $post_id, array $tree, $was = null, $base = '' ) {
+	private static function save( $post_id, array $tree, $was = null, $base = '', $had = null ) {
 		$lost = self::unregistered( $tree );
 		if ( $lost ) {
 			return self::error( 'would_lose', 'Esta página tiene ' . self::count_words( count( $lost ), 'pieza', 'piezas' ) . ' de un complemento que no está activo (' . self::join( array_slice( array_values( array_unique( $lost ) ), 0, 4 ) ) . '): si la guardo desde aquí, el constructor las borraría. No cambié nada: activa ese complemento o quita esas piezas en el editor.', 409 );
@@ -651,6 +671,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			if ( is_wp_error( $now ) || self::hash( $now ) !== self::hash( $was ) || ( '' !== $base && self::design_of( $post_id ) !== $base ) ) {
 				return self::stale();
 			}
+			$had = $now; // Lo que hay en la base AHORA, no lo que diga quien llama.
 			$doc = self::builder_doc( $post_id );
 			self::set_aside( $post_id, $doc );
 		}
@@ -665,7 +686,12 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		$hidden = self::hidden_pending( $post_id );
 		$kept   = $hidden ? get_metadata( 'post', $hidden, '_elementor_page_settings', true ) : '';
 		try {
-			$saved = call_user_func( array( self::MUTATOR, 'instance' ) )->save_as_draft( $doc, $tree, true );
+			$saved = self::keeping(
+				$tree,
+				is_array( $had ) ? array( $had ) : array(),
+				function () use ( $doc, $tree ) { return call_user_func( array( self::MUTATOR, 'instance' ) )->save_as_draft( $doc, $tree, true ); },
+				$post_id
+			);
 		} catch ( \Throwable $e ) {
 			// Puede haber escrito ya: otro complemento que falla en los avisos de después de guardar. Lo averigua settle().
 			return self::error( 'save_failed', 'Un complemento falló al guardar ese documento (' . self::clip( $e->getMessage(), 160 ) . ').', 500 );
@@ -751,7 +777,9 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		if ( ! is_string( $aside['data'] ) || '' === $aside['data'] ) {
 			return false;
 		}
-		update_metadata( 'post', $aside['id'], '_elementor_data', wp_slash( $aside['data'] ) );
+		$tree = json_decode( $aside['data'], true );
+		$tree = is_array( $tree ) ? $tree : array();
+		self::keeping( $tree, array( $tree ), function () use ( $aside ) { return update_metadata( 'post', $aside['id'], '_elementor_data', wp_slash( $aside['data'] ) ); }, $post_id );
 		if ( is_array( $aside['base'] ) ) {
 			update_metadata( 'post', $aside['id'], self::BASE_META, $aside['base'] );
 		} else {
@@ -792,7 +820,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			return array( 'after', false );
 		}
 		if ( $back ) {
-			self::save( $post_id, $before );
+			self::save( $post_id, $before, null, '', $before );
 			self::unstick( $post_id );
 			$now = self::tree( $post_id );
 			if ( ! is_wp_error( $now ) && self::hash( $now ) === self::hash( $before ) ) {
@@ -2584,9 +2612,15 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			return self::error( 'unexpected', 'Ese cambio habría tocado algo más de lo pedido, así que no lo hice. No cambié nada: lee la estructura otra vez y pídelo de nuevo.', 422 );
 		}
 		$mine  = array_merge( $diff['added'], $diff['removed'], $diff['moved'], array_map( 'strval', array_keys( $diff['settings'] ) ), array( (string) ( $plan['element'] ?? '' ) ) );
-		$dirty = self::scrubbed( $plan['after'], $mine );
+		$dirty = self::scrubbed( $plan['after'], $mine, $plan['tree'] );
+		if ( '' === $dirty && 'save_global' === $plan['action'] ) {
+			$dirty = self::scrubbed( array( $plan['node'] ), $mine ); // La plantilla nueva sí es un guardado de esta persona, entero.
+		}
 		if ( '' !== $dirty ) {
 			return self::error( 'sanitized', $dirty, 409 );
+		}
+		if ( 'remove' === $plan['action'] && '' !== self::scrubbed( array( $plan['node'] ), $mine ) ) {
+			$plan['warns'][] = 'Esa pieza tiene direcciones o código que tu usuario no puede volver a poner: si te arrepientes, tendrá que deshacerlo un administrador del sitio.';
 		}
 		if ( ! empty( $plan['others'] ) ) {
 			array_unshift( $plan['warns'], self::join( $plan['others'], ' y ' ) . ( count( $plan['others'] ) > 1 ? ' tienen' : ' tiene' ) . ' cambios sin publicar en esta misma página, que aquí no están: lo que se publique primero deja fuera lo otro.' );
@@ -2597,12 +2631,14 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 
 	/**
 	 * Guardar pasa la página ENTERA por la limpieza de WordPress cuando la persona no tiene permiso de HTML libre: un
-	 * cambio de título borraba el mapa o el formulario que otra persona puso al lado. Se hace la misma limpieza antes, en
-	 * seco, y si se llevaría algo no hay plan: '' o por qué no.
+	 * cambio de título borraba el mapa o el formulario que otra persona puso al lado. Con `$before` (el diseño que hay en la
+	 * base), lo que el cambio no toca se queda byte por byte (keeping()) y aquí sólo cuenta lo nuevo. Se hace la misma limpieza
+	 * antes, en seco, y si se llevaría algo no hay plan: '' o por qué no.
 	 *
-	 * @param string[] $mine Las piezas que toca el cambio (para decir si es lo suyo o lo de al lado).
+	 * @param string[]   $mine   Las piezas que toca el cambio (para decir si es lo suyo o lo de al lado).
+	 * @param array      $before El diseño de hoy (o sus dos formas), si se va a guardar con keeping(); sin él, todo es nuevo.
 	 */
-	private static function scrubbed( array $after, array $mine ) {
+	private static function scrubbed( array $after, array $mine, ...$before ) {
 		if ( current_user_can( 'unfiltered_html' ) || ! class_exists( 'Digitalisimo_AI_Classic_Content' ) ) {
 			return '';
 		}
@@ -2611,7 +2647,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		};
 		$lost = Digitalisimo_AI_Classic_Content::lost(
 			$after,
-			$wash( $after ),
+			$before ? self::give_back( $wash( $after ), self::kept_values( $after, $before ) ) : $wash( $after ),
 			$mine,
 			function ( array $el ) {
 				$widget   = 'widget' === ( $el['elType'] ?? '' ) ? self::widget( $el['widgetType'] ?? '' ) : null;
@@ -3252,7 +3288,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		if ( ! is_array( $after ) || ! self::confined( $tree, $after, $touch ) ) {
 			return self::error( 'unexpected', 'Deshacer eso habría tocado algo más que esa pieza, así que no lo hice. No cambié nada.', 422 );
 		}
-		$dirty = self::scrubbed( $after, $touch );
+		$dirty = self::scrubbed( $after, $touch, $tree );
 		if ( '' !== $dirty ) {
 			return self::error( 'sanitized', $dirty, 409 );
 		}

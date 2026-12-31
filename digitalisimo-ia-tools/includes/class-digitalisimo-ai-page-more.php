@@ -273,7 +273,7 @@ trait Digitalisimo_AI_Page_More {
 			$was  = self::locate( $plan['tree'], $id );
 			$code = $code || ( $hit && Digitalisimo_AI_Content_Parts::runs( $hit['node']['settings'] ?? array() ) && ! ( $was && Digitalisimo_AI_Content_Parts::runs( $was['node']['settings'] ?? array() ) ) );
 		}
-		$dirty = self::scrubbed( $after, array_merge( $diff['added'], array_map( 'strval', array_keys( $diff['settings'] ) ) ) );
+		$dirty = self::scrubbed( $after, array_merge( $diff['added'], array_map( 'strval', array_keys( $diff['settings'] ) ) ), $plan['tree'] );
 		if ( '' !== $dirty ) {
 			return self::error( 'sanitized', $dirty, 409 );
 		}

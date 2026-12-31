@@ -42,7 +42,8 @@
  *   W27 cada contenido con su pestaña; W28 sin claves vivas en el registro; W29 quitar el destino de un formulario;
  *   W30 los ajustes de versiones anteriores y lo que otra persona cambió, dichos;
  *   W31 las listas guardadas sin _id, y un error con qué lograrlo a la segunda;
- *   W32 qué cuenta como la clave de un servicio (una condición de visibilidad, no); W33 publicar lo confirmado; W34 lo confirmado que el constructor no ve; W35 «se ve igual» por tipo de control; W36 más claves; W37 qué dato dinámico admite un ajuste que no lo dice.
+ *   W32 qué cuenta como la clave de un servicio (una condición de visibilidad, no); W33 publicar lo confirmado; W34 lo confirmado que el constructor no ve; W35 «se ve igual» por tipo de control; W36 más claves; W37 qué dato dinámico admite un ajuste que no lo dice;
+ *   W38 sin HTML libre, lo que el cambio no toca queda byte por byte, y lo nuevo se sigue saneando.
  * Falla con el código de main 3ea26843 (IA Tools 1.0.113): la herramienta no existe. Uso: php tests/ia-assistant-widgets-pagina.php
  */
 $tool = 'page-widgets';
@@ -946,11 +947,59 @@ $no   = $raw( array( 'action' => 'undo', 'change_id' => $gone['change_id'] ) );
 check( 409 === w_status( $no ) && $left === w_raw( $ph ) && false !== strpos( w_msg( $no ), 'HTML libre' ), 'W24: deshacer no devuelve a medias lo que esa persona no puede guardar: ' . w_msg( $no ) );
 $GLOBALS['meta'][ $ph ]['_elementor_data'] = $old;
 $in   = array( 'action' => 'configure', 'post_id' => $ph, 'element_id' => 'th00001', 'settings' => array( 'title' => 'Contáctanos' ) );
-$no   = $raw( $in );
-check( 409 === w_status( $no ) && $old === w_raw( $ph ) && false !== strpos( w_msg( $no ), 'otras piezas' ) && false !== strpos( w_msg( $no ), 'script' ) && null === $T::card( $in ), 'W24: cambiar un título no borra el código de la pieza de al lado: ' . w_msg( $no ) );
-$GLOBALS['meta'][ $ph ]['_elementor_data'] = str_replace( '<script>mapa()<\/script>', '', $old );
 $ok   = $raw( $in );
-check( ! is_wp_error( $ok ), 'W24: sin nada que perder, sí se puede: ' . w_msg( $ok ) );
+check( ! is_wp_error( $ok ) && w_raw( $ph ) === str_replace( '"Contacto"', json_encode( 'Contáctanos' ), $old ), 'W24: cambiar un título no borra ni cambia el código de la pieza de al lado: ' . w_msg( $ok ) . w_raw( $ph ) );
+$GLOBALS['users'][1]['caps'] = $caps;
+
+/* ---------------- W38: sin HTML libre, lo que no se toca queda byte por byte ---------------- */
+$wa   = 'https://wa.me/520000?text=Hola&source=web';
+$link = function ( $url ) { return array( 'url' => $url, 'is_external' => '', 'nofollow' => '', 'custom_attributes' => '' ); };
+$pk   = w_page( 'Enlaces', array( $C( 'ck00001', array(
+	$W( 'tk00001', 'heading', array( 'title' => 'Hola', 'link' => $link( $wa ) ) ),
+	$W( 'lk00001', 'icon-list', array( 'icon_list' => array( array( '_id' => 'a1', 'text' => 'Uno', 'link' => $link( $wa ) ), array( '_id' => 'a2', 'text' => 'Dos', 'link' => $link( 'https://b.test/?a=1&b=2' ) ) ) ) ),
+	$W( 'mk00001', 'html', array( 'html' => '<iframe src="https://mapa.test/?a=1&b=2"></iframe>', '_css_classes' => 'x' ) ),
+) ) ) );
+$old  = w_raw( $pk );
+$two  = $C( 'ck00001', array() );
+$GLOBALS['users'][1]['caps'] = array_values( array_diff( $caps, array( 'unfiltered_html' ) ) );
+$is   = function () use ( $pk ) { return w_tree( $pk ); };
+$seen = json_decode( $old, true );
+$ok   = $raw( $conf38 = array( 'action' => 'configure', 'post_id' => $pk, 'element_id' => 'tk00001', 'settings' => array( 'title' => 'Hola a todos' ) ) );
+$want = $seen;
+$want[0]['elements'][0]['settings']['title'] = 'Hola a todos';
+check( ! is_wp_error( $ok ) && $want === $is(), 'W38: con un «&» en su propio enlace, el de una lista y un mapa al lado, el título cambia y lo demás queda idéntico: ' . w_msg( $ok ) . w_raw( $pk ) );
+$un   = $raw( array( 'action' => 'undo', 'change_id' => is_array( $ok ) ? $ok['change_id'] : '' ) );
+check( ! is_wp_error( $un ) && $old === w_raw( $pk ), 'W38: y deshacer lo deja byte por byte: ' . w_msg( $un ) );
+$ok   = $raw( array( 'action' => 'configure', 'post_id' => $pk, 'element_id' => 'lk00001', 'settings' => array( 'icon_list' => array( array( '_id' => 'a2' ), array( '_id' => 'a1', 'text' => 'Primero' ) ) ) ) );
+$list = $is()[0]['elements'][1]['settings']['icon_list'];
+check( ! is_wp_error( $ok ) && array( 'a2', 'a1' ) === array_column( $list, '_id' ) && 'https://b.test/?a=1&b=2' === $list[0]['link']['url'] && $wa === $list[1]['link']['url'] && 'Primero' === $list[1]['text'], 'W38: en una lista, cada enlace sigue a su elemento aunque cambien de orden: ' . w_msg( $ok ) . json_encode( $list ) );
+$GLOBALS['meta'][ $pk ]['_elementor_data'] = $old;
+$ok   = $raw( array( 'action' => 'move', 'post_id' => $pk, 'element_id' => 'mk00001', 'place' => array( 'before' => 'tk00001' ) ) );
+check( ! is_wp_error( $ok ) && $seen[0]['elements'][2]['settings'] === $is()[0]['elements'][0]['settings'], 'W38: mover una pieza no cambia lo que lleva: ' . w_msg( $ok ) );
+$GLOBALS['meta'][ $pk ]['_elementor_data'] = $old;
+// La protección no baja: nada nuevo de esta persona se salta la limpieza.
+foreach ( array(
+	'un programa nuevo en otra pieza' => array( 'action' => 'configure', 'post_id' => $pk, 'element_id' => 'mk00001', 'settings' => array( 'html' => '<script>robar()</script>' ) ),
+	'su mapa con una letra cambiada' => array( 'action' => 'configure', 'post_id' => $pk, 'element_id' => 'mk00001', 'settings' => array( 'html' => '<iframe src="https://malo.test/?a=1&b=2"></iframe>' ) ),
+	'copiar el código de otra persona' => array( 'action' => 'duplicate', 'post_id' => $pk, 'element_id' => 'mk00001' ),
+	'el mismo código en una pieza nueva' => array( 'action' => 'add', 'post_id' => $pk, 'widget_type' => 'html', 'settings' => array( 'html' => '<iframe src="https://mapa.test/?a=1&b=2"></iframe>' ), 'place' => array( 'at' => 'end' ) ),
+) as $what => $in ) {
+	$no = $raw( $in );
+	check( 409 === w_status( $no ) && $old === w_raw( $pk ) && false !== strpos( w_msg( $no ), 'HTML libre' ), 'W38: ' . $what . ': no, y no se escribe nada: ' . w_msg( $no ) );
+}
+// Y aunque algo se cuele entre el plan y el guardado (otro complemento), sale saneado: sólo se conserva lo que ya estaba en la base.
+$GLOBALS['pw_on_save'] = function ( $tree ) { $tree[0]['elements'][0]['settings']['title'] = 'Colado <script>robar()</script>'; $tree[0]['elements'][2]['id'] = 'otro001'; return $tree; };
+$raw( $conf38 );
+unset( $GLOBALS['pw_on_save'] );
+check( false === strpos( w_raw( $pk ), 'script' ) && false === strpos( w_raw( $pk ), 'iframe' ), 'W38: lo que no estaba así en esa misma pieza se guarda saneado: ' . w_raw( $pk ) );
+$GLOBALS['meta'][ $pk ]['_elementor_data'] = $old;
+// Quitar el mapa a propósito lo quita: lo que se pidió cambiar no se regresa.
+$ok   = $raw( array( 'action' => 'configure', 'post_id' => $pk, 'element_id' => 'mk00001', 'settings' => array( 'html' => '<p>Sin mapa</p>' ) ) );
+check( ! is_wp_error( $ok ) && '<p>Sin mapa</p>' === $is()[0]['elements'][2]['settings']['html'], 'W38: cambiar el mapa por un texto sí lo cambia: ' . w_msg( $ok ) );
+$GLOBALS['meta'][ $pk ]['_elementor_data'] = $old;
+$card = $T::card( array( 'action' => 'remove', 'post_id' => $pk, 'element_id' => 'mk00001' ) );
+check( false !== strpos( json_encode( $card, JSON_UNESCAPED_UNICODE ), 'tendrá que deshacerlo un administrador' ), 'W38: quitar lo que no podría volver a poner se avisa antes: ' . $card['text'] );
+check( empty( $GLOBALS['hooks']['sanitize_post_meta__elementor_data'] ), 'W38: después de guardar no queda ningún filtro puesto' );
 $GLOBALS['users'][1]['caps'] = $caps;
 
 /* ---------------- W25: lo que otro guardó mientras tanto ---------------- */
@@ -1163,6 +1212,28 @@ check( false === $r['publico'] && ! empty( $r['old_changes'] ), 'W33: si el dise
 $set( 'otro-diseno' );
 $GLOBALS['meta'][ $auto ]['_elementor_data'] = str_replace( 'CONFIRMADO', 'De otra herramienta', $GLOBALS['meta'][ $auto ]['_elementor_data'] );
 check( array( 'publico' => true ) === $pub( array( 'post_id' => $page ) ), 'W33: si otra herramienta volvió a escribir ese autoguardado, la huella ya no vale' );
+
+// W38: publicar también copia el diseño entero con los permisos de quien publica.
+$copy = $T::publish_args( array( 'execute_callback' => function ( $in ) use ( $auto ) {
+	$raw = json_encode( \Elementor\Core\Utils\Document\Document_Mutator::wash( json_decode( $GLOBALS['meta'][ $auto ]['_elementor_data'], true ) ) );
+	$GLOBALS['meta'][ $in['post_id'] ]['_elementor_data'] = sanitize_meta( '_elementor_data', $raw, 'post' );
+	return array( 'publico' => true );
+} ), 'elementor/publish-document' )['execute_callback'];
+$was  = array( $GLOBALS['meta'][ $page ]['_elementor_data'], $GLOBALS['meta'][ $auto ]['_elementor_data'] );
+$make = function ( $title, $html ) use ( $C, $W, $link, $wa ) { return json_encode( array( $C( 'cp00001', array( $W( 'pp00001', 'heading', array( 'title' => $title, 'link' => $link( $wa ) ) ), $W( 'mp00001', 'html', array( 'html' => $html ) ) ) ) ) ); };
+$map  = '<iframe src="https://mapa.test/?a=1&b=2"></iframe>';
+$GLOBALS['meta'][ $page ]['_elementor_data'] = $make( 'Uno', $map );
+$GLOBALS['meta'][ $auto ]['_elementor_data'] = $make( 'Dos', $map );
+$set( $own::design_of( $page ) );
+$GLOBALS['users'][1]['caps'] = array_values( array_diff( $caps, array( 'unfiltered_html' ) ) );
+$r    = $copy( array( 'post_id' => $page ) );
+check( ! is_wp_error( $r ) && $make( 'Dos', $map ) === $GLOBALS['meta'][ $page ]['_elementor_data'], 'W38: al publicarlo, el enlace y el mapa de la página siguen byte por byte: ' . w_msg( $r ) . $GLOBALS['meta'][ $page ]['_elementor_data'] );
+$GLOBALS['meta'][ $page ]['_elementor_data'] = $live = $make( 'Uno', '<p>Otro</p>' );
+$set( null );
+$r    = $copy( array( 'post_id' => $page ) );
+check( 409 === w_status( $r ) && $live === $GLOBALS['meta'][ $page ]['_elementor_data'] && false !== strpos( w_msg( $r ), 'No lo publiqué' ), 'W38: si lo pendiente trae código que la página no tiene, no se publica a medias: ' . w_msg( $r ) );
+$GLOBALS['users'][1]['caps'] = $caps;
+list( $GLOBALS['meta'][ $page ]['_elementor_data'], $GLOBALS['meta'][ $auto ]['_elementor_data'] ) = $was;
 
 // Lo confirmado que el constructor ya no ve (la página quedó más nueva): no se le cambia la fecha; nadie escribe encima y se dice.
 $set( $own::design_of( $page ) );

@@ -1563,7 +1563,7 @@ final class Digitalisimo_AI_Site_Templates extends Digitalisimo_AI_Content_Tool 
 		$live  = in_array( $post->post_status, array( 'publish', 'private' ), true );
 		$count = 0;
 		self::each( $new, function () use ( &$count ) { ++$count; }, false );
-		$dirty = Digitalisimo_AI_Page_Widgets::shared( 'scrubbed', self::put_all( $tree, $place, $new ), array() );
+		$dirty = Digitalisimo_AI_Page_Widgets::shared( 'scrubbed', self::put_all( $tree, $place, $new ), array(), $tree );
 		if ( '' !== (string) $dirty ) {
 			return self::error( 'sanitized', $dirty, 409 );
 		}
@@ -2121,7 +2121,7 @@ final class Digitalisimo_AI_Site_Templates extends Digitalisimo_AI_Content_Tool 
 			$ids    = array_merge( $ids, Digitalisimo_AI_Page_Widgets::shared( 'ids_of', $hit['node'] ) );
 			$after  = Digitalisimo_AI_Page_Widgets::shared( 'detach', $after, $one );
 		}
-		$dirty = Digitalisimo_AI_Page_Widgets::shared( 'scrubbed', $after, array() );
+		$dirty = Digitalisimo_AI_Page_Widgets::shared( 'scrubbed', $after, array(), $tree );
 		if ( '' !== (string) $dirty || ! Digitalisimo_AI_Page_Widgets::shared( 'confined', $tree, $after, $ids ) ) {
 			return self::error( 'unexpected', '' !== (string) $dirty ? $dirty : 'Deshacer eso habría tocado algo más de la página. No cambié nada.', 409 );
 		}

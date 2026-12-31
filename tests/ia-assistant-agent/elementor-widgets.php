@@ -24,9 +24,14 @@ namespace Elementor\Core\Utils\Document {
 					return $tree;
 				}
 			}
-			$GLOBALS['meta'][ $doc->id ]['_elementor_data'] = json_encode( self::load( $tree ) );
+			// Como Document::save() y la meta registrada: a quien no tiene HTML libre se le limpia el diseño entero, dos veces.
+			$raw  = json_encode( self::load( self::wash( $tree ) ) );
+			$safe = json_decode( $raw, true );
+			$raw  = current_user_can( 'unfiltered_html' ) ? $raw : json_encode( self::wash( $safe ) );
+			$GLOBALS['meta'][ $doc->id ]['_elementor_data'] = \sanitize_meta( '_elementor_data', $raw, 'post' );
 			return true;
 		}
+		public static function wash( $v ) { return current_user_can( 'unfiltered_html' ) ? $v : ( is_array( $v ) ? array_map( array( __CLASS__, 'wash' ), $v ) : ( is_string( $v ) ? wp_kses_post( $v ) : $v ) ); }
 		/** Como el núcleo: guarda cada pieza como quedó al cargarla (las de antes traducen sus ajustes: `$GLOBALS['pw_load']`). */
 		private static function load( array $els ) {
 			foreach ( $els as $i => $el ) {

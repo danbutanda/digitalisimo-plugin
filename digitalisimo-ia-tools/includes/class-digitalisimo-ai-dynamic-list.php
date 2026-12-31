@@ -3934,7 +3934,9 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 		$post = is_object( $doc ) && method_exists( $doc, 'get_post' ) ? $doc->get_post() : null;
 		$main = $post ? (int) ( 'revision' === (string) ( $post->post_type ?? '' ) ? $post->post_parent : $post->ID ) : 0;
 		$was  = self::before_draft( $main );
-		$saved = call_user_func( array( $class, 'instance' ) )->save_as_draft( $doc, array_values( $tree ), true );
+		// Lo que este cambio no toca queda byte por byte, también si quien guarda no tiene permiso de HTML libre.
+		$had   = $doc->get_elements_data();
+		$saved = self::keeping( array_values( $tree ), array( is_array( $had ) ? $had : array() ), function () use ( $class, $doc, $tree ) { return call_user_func( array( $class, 'instance' ) )->save_as_draft( $doc, array_values( $tree ), true ); }, $main );
 		if ( is_wp_error( $saved ) || ! is_object( $saved ) ) {
 			return new WP_Error( self::ERR . 'save_failed', 'El constructor no pudo guardar la página' . ( is_wp_error( $saved ) ? ' (' . $saved->get_error_message() . ')' : '' ) . '. No pude confirmar si cambió algo: revísala antes de repetir.', array( 'status' => 500 ) );
 		}
