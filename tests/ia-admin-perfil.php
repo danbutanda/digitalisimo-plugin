@@ -645,6 +645,9 @@ check( ! t_card( $ev ) && false !== strpos( t_error( $ev ), 'pedro' ) && false !
 check( false !== strpos( t_error( $ev ), '«@cuenta 22»' ), 'P19: y se dice cómo nombrar a la 22 sin duda: ' . t_error( $ev ) );
 $ev = t_ask( $NAME, array( 'action' => 'app_password_create', 'user' => '@cuenta 22', 'name' => 'Prueba' ) );
 check( t_card( $ev ) && false !== strpos( t_card( $ev )['text'], 'juana.perez@correo.test' ), 'P19: «@cuenta 22» es la 22: ' . t_error( $ev ) );
+$GLOBALS['users'][23]['name'] = 'Cuenta 977';
+$ev = t_ask( $NAME, array( 'action' => 'app_password_create', 'user' => '@cuenta 977', 'name' => 'Prueba' ) );
+check( ! t_card( $ev ) && false !== strpos( t_error( $ev ), 'número 977' ), 'P19: con @ y sin nadie con ese número, no se toma a quien se llama así: ' . t_json( t_card( $ev ) ) . t_error( $ev ) );
 $GLOBALS['users'][23]['name'] = 'Cuenta 221';
 $ev = t_ask( $NAME, array( 'action' => 'app_password_create', 'user' => 'cuenta 22', 'name' => 'Prueba' ) );
 check( t_card( $ev ) && false !== strpos( t_card( $ev )['text'], 'juana.perez@correo.test' ), 'P19: si sólo se parece, es la 22: ' . t_error( $ev ) );

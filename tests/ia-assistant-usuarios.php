@@ -379,6 +379,9 @@ list( , $card ) = $propose( array( 'action' => 'undo', 'change_id' => (string) (
 check( $card && false !== strpos( $card['text'], $twins[42] ), 'U10: deshacer también dice de quién se trata: ' . ( $card['text'] ?? '' ) );
 $out = $ability()->execute( array( 'action' => 'search', 'user' => '' ) );
 check( is_array( $out ) && false === strpos( json_encode( $out, JSON_UNESCAPED_SLASHES ), 'juana.perez@' ) && false !== strpos( json_encode( $out ), '"cuenta 42"' ), 'U10: la lista no lleva el correo aunque sea su usuario' );
+$GLOBALS['users'][41]['name'] = 'Cuenta 977';
+list( , $card ) = $propose( array( 'action' => 'set_role', 'role' => 'editor', 'user' => '@cuenta 977' ), 'a la 977' );
+check( ! $card && false !== strpos( json_encode( $sent(), JSON_UNESCAPED_UNICODE ), 'número 977' ), 'U10: con @ y sin nadie con ese número, no se toma a quien se llama así: ' . json_encode( array( $card, $sent() ), JSON_UNESCAPED_UNICODE ) );
 unset( $GLOBALS['users'][41], $GLOBALS['users'][42] );
 // Con el usuario igual a lo que va antes de la arroba, el dominio completaría el correo.
 $who = (object) array( 'ID' => 7, 'user_login' => 'marta.gil', 'user_nicename' => 'marta-gil', 'display_name' => 'Marta', 'user_email' => 'marta.gil@correo.test' );

@@ -2027,8 +2027,9 @@ final class Digitalisimo_AI_Admin_Network extends Digitalisimo_AI_Admin_Tool {
 		$text = $only ? substr( $wanted, 1 ) : $wanted;
 		if ( Digitalisimo_AI_Users::by_number( $text ) ) {
 			$add( get_user_by( 'id', Digitalisimo_AI_Users::by_number( $text ) ) );
-			if ( $only && $hits ) {
-				return reset( $hits ); // «@cuenta 12» es siempre la del número, como en las demás herramientas.
+			if ( $only ) {
+				// «@cuenta 12» es siempre la del número, como en las demás herramientas; nunca alguien que se llame así.
+				return $hits ? reset( $hits ) : self::error( 'not_found', Digitalisimo_AI_Users::no_number( Digitalisimo_AI_Users::by_number( $text ), 'tu red' ) );
 			}
 		}
 		$add( get_user_by( 'login', $text ) );

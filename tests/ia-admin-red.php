@@ -888,5 +888,9 @@ check( ! t_card( $ev ) && false !== strpos( t_json( t_sent() ), 'pedro' ) && fal
 $card = t_card( t_ask( $NAME, array( 'action' => 'user_super', 'user' => '@cuenta 12', 'grant' => true ) ) );
 check( $card && false !== strpos( $card['text'], 'juana.perez@correo.test' ), 'R21: «@cuenta 12» es la 12: ' . t_json( $card ) );
 
+$GLOBALS['net_users'][13]['login'] = 'cuenta 977';
+$ev = t_ask( $NAME, array( 'action' => 'user_super', 'user' => '@cuenta 977', 'grant' => true ) );
+check( ! t_card( $ev ) && false !== strpos( t_json( t_sent() ), 'número 977' ), 'R21: con @ y sin nadie con ese número, no se toma a quien se llama así: ' . t_json( t_card( $ev ) ) . t_json( t_sent() ) );
+
 if ( ! empty( $GLOBALS['fallas'] ) ) { echo 'Fallas: ' . $GLOBALS['fallas'] . "\n"; exit( 1 ); }
 echo "Asistente IA, red de sitios: $checks comprobaciones correctas.\n";

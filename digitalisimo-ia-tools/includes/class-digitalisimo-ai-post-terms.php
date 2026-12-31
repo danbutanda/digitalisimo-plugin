@@ -958,6 +958,9 @@ final class Digitalisimo_AI_Post_Terms {
 			$named = array_values( array_filter( (array) get_users( array_merge( $args, array( 'include' => array( $number ) ) ) ), function ( $user ) use ( $number ) { return is_object( $user ) && (int) $user->ID === $number; } ) );
 		}
 		$named = $named ?? array();
+		if ( class_exists( 'Digitalisimo_AI_Users' ) && Digitalisimo_AI_Users::only_number( $name ) ) {
+			return $named; // Con @, sólo la de ese número: nunca alguien que se llame así.
+		}
 		$key   = self::norm( $name );
 		$tight = str_replace( ' ', '', $key );
 		$pick  = function ( $users ) use ( $key, $tight, $emails, $named ) {
@@ -1002,6 +1005,11 @@ final class Digitalisimo_AI_Post_Terms {
 		}
 		if ( ! $users && ! current_user_can( self::cap( get_post_type_object( $post_type ), 'edit_others_posts' ) ) ) {
 			return self::error( 'author_forbidden', 'Tu usuario no puede poner a otra persona como autor (eso lo puede hacer quien edita o administra el sitio).', 403 );
+		}
+		$only = ! $users && class_exists( 'Digitalisimo_AI_Users' ) ? Digitalisimo_AI_Users::only_number( $name ) : 0;
+		if ( $only ) {
+			$there = is_multisite() ? is_user_member_of_blog( $only ) : (bool) get_userdata( $only );
+			return self::error( 'author_not_found', $there ? 'La cuenta ' . $only . ' no puede ser autor de esto en tu sitio: su usuario no puede escribir ahí.' : Digitalisimo_AI_Users::no_number( $only ) );
 		}
 		if ( ! $users ) {
 			return self::error( 'author_not_found', 'No encontré a nadie que se llame «' . self::clip( $name ) . '» y pueda ser autor en tu sitio (tiene que tener un usuario que pueda escribir).' );

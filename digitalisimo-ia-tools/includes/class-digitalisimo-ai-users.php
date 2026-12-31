@@ -819,6 +819,16 @@ final class Digitalisimo_AI_Users {
 		return is_scalar( $text ) && preg_match( '/^\s*@?cuenta\s+(\d{1,18})\s*$/iu', (string) $text, $m ) ? (int) $m[1] : 0;
 	}
 
+	/** El número de «@cuenta 12», con @: es sólo la persona que tiene ese número, nunca una que se llame así. 0 si no es eso. */
+	public static function only_number( $text ) {
+		return is_scalar( $text ) && 0 === strpos( ltrim( (string) $text ), '@' ) ? self::by_number( $text ) : 0;
+	}
+
+	/** Lo que se contesta si nadie de aquí tiene ese número. */
+	public static function no_number( $number, $where = 'tu sitio' ) {
+		return 'No hay ninguna cuenta con el número ' . $number . ' en ' . $where . '. Con @ se busca sólo por número; por su nombre, dilo sin @.';
+	}
+
 	/** Si «cuenta 12» es de dos (la persona 12 y otra que se llama así), cómo decir la primera sin duda; '' si no viene al caso. */
 	public static function number_hint( $text ) {
 		$number = self::by_number( $text );
@@ -873,6 +883,11 @@ final class Digitalisimo_AI_Users {
 
 	/** Las personas del sitio que coinciden (exactas primero; si no hay, parecidas). El correo, sólo con list_users. */
 	private static function matches( $text ) {
+		$only = self::only_number( $text );
+		if ( $only ) {
+			$user = self::is_member( $only ) ? get_user_by( 'id', $only ) : null;
+			return $user ? array( $user ) : array();
+		}
 		$emails = current_user_can( 'list_users' );
 		$key    = self::norm( $text );
 		$tight  = str_replace( ' ', '', $key );
@@ -914,6 +929,9 @@ final class Digitalisimo_AI_Users {
 		$users = self::matches( $text );
 		if ( 1 === count( $users ) ) {
 			return $users[0];
+		}
+		if ( ! $users && self::only_number( $text ) ) {
+			return self::error( 'not_found', self::no_number( self::only_number( $text ) ) );
 		}
 		if ( ! $users ) {
 			return self::error( 'not_found', 'No encontré a nadie que se llame «' . self::clip( $text ) . '» en tu sitio.' );

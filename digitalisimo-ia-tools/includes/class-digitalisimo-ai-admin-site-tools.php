@@ -330,6 +330,11 @@ final class Digitalisimo_AI_Admin_Site_Tools extends Digitalisimo_AI_Admin_Tool 
 	/** @return object|WP_Error La persona del sitio (por su nombre o su nombre de usuario). */
 	private static function author( $value ) {
 		$text  = self::clean( $value );
+		$only  = Digitalisimo_AI_Users::only_number( $text );
+		if ( $only ) {
+			$user = is_user_member_of_blog( $only ) ? get_user_by( 'id', $only ) : null;
+			return $user ? $user : self::error( 'not_found', Digitalisimo_AI_Users::no_number( $only ) );
+		}
 		$users = get_users( array( 'search' => '*' . $text . '*', 'search_columns' => array( 'user_login', 'user_nicename', 'display_name' ), 'number' => 20, 'fields' => array( 'ID', 'display_name', 'user_login' ) ) );
 		$names = array();
 		$byid  = array();

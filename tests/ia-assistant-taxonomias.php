@@ -260,6 +260,16 @@ check( ! $of( $ev, 'confirm' ) && false !== strpos( (string) ( $of( $ev, 'tool' 
 $say( array( $call( array( 'action' => 'update', 'post' => $title, 'author' => '@cuenta ' . $pid5 ) ) ) );
 $card = $of( $events( $route( 'rest_message', $req( array( 'message' => 'esa cuenta' ) ) ) ), 'confirm' );
 check( 1 === count( $card ) && false !== strpos( $card[0]['action']['text'], $kept_users[ $pid5 ]['name'] ), 'X5: «@cuenta N» es siempre esa persona: ' . json_encode( $card, JSON_UNESCAPED_UNICODE ) );
+// Con @ y un número que no es de nadie, o de alguien que no puede escribir, no se toma a quien se llama así.
+$GLOBALS['users'][ $pid5 + 1 ]['name'] = 'Cuenta 977';
+$say( array( $call( array( 'action' => 'update', 'post' => $title, 'author' => '@cuenta 977' ) ) ) );
+$ev = $events( $route( 'rest_message', $req( array( 'message' => 'esa cuenta' ) ) ) );
+check( ! $of( $ev, 'confirm' ) && false !== strpos( (string) ( $of( $ev, 'tool' )[0]['message']['detail'] ?? '' ), 'número 977' ), 'X5: «@cuenta 977» sin nadie con ese número: ' . json_encode( $ev, JSON_UNESCAPED_UNICODE ) );
+$GLOBALS['users'][976] = array( 'name' => 'Lectora', 'login' => 'lectora', 'caps' => array( 'read' ) ) + $kept_users[ $pid5 ];
+$GLOBALS['users'][ $pid5 + 1 ]['name'] = 'Cuenta 976';
+$say( array( $call( array( 'action' => 'update', 'post' => $title, 'author' => '@cuenta 976' ) ) ) );
+$ev = $events( $route( 'rest_message', $req( array( 'message' => 'esa cuenta' ) ) ) );
+check( ! $of( $ev, 'confirm' ) && false !== strpos( (string) ( $of( $ev, 'tool' )[0]['message']['detail'] ?? '' ), 'no puede ser autor' ), 'X5: «@cuenta N» de quien no puede escribir lo dice: ' . json_encode( $ev, JSON_UNESCAPED_UNICODE ) );
 $GLOBALS['users'] = $kept_users;
 // Un título que coincide con varias entradas también pregunta.
 wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'draft', 'post_title' => 'Arranca la liga infantil', 'post_author' => 1 ) );

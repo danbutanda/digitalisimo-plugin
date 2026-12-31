@@ -170,12 +170,17 @@ final class Digitalisimo_AI_Admin_Profile extends Digitalisimo_AI_Admin_Tool {
 			if ( Digitalisimo_AI_Users::by_number( $text ) === $me ) {
 				return $me;
 			}
+			$key  = Digitalisimo_AI_Users::only_number( $text ) ? '' : $key; // Con @ es la de ese número, aunque ésta se llame así.
 			$mine = get_user_by( 'id', $me );
 			$own  = is_object( $mine ) ? array_map( array( __CLASS__, 'norm' ), array( $mine->display_name ?? '', $mine->user_login ?? '', $mine->user_nicename ?? '', $mine->user_email ?? '' ) ) : array();
-			return in_array( $key, $own, true ) ? $me : self::forbidden( 'Tu usuario sólo puede ver y cambiar su propio perfil.' );
+			return '' !== $key && in_array( $key, $own, true ) ? $me : self::forbidden( 'Tu usuario sólo puede ver y cambiar su propio perfil.' );
 		}
 		$number = Digitalisimo_AI_Users::by_number( $text );
 		$number = $number && is_object( get_user_by( 'id', $number ) ) && self::is_member( $number ) ? $number : 0;
+		$only   = Digitalisimo_AI_Users::only_number( $text );
+		if ( $only ) {
+			return $number ? $number : self::error( 'not_found', Digitalisimo_AI_Users::no_number( $only ) );
+		}
 		$found = get_users( array( 'number' => 100, 'search' => '*' . $text . '*', 'search_columns' => array( 'user_login', 'user_email', 'user_nicename', 'display_name' ) ) );
 		$pool  = $found || $number ? array_merge( (array) $found, $number ? array( get_user_by( 'id', $number ) ) : array() ) : get_users( array( 'number' => 200, 'orderby' => 'display_name' ) );
 		$names = array();
