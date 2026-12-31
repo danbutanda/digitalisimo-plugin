@@ -2267,6 +2267,9 @@ globales y contenedores, va aparte). Esta sección se escribió antes de program
   en el chat `update-page-settings` no toca plantillas: encendía con `post_status` sin decir nada.
 - **Importar** nombra todos los servidores de donde baja fotos (recorriendo los controles de fotos, galerías, íconos y listas,
   también en los ajustes) y los que carga su CSS o su HTML; una pieza mal hecha se rechaza antes de crear nada.
+- **Un widget global es una sola pieza**: `insert` y `save_section` no trabajan sobre su plantilla (con dos piezas desaparece de
+  todas las páginas que lo usan), con el mismo aviso que `page-widgets`; y el código que lleve cuenta para la casilla de la
+  plantilla que lo tenga adentro.
 - **Vacío**: contenedores sin nada o sólo con espacios. **Logo**: una imagen con su foto; vacía o con la de relleno, no.
 
 **Unida con «El diseño general»**: lo que las dos mitades hacían igual quedó una sola vez. `Change_Tool` tiene `washed()` y
@@ -2292,6 +2295,8 @@ cuenta). La papelera no se vacía desde aquí.
 - Que una ventana se pueda cerrar se mira por sus ajustes y sus piezas; un CSS propio que esconda el botón no se detecta. Y al
   revés: una legítima que sólo se cierra con la pieza de un complemento ajeno, o con un código corto, se niega hasta que
   tenga su botón o se cierre sola. Encenderla así se puede en el editor.
+- El saneado simulado compara letra por letra: unos ajustes con HTML cuyos atributos no estén por orden alfabético (WordPress
+  7.2 los ordena) se le niegan a quien no tiene HTML libre, aunque no se perdería nada. Se niega de más, nunca de menos.
 - La búsqueda de productos se cuenta como lugar propio (`product_archive/product_search`): «los resultados de búsqueda»
   (`archive/search`) también se cumple ahí en el constructor, y la tarjeta no lo dice.
 - Lo que abre una ventana con `open_selector` no se busca: al apagarla, la tarjeta no dice qué botones con esa clase dejan

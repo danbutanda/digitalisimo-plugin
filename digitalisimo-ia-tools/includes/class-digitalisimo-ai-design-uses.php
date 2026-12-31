@@ -109,9 +109,14 @@ final class Digitalisimo_AI_Design_Uses {
 				$who  = 0;
 				$text = (string) $row->texto;
 				if ( 'revision' === (string) $row->post_type ) {
-					$who = (int) ( get_post( (int) $row->ID )->post_author ?? 0 );
-					$row = false !== strpos( (string) $row->post_name, '-autosave' ) ? get_post( (int) $row->post_parent ) : null; // Una versión del historial no cuenta.
+					$auto = get_post( (int) $row->ID );
+					$who  = (int) ( $auto->post_author ?? 0 );
+					$row  = false !== strpos( (string) $row->post_name, '-autosave' ) ? get_post( (int) $row->post_parent ) : null; // Una versión del historial no cuenta.
 					if ( ! $row || in_array( (string) $row->post_status, array( 'trash', 'auto-draft', 'inherit' ), true ) ) {
+						return;
+					}
+					// Ni uno más viejo que la página, salvo que siga pendiente sobre el diseño que ella tiene (ver hidden_pending()).
+					if ( $auto && (string) ( $auto->post_modified_gmt ?? '' ) < (string) ( $row->post_modified_gmt ?? '' ) && ( '' === Digitalisimo_AI_Change_Tool::base_of( $auto->ID ) || Digitalisimo_AI_Change_Tool::is_outdated( $auto->ID, $row->ID ) ) ) {
 						return;
 					}
 				}

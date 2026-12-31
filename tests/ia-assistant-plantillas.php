@@ -555,4 +555,24 @@ $GLOBALS['meta'][ $page ]['_elementor_page_settings'] = array();
 $ap = $auto( $page, 1, array( 'custom_css' => 'p{}' ) );
 check( $has( $card_of( array( 'action' => 'save_section', 'post_id' => $page, 'title' => 'Con lo mío' ) )['text'], 'que aún no publicas' ), 'T26: guardar una página con cambios míos sin publicar lo dice' );
 
+/* ---------------- T27: de la revisión de la unión ---------------- */
+$whole = $make( 'widget', 'Botón de todo el sitio', array(), 'publish' );
+$GLOBALS['meta'][ $whole ]['_elementor_data'] = json_encode( array( $w( 'html', array( 'html' => '<script>x()</script>' ), 'gw1' ) ) );
+$was = $row_of( $whole );
+foreach ( array( array( 'action' => 'insert', 'template_id' => $sec, 'post_id' => $whole ), array( 'action' => 'save_section', 'post_id' => $whole, 'title' => 'De un global' ) ) as $in ) {
+	$n = count( $GLOBALS['posts'] );
+	$r = $mcp( $in );
+	check( is_wp_error( $r ) && 409 === $r->get_error_data()['status'] && $has( $msg( $r ), 'es un widget global: es una sola pieza' ) && $was === $row_of( $whole ) && $n === count( $GLOBALS['posts'] ), "T27: {$in['action']} con la plantilla de un widget global se niega: " . $msg( $r ) );
+}
+$carry = $make( 'footer', 'Con global', array( array( 'id' => 'gg', 'elType' => 'widget', 'widgetType' => 'global', 'templateID' => $whole, 'settings' => array(), 'elements' => array() ) ), 'draft', array( 'include/singular/page/' . $page ) );
+$c     = $card_of( array( 'action' => 'turn_on', 'template_id' => $carry ) );
+check( '' !== $c['ack'] && $has( $c['text'], 'código' ), 'T27: el código de un widget global que lleva adentro también pide casilla: ' . $c['text'] );
+$old = $put( $text, 'Página al día' );
+$aut = $auto( $old, 2, array() );
+$GLOBALS['meta'][ $aut ]['_elementor_data'] = json_encode( array( $box( 'zz', array( $w( 'template', array( 'template_id' => (string) $loop ) ) ) ) ) );
+$GLOBALS['posts'][ $aut ]->post_modified_gmt = '2020-01-01 00:00:00';
+check( ! $has( $card_of( array( 'action' => 'turn_off', 'template_id' => $loop ) )['text'], 'Página al día' ), 'T27: un autoguardado más viejo que la página no es trabajo sin publicar' );
+$GLOBALS['posts'][ $aut ]->post_modified_gmt = '2027-06-01 00:00:00';
+check( $has( $card_of( array( 'action' => 'turn_off', 'template_id' => $loop ) )['text'], 'Página al día' ), 'T27: uno más nuevo, sí' );
+
 echo "OK: $checks comprobaciones\n";

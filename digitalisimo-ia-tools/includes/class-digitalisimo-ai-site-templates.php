@@ -483,7 +483,9 @@ final class Digitalisimo_AI_Site_Templates extends Digitalisimo_AI_Content_Tool 
 			}
 			$use( $el );
 			self::each( (array) ( $el['elements'] ?? array() ), $use, $linked, $depth );
-			$other = (int) ( is_scalar( $el['settings']['template_id'] ?? null ) ? $el['settings']['template_id'] : 0 );
+			// Enlazada con el widget de plantilla, o la pieza de un widget global.
+			$other = $el['settings']['template_id'] ?? ( $el['templateID'] ?? 0 );
+			$other = is_scalar( $other ) ? (int) $other : 0;
 			if ( $linked && $other && $depth < 2 && self::CPT === get_post_type( $other ) ) {
 				self::each( self::tree( $other ), $use, true, $depth + 1 );
 			}
@@ -1327,10 +1329,14 @@ final class Digitalisimo_AI_Site_Templates extends Digitalisimo_AI_Content_Tool 
 	}
 
 	/** Lo guardado de una página, como lo ve esta persona en el constructor. @return array{0:object,1:array}|WP_Error */
-	private static function page( array $input ) {
+	private static function page( array $input, $undo = false ) {
 		$post = Digitalisimo_AI_Page_Widgets::shared( 'document', $input['post_id'] ?? 0 );
 		if ( is_wp_error( $post ) ) {
 			return $post;
+		}
+		$whole = $undo ? null : Digitalisimo_AI_Page_Widgets::shared( 'one_piece', $post );
+		if ( $whole ) {
+			return self::error( 'global', $whole->get_error_message(), 409 );
 		}
 		$tree = Digitalisimo_AI_Page_Widgets::shared( 'tree', $post->ID );
 		return is_wp_error( $tree ) ? $tree : array( $post, $tree );
@@ -2098,7 +2104,7 @@ final class Digitalisimo_AI_Site_Templates extends Digitalisimo_AI_Content_Tool 
 	}
 
 	private static function undo_insert( array $entry, $since ) {
-		$page = self::page( array( 'post_id' => (int) $entry['post'] ) );
+		$page = self::page( array( 'post_id' => (int) $entry['post'] ), true );
 		if ( is_wp_error( $page ) ) {
 			return $page;
 		}

@@ -2116,9 +2116,9 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		if ( is_wp_error( $post ) ) {
 			return $post;
 		}
-		if ( 'configure' !== $action && self::is_global( $post ) ) {
-			// Su plantilla es UNA pieza: con dos, con otra delante o sin ninguna, desaparece de todas las páginas que lo usan.
-			return self::error( 'global', 'Eso es un widget global: es una sola pieza, y aquí sólo se cambian sus ajustes (configure). ' . self::global_words( $post->ID ) . '. Para poner algo más a su lado, agrégalo en cada página; para dejar de usarlo en una, quita su copia ahí. No cambié nada.', 409 );
+		$whole = 'configure' !== $action ? self::one_piece( $post ) : null;
+		if ( $whole ) {
+			return $whole;
 		}
 		$lock = self::locked_by( $post->ID );
 		if ( '' !== $lock ) {
@@ -3842,8 +3842,13 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		return $live && $user === (int) get_current_user_id();
 	}
 
+	/** La plantilla de un widget global es UNA pieza: con dos, con otra delante o sin ninguna, desaparece de todas las páginas que lo usan. */
+	private static function one_piece( $post ) {
+		return self::is_global( $post ) ? self::error( 'global', 'Eso es un widget global: es una sola pieza, y aquí sólo se cambian sus ajustes (configure). ' . self::global_words( $post->ID ) . '. Para poner algo más a su lado, agrégalo en cada página; para dejar de usarlo en una, quita su copia ahí. No cambié nada.', 409 ) : null;
+	}
+
 	/** Lo que `site-templates` usa de aquí para copiar una plantilla en una página: el mismo árbol, lugar y guardado. */
-	const SHARED = array( 'document', 'locked_by', 'tree', 'locate', 'place', 'insert', 'detach', 'confined', 'ids_of', 'hash', 'save', 'settle', 'scrubbed', 'unregistered', 'widget', 'is_atomic', 'controls_of', 'name_of', 'value_words' );
+	const SHARED = array( 'document', 'locked_by', 'tree', 'locate', 'place', 'insert', 'detach', 'confined', 'ids_of', 'hash', 'save', 'settle', 'scrubbed', 'unregistered', 'widget', 'is_atomic', 'controls_of', 'name_of', 'value_words', 'one_piece' );
 
 	public static function shared( $what, ...$args ) {
 		return in_array( $what, self::SHARED, true ) ? call_user_func_array( array( __CLASS__, $what ), $args ) : null;
