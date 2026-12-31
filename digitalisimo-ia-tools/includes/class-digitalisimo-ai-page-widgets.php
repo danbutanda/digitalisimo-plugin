@@ -3385,10 +3385,10 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		if ( $plan['live'] ) {
 			$text .= ' Queda guardado sin publicar: tus visitantes lo verán cuando lo publiques.';
 		}
-		if ( self::sitewide( $post ) ) {
-			$text .= ' Es parte de todo tu sitio: se verá en todas las páginas que lo usan.';
-		} elseif ( 'elementor_library' === $post->post_type && 'widget' === (string) get_post_meta( $post->ID, '_elementor_template_type', true ) ) {
+		if ( 'elementor_library' === $post->post_type && 'widget' === (string) get_post_meta( $post->ID, '_elementor_template_type', true ) ) {
 			$text .= ' Es un widget global. ' . self::global_words( $post->ID ) . ( self::global_uses( $post->ID )[0] ? ': cambiará ahí también cuando lo publiques.' : '.' );
+		} elseif ( self::sitewide( $post ) ) {
+			$text .= ' Es parte de todo tu sitio: se verá en todas las páginas que lo usan.';
 		}
 		if ( $plan['warns'] ) {
 			$text .= ' Ojo: ' . implode( ' ', $plan['warns'] );
