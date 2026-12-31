@@ -134,6 +134,11 @@ function digi_pw_design( WP_REST_Request $r ) {
 		foreach ( get_posts( array( 'post_type' => array( 'attachment', 'elementor_snippet', 'elementor_font', 'elementor_icons' ), 'post_status' => array( 'any', 'trash', 'inherit' ), 'posts_per_page' => -1, 'fields' => 'ids' ) ) as $old ) {
 			wp_delete_post( $old, true );
 		}
+		foreach ( get_posts( array( 'post_type' => array( 'page', 'elementor_library' ), 'post_status' => array( 'any', 'trash' ), 'posts_per_page' => -1 ) ) as $old ) {
+			if ( in_array( $old->post_title, array( 'Página del diseño', 'Otra página', 'Volvemos pronto', 'Sin constructor' ), true ) ) {
+				wp_delete_post( $old->ID, true );
+			}
+		}
 		// El permiso de las clases lo reparte una migración del constructor al entrar al escritorio, y aquí nadie entra.
 		if ( class_exists( '\Elementor\Modules\GlobalClasses\Database\Migrations\Add_Capabilities' ) ) {
 			get_role( 'administrator' )->add_cap( \Elementor\Modules\GlobalClasses\Database\Migrations\Add_Capabilities::UPDATE_CLASS );
