@@ -1213,7 +1213,7 @@ foreach ( array( 'https://hooks.test/T0/B0/secreto-xyz' => 'hooks.test', 'https:
 }
 // La tarjeta entera, con su aviso de correo, y lo que se guarda para deshacer.
 $has = function ( $all, $one ) { return false !== strpos( (string) $all, $one ); };
-foreach ( array( 'https://u:SECRETO@hooks.test/', 'https://u:SECRETO@hooks.test/x', 'u:SECRETO@hooks.test/x', 'u:SECRETO@hooks.test', 'hooks.test/T0/SECRETO', '//hooks.test/SECRETO', 'https://hooks.test/T0/SECRETO@hooks.test' ) as $url ) {
+foreach ( array( 'https://u:SECRETO@hooks.test/', 'https://u:SECRETO@hooks.test/x', 'u:SECRETO@hooks.test/x', 'u:SECRETO@hooks.test', 'hooks.test/T0/SECRETO', '//hooks.test/SECRETO', 'https://hooks.test/T0/SECRETO@hooks.test', 'https:\\\\hooks.test\\SECRETO', 'https://hooks.test;SECRETO', 'https://hooks.test%2FSECRETO', 'hooks.test:SECRETO' ) as $url ) {
 	$in   = array( 'action' => 'configure', 'post_id' => $pw9, 'element_id' => 'fw00001', 'settings' => array( 'webhooks' => $url ) );
 	$card = t_card( t_ask( $NAME, $in, 'pon ese aviso' ) );
 	check( $card && ! $has( t_json( $card ), 'SECRETO' ) && $has( t_json( $card ), 'hooks.test' ), "W40: ni en el aviso de correo de la tarjeta sale la clave de $url: " . t_json( $card ) );
@@ -1223,7 +1223,8 @@ foreach ( array( 'https://u:SECRETO@hooks.test/', 'https://u:SECRETO@hooks.test/
 $pw8 = w_page( 'Con aviso', array( $C( 'cw00002', array( $W( 'fw00002', 'aviso-form', array( 'form_name' => 'C', 'webhooks' => 'u:MIA-DE-ANTES@hooks.test/x' ) ) ) ) ) );
 $r   = $raw( array( 'action' => 'configure', 'post_id' => $pw8, 'element_id' => 'fw00002', 'settings' => array( 'webhooks' => 'https://otro.test/y' ) ) );
 check( ! is_wp_error( $r ) && ! $has( json_encode( $GLOBALS['options'][ Digitalisimo_AI_Page_Widgets::CHANGES ] ?? '' ), 'MIA-DE-ANTES' ) && ! $has( t_json( $r ), 'MIA-DE-ANTES' ), 'W40: la clave de antes tampoco queda en claro en la copia para deshacer: ' . w_msg( $r ) );
-foreach ( array( 'hooks.test', 'https://hooks.test/', 'Aviso' ) as $url ) check( ! $S::live_secret( 'webhooks', $url, array( 'type' => 'text' ) ), "W40: sin clave no hay qué tapar: $url" );
+foreach ( array( '/SECRETO', '?k=SECRETO', 'javascript:SECRETO', 'https:/hooks.test/SECRETO', "https://hooks.test\n/SECRETO" ) as $url ) check( ! $has( $S::seen( 'webhooks', $url ), 'SECRETO' ), "W40: mal escrita, tampoco: $url" );
+foreach ( array( 'hooks.test', 'https://hooks.test/', 'https://hooks.test:8443/', 'niño.test', 'Aviso' ) as $url ) check( ! $S::live_secret( 'webhooks', $url, array( 'type' => 'text' ) ), "W40: sin clave no hay qué tapar: $url" );
 check( 'https://hooks.test/' . Digitalisimo_AI_Assistant_Tools::MASK === $S::seen( 'webhooks', 'https://ana:secreto@hooks.test/x', array( 'type' => 'text' ) ), 'W40: tampoco el usuario y la contraseña que lleve delante' );
 
 /* ---------------- W33: publicar lo confirmado ---------------- */

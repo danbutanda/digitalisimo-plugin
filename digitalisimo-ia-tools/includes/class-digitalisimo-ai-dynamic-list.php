@@ -386,7 +386,7 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 	 */
 	public static function permission( $input = null ) {
 		$can = parent::permission( $input );
-		return is_wp_error( $can ) && self::ERR . 'pending' === $can->get_error_code() && ! ( class_exists( 'Digitalisimo_AI_Assistant_Context', false ) && Digitalisimo_AI_Assistant_Context::allows( self::NAME ) ) ? true : $can;
+		return is_wp_error( $can ) && in_array( $can->get_error_code(), array( self::ERR . 'pending', self::ERR . 'sanitized' ), true ) && ! ( class_exists( 'Digitalisimo_AI_Assistant_Context', false ) && Digitalisimo_AI_Assistant_Context::allows( self::NAME ) ) ? true : $can;
 	}
 
 	protected static function can( $action, array $input ) {

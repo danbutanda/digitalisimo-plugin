@@ -2042,6 +2042,7 @@ namespace {
 	check( l_refused( $ev, $portada, $two ), 'L24: con dos piezas de id repetido y su código, ni tarjeta ni cambio: ' . t_json( t_card( $ev ) ) );
 	$r = $mcp( array( 'action' => 'add', 'term' => 'Repostería' ) );
 	check( is_wp_error( $r ) && 422 === $r->get_error_data()['status'] && false !== strpos( $err( $r ), 'HTML libre' ) && $two === l_staged( $portada ), 'L24: por el MCP tampoco, y dice por qué: ' . $err( $r ) );
+	check( true === $CLASS::permission( array( 'action' => 'add', 'post_id' => $portada, 'term' => 'Repostería' ) ), 'L24: por el MCP el motivo lo da quien ejecuta: el núcleo cambiaría el del permiso por «sin permiso»' );
 	l_reset( $portada, $one );
 	$r = $mcp( array( 'action' => 'add', 'term' => 'Repostería' ) );
 	check( ! is_wp_error( $r ), 'L24: sin ids repetidos lo ajeno se conserva, y sí: ' . $err( $r ) );

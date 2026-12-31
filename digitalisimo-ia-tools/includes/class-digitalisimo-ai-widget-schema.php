@@ -505,12 +505,12 @@ final class Digitalisimo_AI_Widget_Schema {
 		return self::is_typed( $control ) && 1 === preg_match( '/(^|_)webhooks?(_(url|endpoint))?(_\d+)?$/i', (string) $key );
 	}
 
-	/** El servidor de un webhook cuya dirección lleva algo más (su clave: la ruta, los datos o un usuario); '' si no hay qué tapar. */
+	/** El servidor de un webhook cuya dirección lleva algo más (su clave: la ruta, los datos, un usuario o lo que no sea del nombre del servidor); '' si no hay qué tapar. */
 	public static function webhook_host( $key, $value, $control = null ) {
-		if ( ! is_string( $value ) || ! self::is_webhook( $key, $control ) || ! preg_match( '#^((?:[a-z][a-z0-9+.-]*:)?//)?([^/?\#]*@)?([^/?\#]*)(.*)$#is', trim( $value ), $m ) ) {
+		if ( ! is_string( $value ) || ! self::is_webhook( $key, $control ) || ! preg_match( '#^([a-z][a-z0-9+.-]*:[/\\\\]+|[/\\\\]{2})?([^/?\#]*@)?([a-z0-9.\x80-\xff-]*(?::\d+(?![^/?\#]))?)(.*)$#is', trim( $value ), $m ) ) {
 			return '';
 		}
-		return '' !== $m[2] || '' !== trim( $m[4], '/ ' ) ? $m[1] . $m[3] : '';
+		return '' !== $m[2] || '' !== trim( $m[4], '/\\ ' ) ? ( '' !== $m[3] ? $m[1] . $m[3] : '…' ) : '';
 	}
 
 	/**
