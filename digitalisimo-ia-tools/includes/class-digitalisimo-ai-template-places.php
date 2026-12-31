@@ -183,6 +183,12 @@ final class Digitalisimo_AI_Template_Places {
 			}
 			$rest = explode( '/', $text, 3 )[2] ?? '';
 			$c    = array( 'type' => $c['type'], 'name' => $home[0], 'sub_name' => $name, 'sub_id' => $rest );
+			// «include/product_archive/product_cat/5» o «include/product/product/36»: lo segundo es la condición de verdad.
+			list( $next, $more ) = array_pad( explode( '/', $rest, 2 ), 2, '' );
+			if ( '' !== $next && in_array( $next, self::below( $home[0] ), true ) ) {
+				$c['sub_name'] = $next;
+				$c['sub_id']   = $more;
+			}
 		}
 		if ( 'general' === $c['name'] && '' !== $c['sub_name'] ) {
 			self::$why = '«' . self::clip( $text ) . '»: general es todo el sitio y no lleva nada después.' . $see;
@@ -194,6 +200,9 @@ final class Digitalisimo_AI_Template_Places {
 		}
 		if ( '' === $c['sub_name'] ) {
 			return $c['type'] . '/' . $c['name'];
+		}
+		if ( 'front_page' === $c['sub_name'] && '' === $c['sub_id'] ) {
+			return self::listing( $c, self::front(), 'La portada de este sitio', $tops );
 		}
 		$item = self::item( $c['sub_name'] );
 		if ( '' === $c['sub_id'] ) {
@@ -208,7 +217,43 @@ final class Digitalisimo_AI_Template_Places {
 			return null;
 		}
 		$id = self::find( $item, $c['sub_id'] );
+		if ( $id && 'page' === $c['sub_name'] && '' !== self::special( $id ) ) {
+			return self::listing( $c, self::special( $id ), 'La página «' . self::clip( self::name_of( 'post', array(), $id ) ) . '»', $tops );
+		}
 		return $id ? $c['type'] . '/' . $c['name'] . '/' . $c['sub_name'] . '/' . $id : null;
+	}
+
+	/** Una página que en realidad es un listado, donde ninguna condición de «página» se cumple: `shop`, `blog` o ''. */
+	private static function special( $id ) {
+		if ( function_exists( 'wc_get_page_id' ) && (int) wc_get_page_id( 'shop' ) === (int) $id ) {
+			return 'shop';
+		}
+		return 'page' === get_option( 'show_on_front' ) && (int) get_option( 'page_for_posts' ) === (int) $id ? 'blog' : '';
+	}
+
+	/** Qué es la portada: '' una página normal, `blog` las últimas entradas, `shop` la tienda. */
+	private static function front() {
+		$id = 'page' === get_option( 'show_on_front' ) ? (int) get_option( 'page_on_front' ) : 0;
+		return $id ? self::special( $id ) : 'blog';
+	}
+
+	/** Dónde se cumple de verdad cada uno. */
+	const LISTINGS = array( 'shop' => 'woocommerce/shop_page', 'blog' => 'archive/post_archive' );
+
+	/** La condición que sí se cumple en ese lugar; si este tipo de plantilla no puede ir ahí, null y por qué. */
+	private static function listing( array $c, $what, $name, array $tops ) {
+		if ( '' === $what ) {
+			return $c['type'] . '/' . $c['name'] . '/' . $c['sub_name'];
+		}
+		list( $top, $sub ) = explode( '/', self::LISTINGS[ $what ] );
+		foreach ( $tops as $one ) {
+			// En una plantilla de la tienda la raíz es «product_archive», que también la contiene.
+			if ( 'general' !== $one && in_array( $sub, self::below( $one ), true ) && ( $one === $top || ! in_array( $top, $tops, true ) ) ) {
+				return $c['type'] . '/' . $one . '/' . $sub;
+			}
+		}
+		self::$why = $name . ' es ' . ( 'shop' === $what ? 'el listado de tus productos' : 'el listado de tus entradas' ) . ', no una página como las demás: ahí este tipo de plantilla no se ve. Usa una de tipo ' . ( 'shop' === $what ? 'product-archive' : 'archive' ) . '.';
+		return null;
 	}
 
 	/** El número de lo que se nombra en una condición, comprobado; 0 y la razón en $why si no se sabe cuál es. */
@@ -312,6 +357,11 @@ final class Digitalisimo_AI_Template_Places {
 	public static function words( $text ) {
 		$c    = self::parse( $text );
 		$name = '' !== $c['sub_name'] ? $c['sub_name'] : $c['name'];
+		// Puesta así desde el editor, no se cumple nunca: se dice, en vez de dar por hecho que sale.
+		$never = 'front_page' === $name ? self::front() : ( 'page' === $name && '' !== $c['sub_id'] ? self::special( $c['sub_id'] ) : '' );
+		if ( '' !== $never ) {
+			return ( 'front_page' === $name ? 'la página de inicio' : 'la página «' . self::clip( self::name_of( 'post', array(), $c['sub_id'] ) ) . '»' ) . ' (así puesta ahí no se cumple: es un listado)';
+		}
 		if ( isset( self::FIXED[ $name ] ) ) {
 			return self::FIXED[ $name ];
 		}
@@ -350,6 +400,23 @@ final class Digitalisimo_AI_Template_Places {
 		}
 		$one = self::condition( $name );
 		return $one ? '«' . self::clip( wp_strip_all_tags( (string) $one->get_label() ), 60 ) . '»' : 'un lugar que este sitio ya no reconoce («' . self::clip( $text, 60 ) . '»)';
+	}
+
+	/** Si la lista habla de «todas las páginas», las que no cuentan como tales: una frase, o ''. */
+	public static function not_pages( array $list ) {
+		if ( ! preg_grep( '#^(include|exclude)/singular(/page)?$#', $list ) ) {
+			return '';
+		}
+		$out  = array();
+		$blog = 'page' === get_option( 'show_on_front' ) ? (int) get_option( 'page_for_posts' ) : 0;
+		$shop = function_exists( 'wc_get_page_id' ) ? (int) wc_get_page_id( 'shop' ) : 0;
+		foreach ( array( $blog, $shop ) as $id ) {
+			$name = $id > 0 ? self::name_of( 'post', array(), $id ) : '';
+			if ( '' !== $name ) {
+				$out[] = '«' . self::clip( $name ) . '»';
+			}
+		}
+		return $out ? self::some( $out ) . ( 1 === count( $out ) ? ' no cuenta: es un listado, no una página.' : ' no cuentan: son listados, no páginas.' ) : '';
 	}
 
 	/** «en todo el sitio, menos en la página «Contacto»»; «en ningún lado» sin condiciones. */
@@ -472,8 +539,11 @@ final class Digitalisimo_AI_Template_Places {
 		$c['front'] = false;
 		$leaf       = '' !== $c['sub_name'] ? $c['sub_name'] : $c['name'];
 		if ( 'front_page' === $leaf ) {
-			$home = 'page' === get_option( 'show_on_front' ) ? (int) get_option( 'page_on_front' ) : 0;
-			$c    = self::parse( $home ? 'include/singular/page/' . $home : 'include/archive/post_archive' ) + array( 'front' => true );
+			$what = self::front();
+			$c    = self::parse( '' === $what ? 'include/singular/page/' . (int) get_option( 'page_on_front' ) : 'include/' . self::LISTINGS[ $what ] ) + array( 'front' => true );
+			$leaf = $c['sub_name'];
+		} elseif ( 'page' === $leaf && '' !== $c['sub_id'] && '' !== self::special( $c['sub_id'] ) ) {
+			$c    = self::parse( 'include/' . self::LISTINGS[ self::special( $c['sub_id'] ) ] ) + array( 'front' => false );
 			$leaf = $c['sub_name'];
 		}
 		$c['leaf'] = $leaf;
@@ -505,12 +575,20 @@ final class Digitalisimo_AI_Template_Places {
 		if ( $leaf === $spot['leaf'] ) {
 			return 0 === $id || $id === (int) $spot['sub_id'];
 		}
+		// Los listados de productos son la tienda, su búsqueda, sus categorías…
+		if ( 'product_archive' === $leaf ) {
+			return in_array( $spot['leaf'], self::below( 'product_archive' ), true );
+		}
 		$one = self::condition( $leaf );
 		// «Todas las entradas» incluye las de una categoría; el blog no incluye el listado de una categoría.
 		if ( $one && 'singular' === $one::get_type() && 0 === $id && in_array( $spot['leaf'], self::below( $leaf ), true ) ) {
 			return true;
 		}
 		$there = self::item( $spot['leaf'] );
+		if ( $id && $there && 'tax' === $there[0] && $spot['leaf'] === $there[1] && (int) $spot['sub_id'] && preg_match( '/^(any_)?child_of_(.+)$/', $leaf, $m ) && $m[2] === $there[1] ) {
+			$term = get_term( (int) $spot['sub_id'], $there[1] );
+			return is_object( $term ) && ! is_wp_error( $term ) && ( '' === $m[1] ? (int) $term->parent === $id : in_array( $id, array_map( 'intval', (array) get_ancestors( (int) $term->term_id, $there[1], 'taxonomy' ) ), true ) );
+		}
 		$post  = (int) $spot['sub_id'] && $there && 'post' === $there[0] && ! in_array( $spot['leaf'], array( 'child_of', 'any_child_of' ), true ) ? get_post( (int) $spot['sub_id'] ) : null;
 		if ( ! $post ) {
 			return false;

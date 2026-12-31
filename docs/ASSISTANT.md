@@ -2085,6 +2085,37 @@ globales y contenedores, va aparte). Esta sección se escribió antes de program
 - **Presupuesto**: la herramienta pesa 3 334 caracteres y viaja sólo con su grupo; las dos que sustituye en el chat pesaban
   3 279. Con todos los grupos dentro, C6 deja 6 100 tokens libres.
 
+**De la revisión adversarial (2026-12-31)**. Lo que se corrigió y por qué, para no volver a caer:
+
+- **Quien no tiene HTML libre** (autores, o quien administra con `DISALLOW_UNFILTERED_HTML`). `wp_update_post()` vuelve a
+  limpiar el texto ENTERO con los permisos de quien guarda, aunque sólo cambie el estado; y el constructor registra un
+  saneado para `_elementor_data` y `_elementor_page_settings` que corre también en `update_post_meta()`. Tres reglas:
+  `pinned()` fija todas las columnas que no se pidieron (también en la papelera); antes de escribir unos ajustes se simula
+  ese saneado sobre TODOS ellos y, si algo cambiaría, se niega sin tarjeta (`no_html()`); y regresar una copia la escribe
+  tal cual. Deshacer lo que esa persona no podría dejar idéntico también se niega.
+- **«Sí quedó» compara con lo pedido** (`outcome()`), no con «distinto de antes»; si no es ni lo uno ni lo otro, no se sabe,
+  y así se dice.
+- **Duplicar** compara la copia con el original, pieza y ajuste por ajuste, y si no es igual no la deja.
+- **Encender o apagar código** lleva casilla siempre, tenga o no dónde verse: puede estar enlazada, o llamarla un botón.
+- **La Tienda, la página del blog y una portada con las últimas entradas no son páginas** para el constructor
+  (`is_singular()` es falso): «include/singular/page/Tienda» no se cumple nunca. Se traduce a `woocommerce/shop_page` o
+  `archive/post_archive`; si ese tipo de plantilla no puede ir ahí, se dice cuál sí. Una puesta así desde el editor se dice
+  como lo que es. `product_archive` cubre la tienda, su búsqueda y sus categorías.
+- **Una ventana sin forma de cerrarse** (sin su botón, sin cerrarse sola, sin una pieza que la cierre y sin cerrarse al
+  pulsar afuera) no se enciende, ni se deja así estando encendida. La tecla Esc no cuenta: en un celular no hay.
+- **Apagada no siempre es «deja de verse»** (`Digitalisimo_AI_Template_Uses`): los listados, el buscador, el carrito, Mi
+  cuenta, el código corto y el widget de las barras laterales la pintan por su número sin mirar su estado, también desde la
+  papelera. La tarjeta separa dónde deja de salir y dónde SIGUE saliendo. Y al apagarla se quita el dibujo guardado
+  (`_elementor_element_cache`) de las páginas que la llevan: sin eso el widget de plantilla la seguía mostrando.
+- **Cambios sin publicar**: cuentan también los de los ajustes (`own_pending()`, compartido); un autoguardado propio sin nada
+  distinto se quita, porque al publicarlo regresaría el ajuste; los de otra persona se dicen, y con ellos no se deshace una
+  creación y la papelera lleva casilla.
+- **Puertas de atrás**: `manage-site-parts` guarda la lista ya resuelta (antes guardaba «Contacto», que no se cumple nunca), y
+  en el chat `update-page-settings` no toca plantillas: encendía con `post_status` sin decir nada.
+- **Importar** nombra todos los servidores de donde baja fotos (recorriendo los controles de fotos, galerías, íconos y listas,
+  también en los ajustes) y los que carga su CSS o su HTML; una pieza mal hecha se rechaza antes de crear nada.
+- **Vacío**: contenedores sin nada o sólo con espacios. **Logo**: una imagen con su foto; vacía o con la de relleno, no.
+
 **Queda fuera**: mover una plantilla del tipo `section` a un gancho del tema (ningún tema propio los registra); los botones
 flotantes (tienen condiciones, pero otra pantalla y otro registro); los kits completos (los lleva «Kits»); el archivo `.zip` o
 `.json` subido por el chat (se sube en su pantalla); la biblioteca en la nube y las plantillas remotas del constructor (piden
@@ -2095,12 +2126,14 @@ cuenta). La papelera no se vacía desde aquí.
 - Quién gana se calcula por lugares (los que nombra alguna condición, todo el sitio y la portada), no página por página:
   una página con la disposición en blanco no lleva cabecera aunque aquí se diga que sí, y un complemento que cambie las
   condiciones por filtro no se ve.
-- «Se usa en» busca el widget de plantilla, los listados, el código corto, la etiqueta dinámica y las acciones que abren una
-  ventana; un complemento ajeno que guarde el número con otro nombre no sale.
-- El logo se reconoce por el widget del logo o por cualquier imagen o SVG de la cabecera.
+- «Se usa en» busca en los diseños guardados (también lo que alguien tiene sin publicar), en el texto de las entradas, los
+  menús y las barras laterales. Qué ajuste lleva una plantilla lo dice el registro de referencias del importador
+  (`Import\Kits\References`); un complemento ajeno que guarde el número y no esté ahí no sale.
+- El logo se reconoce por el widget del logo (si el sitio tiene uno) o por cualquier imagen o SVG con su foto en la cabecera.
+- Que una ventana se pueda cerrar se mira por sus ajustes y sus piezas; un CSS propio que esconda el botón no se detecta.
 - El editor del constructor no usa nuestro candado: se vuelve a leer justo antes de escribir, pero no se bloquea.
 
-Pruebas: `tests/ia-assistant-plantillas.php` (T1–T14, con el Theme Builder simulado en
+Pruebas: `tests/ia-assistant-plantillas.php` (T1–T26, con el Theme Builder simulado en
 `tests/ia-assistant-agent/elementor-plantillas.php`) y, con WordPress, el constructor y el tema de verdad, por el chat
 completo y mirando la página pública, `tests/playground/ia-site-templates.sh`; las ventanas emergentes, en Chrome.
 

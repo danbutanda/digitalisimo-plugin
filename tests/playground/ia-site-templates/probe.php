@@ -33,6 +33,12 @@ set_error_handler( function ( $no, $text, $file = '', $line = 0 ) { // phpcs:ign
 	return false;
 } );
 
+/** «restringida»: administra el sitio pero no tiene HTML libre, como en una red o con DISALLOW_UNFILTERED_HTML. */
+add_filter( 'map_meta_cap', function ( $caps, $cap, $user ) {
+	$who = 'unfiltered_html' === $cap ? get_userdata( (int) $user ) : null;
+	return $who && 'restringida' === $who->user_login ? array( 'do_not_allow' ) : $caps;
+}, 10, 3 );
+
 /** Deja rastro cada vez que corre: antes del sí no debe correr nunca. */
 add_shortcode( 'digi_tpl_rastro', function () { update_option( 'digi_tpl_rastro', 1 + (int) get_option( 'digi_tpl_rastro', 0 ), false ); return 'corrió'; } );
 
@@ -96,7 +102,7 @@ function digi_tpl_prepare() {
 	$out['campana']   = digi_tpl_doc( 'header', 'Campaña', array( digi_tpl_box( array( digi_tpl_w( 'image', array( 'image' => array( 'id' => $logo, 'url' => 'http://127.0.0.1/logo.png' ) ) ), $text( 'CABECERA CAMPANA' ) ) ) ), 'draft' );
 	$out['pelona']    = digi_tpl_doc( 'header', 'Sin logo', array( digi_tpl_box( array( $text( 'CABECERA PELONA' ) ) ) ), 'draft', array( 'include/general' ) );
 	$out['guion']     = digi_tpl_doc( 'footer', 'Pie con guion', array( digi_tpl_box( array( $text( 'PIE CON GUION' ), digi_tpl_w( 'html', array( 'html' => '<script>window.medir=1</script>' ) ), digi_tpl_w( 'shortcode', array( 'shortcode' => '[digi_tpl_rastro]' ) ) ) ) ), 'draft', array( 'include/singular/page' ) );
-	foreach ( array( 'autora' => 'author', 'editora' => 'editor' ) as $login => $role ) {
+	foreach ( array( 'autora' => 'author', 'editora' => 'editor', 'restringida' => 'administrator' ) as $login => $role ) {
 		wp_insert_user( array( 'user_login' => $login, 'user_pass' => wp_generate_password(), 'user_email' => $login . '@ejemplo.test', 'display_name' => ucfirst( $login ), 'role' => $role ) );
 	}
 	if ( class_exists( 'WooCommerce', false ) ) {
@@ -167,6 +173,54 @@ function digi_tpl_step( WP_REST_Request $r ) {
 			case 've_pendiente':
 				$doc = \Elementor\Plugin::$instance->documents->get_doc_or_auto_save( $id, get_current_user_id() );
 				$out = array( 've' => false !== strpos( wp_json_encode( $doc->get_elements_data() ), 'PENDIENTE' ) );
+				break;
+			case 'sucia':
+				// Una plantilla con lo que el saneado de WordPress quitaría: un mapa, un guion, un formulario y CSS con «>».
+				$raw = '<iframe src="https://mapa.test/x"></iframe><script>window.medir=1</script><form action="/x"><input name="a"></form> TEXTO';
+				$id  = digi_tpl_doc( (string) ( $r->get_param( 'tipo' ) ?: 'footer' ), (string) $r->get_param( 'valor' ), array( digi_tpl_box( array( digi_tpl_w( 'heading', array( 'title' => 'PIE SUCIO' ) ), digi_tpl_w( 'html', array( 'html' => $raw ) ) ) ) ), (string) ( $r->get_param( 'estado' ) ?: 'draft' ), array( 'include/singular/page/' . (int) $r->get_param( 'pagina' ) ), '2025-05-05 10:00:00' );
+				$GLOBALS['wpdb']->update( $GLOBALS['wpdb']->posts, array( 'post_content' => $raw, 'post_excerpt' => $raw ), array( 'ID' => $id ) );
+				update_post_meta( $id, '_elementor_page_settings', array( 'custom_css' => '.menu > li{color:red}' ) );
+				clean_post_cache( $id );
+				$out = array( 'id' => $id );
+				break;
+			case 'plantilla':
+				$out = array( 'id' => digi_tpl_doc( (string) $r->get_param( 'tipo' ), (string) $r->get_param( 'valor' ), (array) $r->get_param( 'arbol' ), (string) ( $r->get_param( 'estado' ) ?: 'draft' ), (array) $r->get_param( 'lugares' ) ) );
+				if ( $r->get_param( 'ajustes' ) ) {
+					update_post_meta( $out['id'], '_elementor_page_settings', (array) $r->get_param( 'ajustes' ) );
+				}
+				break;
+			case 'usos':
+				// Cada vía por la que una plantilla o una ventana sale en otro lado, con lo que guarda el constructor de verdad.
+				$sec = (int) $r->get_param( 'seccion' );
+				$url = '#elementor-action%3Aaction%3Dpopup%3Aopen%26settings%3D' . rawurlencode( base64_encode( wp_json_encode( array( 'id' => (string) $id, 'toggle' => false ) ) ) );
+				$put = function ( $name, $type, $set ) { return digi_tpl_doc( 'wp-page', $name, array( digi_tpl_box( array( digi_tpl_w( $type, $set ) ) ) ) ); };
+				$out['widget'] = $put( 'Con widget', 'template', array( 'template_id' => (string) $sec ) );
+				$out['corto']  = $put( 'Con corto', 'shortcode', array( 'shortcode' => '[elementor-template css="true" id="' . $sec . '"]' ) );
+				$out['enlace'] = $put( 'Con enlace', 'button', array( 'text' => 'Abre', 'link' => array( 'url' => $url ) ) );
+				$menu = wp_create_nav_menu( 'Arriba ' . wp_rand() );
+				wp_update_nav_menu_item( $menu, 0, array( 'menu-item-title' => 'Abrir', 'menu-item-url' => $url, 'menu-item-status' => 'publish' ) );
+				update_option( 'widget_elementor-library', array( 2 => array( 'title' => '', 'template_id' => (string) $sec ), '_multiwidget' => 1 ) );
+				$bars = wp_get_sidebars_widgets();
+				$bars['sidebar-1'] = array( 'elementor-library-2' );
+				wp_set_sidebars_widgets( $bars );
+				if ( class_exists( 'WooCommerce', false ) ) {
+					$out['carrito'] = $put( 'Con carrito', 'woocommerce-cart', array( 'additional_template_switch' => 'active', 'additional_template_select' => (string) $sec ) );
+				}
+				break;
+			case 'recien':
+				$out = array( 'pendiente' => 0 );
+				sleep( 1 );
+				$doc = \Elementor\Plugin::$instance->documents->get( $id, false );
+				$out['pendiente'] = $doc->get_autosave( get_current_user_id(), true )->get_post()->ID;
+				\Elementor\Plugin::$instance->documents->get( $out['pendiente'], false )->save( array( 'elements' => $doc->get_elements_data(), 'settings' => array( 'post_status' => 'autosave' ) + (array) $r->get_param( 'ajustes' ) ) );
+				break;
+			case 'editor':
+				$doc = \Elementor\Plugin::$instance->documents->get_doc_or_auto_save( $id, get_current_user_id() );
+				$out = array( 'ancho' => $doc->get_settings( 'width' )['size'] ?? null );
+				break;
+			case 'blog':
+				$out = array( 'id' => digi_tpl_doc( 'wp-page', 'Novedades', array( digi_tpl_box( array( digi_tpl_w( 'heading', array( 'title' => 'x' ) ) ) ) ) ) );
+				update_option( 'page_for_posts', $out['id'] );
 				break;
 			case 'abrir':
 				update_post_meta( $id, '_edit_lock', time() . ':' . (int) get_user_by( 'login', 'editora' )->ID );

@@ -43,12 +43,14 @@ namespace ElementorPro\Modules\Popup\DisplaySettings {
 			'scrolling_to' => array( 'selector' => array( 'type' => 'text' ) ),
 			'click'        => array( 'times' => array( 'type' => 'number', 'default' => 1, 'min' => 1 ) ),
 			'exit_intent'  => array(),
+			'inactivity'   => array( 'time' => array( 'type' => 'number', 'default' => 30, 'min' => 1 ) ),
 		);
 	}
 	class Timing extends Fake_Stack {
 		const GROUPS = array(
 			'times'    => array( 'times' => array( 'type' => 'number', 'default' => 3, 'min' => 1 ), 'period' => array( 'type' => 'select', 'default' => '', 'options' => array( '' => 'Persisting', 'day' => 'Day' ) ) ),
 			'devices'  => array( 'devices' => array( 'type' => 'select2', 'multiple' => true, 'default' => array( 'desktop', 'mobile' ), 'options' => array( 'desktop' => 'Desktop', 'mobile' => 'Mobile' ) ) ),
+			'browsers' => array( 'browsers' => array( 'type' => 'select', 'default' => 'all', 'options' => array( 'all' => 'All', 'custom' => 'Custom' ) ), 'browsers_options' => array( 'type' => 'select2', 'multiple' => true, 'default' => array(), 'options' => array( 'ff' => 'Firefox' ) ) ),
 			'url'      => array( 'action' => array( 'type' => 'select', 'default' => 'show', 'options' => array( 'show' => 'Show', 'regex' => 'Regex' ) ), 'url' => array( 'type' => 'text' ) ),
 			'schedule' => array( 'timezone' => array( 'type' => 'select', 'default' => 'site', 'options' => array( 'site' => 'Site', 'visitor' => 'Visitor' ) ), 'start_date' => array( 'type' => 'date_time' ), 'end_date' => array( 'type' => 'date_time' ), 'server_datetime' => array( 'type' => 'hidden' ) ),
 		);
@@ -78,7 +80,11 @@ namespace {
 		public function __construct() {
 			$this->cache = new Digi_TB_Cache();
 			$this->list  = array(
-				'general'              => new Digi_TB_General( 'general', array( 'archive', 'singular' ) ),
+				'general'              => new Digi_TB_General( 'general', array( 'archive', 'singular', 'woocommerce' ) ),
+				'woocommerce'          => new Digi_TB_Archive( 'woocommerce', array( 'shop_page', 'product_archive' ) ),
+				'shop_page'            => new Digi_TB_Front( 'shop_page' ),
+				'product_archive'      => new Digi_TB_Archive( 'product_archive', array( 'shop_page', 'product_search' ) ),
+				'product_search'       => new Digi_TB_Tax( 'product_search' ),
 				'archive'              => new Digi_TB_Archive( 'archive', array( 'search', 'post_archive' ) ),
 				'search'               => new Digi_TB_Tax( 'search' ),
 				'post_archive'         => new Digi_TB_Tax( 'post_archive', array( 'category' ) ),
@@ -127,6 +133,9 @@ namespace {
 				'post_status'             => array( 'type' => 'select', 'tab' => 'settings', 'options' => array( 'publish' => 'x' ) ),
 				'section_x'               => array( 'type' => 'section', 'tab' => 'settings', 'label' => 'Ajustes' ),
 				'width'                   => array( 'type' => 'slider', 'tab' => 'settings', 'section' => 'section_x', 'label' => 'Ancho', 'size_units' => array( 'px', 'vw' ) ),
+				'close_button'            => array( 'type' => 'switcher', 'tab' => 'settings', 'section' => 'section_x', 'label' => 'Close Button', 'default' => 'yes' ),
+				'prevent_close_on_background_click' => array( 'type' => 'switcher', 'tab' => 'settings', 'section' => 'section_x', 'label' => 'Prevent Closing on Overlay' ),
+				'open_selector'           => array( 'type' => 'text', 'tab' => 'settings', 'section' => 'section_x', 'label' => 'Open By Selector' ),
 				'custom_css'              => array( 'type' => 'code', 'tab' => 'advanced', 'label' => 'CSS' ),
 				'digitalisimo_tb_priority' => array( 'type' => 'number', 'tab' => 'settings', 'section' => 'section_x', 'label' => 'Prioridad', 'min' => 1, 'max' => 99 ),
 			);
@@ -152,6 +161,51 @@ namespace {
 			return $this->make( $id );
 		}
 	}
+	/** La base donde se busca quién usa una plantilla y quién tiene cambios sin publicar: devuelve los candidatos, como un LIKE ancho. */
+	class Digi_TB_DB extends Fake_DB {
+		public $postmeta = 'wp_postmeta';
+		public function esc_like( $t ) { return addcslashes( (string) $t, '_%\\' ); }
+		public function prepare( $query, ...$args ) { return false !== strpos( $query, 'wp_options' ) ? parent::prepare( $query, ...$args ) : vsprintf( str_replace( '%s', "'%s'", $query ), $args ); }
+		public function get_results( $q ) {
+			$out = array();
+			if ( false !== strpos( $q, "'_menu_item_url'" ) ) {
+				foreach ( $GLOBALS['meta'] as $id => $all ) if ( isset( $all['_menu_item_url'] ) ) $out[] = (object) array( 'post_id' => $id, 'meta_value' => $all['_menu_item_url'] );
+			} elseif ( false !== strpos( $q, "'_elementor_data'" ) ) {
+				foreach ( $GLOBALS['posts'] as $p ) {
+					$auto = 'revision' === $p->post_type;
+					if ( 'trash' === $p->post_status || ! isset( $GLOBALS['meta'][ $p->ID ]['_elementor_data'] ) || ( $auto && $p->post_modified_gmt <= $GLOBALS['posts'][ $p->post_parent ]->post_modified_gmt ) ) continue;
+					$out[] = (object) array( 'ID' => $p->ID, 'post_type' => $p->post_type, 'post_parent' => $p->post_parent ?? 0, 'post_author' => $p->post_author ?? 0, 'meta_value' => $GLOBALS['meta'][ $p->ID ]['_elementor_data'] );
+				}
+			} else {
+				foreach ( $GLOBALS['posts'] as $p ) if ( in_array( $p->post_type, array( 'post', 'page', 'wp_block' ), true ) && 'trash' !== $p->post_status ) $out[] = (object) array( 'ID' => $p->ID, 'post_content' => $p->post_content ?? '' );
+			}
+			return $out;
+		}
+		/** Los autoguardados más nuevos que su página: los de la persona (sus números) o los de las demás (sus autoras). */
+		public function get_col( $q ) {
+			if ( ! preg_match( '/a\.post_parent = (\d+).*a\.post_author (<>|=) (\d+)/', $q, $m ) ) return array();
+			$out = array();
+			foreach ( $GLOBALS['posts'] as $p ) if ( 'revision' === $p->post_type && (int) $p->post_parent === (int) $m[1] && $p->post_modified_gmt > $GLOBALS['posts'][ $p->post_parent ]->post_modified_gmt && ( '=' === $m[2] ) === ( (int) $p->post_author === (int) $m[3] ) ) $out[] = '=' === $m[2] ? $p->ID : $p->post_author;
+			return $out;
+		}
+	}
+	$rows = $GLOBALS['wpdb']->rows;
+	$GLOBALS['wpdb']       = new Digi_TB_DB();
+	$GLOBALS['wpdb']->rows = $rows;
+	/** Como el duplicador de Elements: copia la entrada y sus datos por el saneado de WordPress. */
+	class Digitalisimo_Elements_Duplicator {
+		public static function duplicate( $post ) {
+			$id = wp_insert_post( array( 'post_type' => $post->post_type, 'post_status' => 'draft', 'post_title' => $post->post_title . ' (copia)', 'post_content' => $post->post_content, 'post_author' => get_current_user_id(), 'post_parent' => 0, 'post_name' => '', 'post_date' => '2026-06-01 00:00:00', 'post_date_gmt' => '0000-00-00 00:00:00', 'post_modified' => '2026-06-01 00:00:00' ) );
+			$skip = apply_filters( 'digitalisimo_elements_duplicator_skip_meta', array( '_elementor_css' ), $post );
+			foreach ( $GLOBALS['meta'][ $post->ID ] as $k => $v ) if ( ! in_array( $k, $skip, true ) ) update_post_meta( $id, $k, wp_slash( isset( $GLOBALS['tb_copy'] ) ? call_user_func( $GLOBALS['tb_copy'], $k, $v ) : $v ) );
+			return $id;
+		}
+	}
+	if ( ! function_exists( 'map_deep' ) ) { function map_deep( $v, $f ) { return is_array( $v ) ? array_map( function ( $o ) use ( $f ) { return map_deep( $o, $f ); }, $v ) : $f( $v ); } }
+	// Lo que el constructor registra para sus datos: a quien no tiene HTML libre se los limpia, también al escribirlos directo.
+	function digi_tb_wash( $v ) { return current_user_can( 'unfiltered_html' ) ? $v : map_deep( $v, function ( $o ) { return is_string( $o ) ? ( false === strpos( $o, '<' ) ? str_replace( '>', '&gt;', wp_kses_post( $o ) ) : wp_kses_post( $o ) ) : $o; } ); }
+	add_filter( 'sanitize_post_meta__elementor_page_settings', 'digi_tb_wash' );
+	add_filter( 'sanitize_post_meta__elementor_data', function ( $v ) { return current_user_can( 'unfiltered_html' ) || ! is_string( $v ) ? $v : json_encode( digi_tb_wash( json_decode( $v, true ) ) ); } );
 	\Elementor\Plugin::$instance->documents = new Digi_TB_Documents();
 	$GLOBALS['tb_cleared'] = 0;
 }

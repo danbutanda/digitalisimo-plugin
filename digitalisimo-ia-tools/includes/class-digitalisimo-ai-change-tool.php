@@ -372,6 +372,10 @@ abstract class Digitalisimo_AI_Change_Tool {
 			if ( '' !== $draft && self::design_of( $post_id ) !== $draft ) {
 				return true;
 			}
+			// O por sus ajustes (el ancho de una ventana, su CSS): publicarlos los pondría encima de los de la página.
+			if ( self::builder_settings_print( $id ) !== self::builder_settings_print( $post_id ) ) {
+				return true;
+			}
 		}
 		return self::hidden_pending( $post_id ) > 0;
 	}
@@ -397,6 +401,37 @@ abstract class Digitalisimo_AI_Change_Tool {
 			return $value;
 		};
 		return md5( (string) wp_json_encode( $flat( $tree ) ) );
+	}
+
+	/** La huella de los ajustes de una página o de un autoguardado, sin importar su orden; '' si no tiene. */
+	protected static function builder_settings_print( $id ) {
+		$set = function_exists( 'get_metadata' ) ? get_metadata( 'post', (int) $id, '_elementor_page_settings', true ) : get_post_meta( (int) $id, '_elementor_page_settings', true );
+		if ( ! is_array( $set ) || ! $set ) {
+			return '';
+		}
+		$sort = function ( $value ) use ( &$sort ) {
+			if ( ! is_array( $value ) ) {
+				return $value;
+			}
+			if ( array_filter( array_keys( $value ), 'is_string' ) ) {
+				ksort( $value );
+			}
+			return array_map( $sort, $value );
+		};
+		return md5( (string) wp_json_encode( $sort( $set ) ) );
+	}
+
+	/**
+	 * Cómo quedaría ese dato al guardarlo esta persona, sin guardarlo: a quien no tiene `unfiltered_html` WordPress y el
+	 * constructor se lo limpian, también cuando se escribe directo la meta. Se pregunta antes de escribir, por TODO lo que se
+	 * va a escribir: lo que ya estaba y puso otra persona se dañaría igual.
+	 */
+	protected static function washed( $value, $key, $type ) {
+		if ( current_user_can( 'unfiltered_html' ) ) {
+			return $value;
+		}
+		$value = map_deep( $value, function ( $v ) { return is_string( $v ) ? wp_kses_post( $v ) : $v; } );
+		return function_exists( 'sanitize_meta' ) ? sanitize_meta( $key, $value, 'post', $type ) : $value;
 	}
 
 	/** Quién más tiene cambios suyos sin publicar en esa página, más nuevos que ella: sus nombres. @return string[] */

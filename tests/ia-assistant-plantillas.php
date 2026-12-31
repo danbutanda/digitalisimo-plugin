@@ -17,6 +17,16 @@
  *   T12 crear corre como borrador; duplicar, guardar y traer nacen sin lugar; papelera, nunca para siempre;
  *   T13 manage-site-parts no borra para siempre ni guarda condiciones que no existen; publish-document, en el chat, manda aquí;
  *   T14 permisos: sin diseño, sin publicar, plantilla ajena.
+ * De la revisión adversarial (fallan con 3593e124):
+ *   T15 (B1, I1) quien no tiene HTML libre: el saneado se simula antes; nada de lo ajeno se daña, deshacer es idéntico o se niega,
+ *       y «sí quedó» sólo si quedó lo pedido;
+ *   T16 (B2) la copia se compara con el original;                T17 (B3) código al encender aunque no tenga dónde verse;
+ *   T18 (B4) la tienda, el blog y la portada son listados;       T19 (B5) una ventana se tiene que poder cerrar;
+ *   T20 (B6, I6) cambios sin publicar, también de los ajustes y de otra persona;
+ *   T21 (B7, I3) dónde se usa, por cada vía, y dónde sigue saliendo apagada;
+ *   T22 (B8) sin la pieza del contenido, también al poner condiciones; T23 (B9, I5) las puertas de atrás del constructor;
+ *   T24 (I2, I7) lo que trae un archivo: todos sus servidores, y sin HTML libre; T25 (I4) vacío no es contenido ni logo;
+ *   T26 los menores.
  * Falla con el código de 5c80765a: la herramienta no existe. Uso: php tests/ia-assistant-plantillas.php
  */
 $tool = 'content-tool';
@@ -38,9 +48,11 @@ function wp_update_post( $data, $err = false ) {
 	if ( ! empty( $GLOBALS['fail_save'] ) ) { --$GLOBALS['fail_save']; return $err ? new WP_Error( 'db', 'La base no contestó.' ) : 0; }
 	$post = $GLOBALS['posts'][ $id ];
 	$row  = array_merge( get_object_vars( $post ), $data );
+	// Como WordPress: cualquier cambio vuelve a limpiar el texto entero con los permisos de quien guarda.
+	if ( ! current_user_can( 'unfiltered_html' ) ) foreach ( array( 'post_title', 'post_content', 'post_excerpt' ) as $c ) if ( isset( $row[ $c ] ) ) $row[ $c ] = wp_kses_post( $row[ $c ] );
 	if ( 'publish' === $row['post_status'] && '0000-00-00 00:00:00' === $row['post_date_gmt'] ) $row['post_date'] = $row['post_date_gmt'] = '2026-12-30 12:00:00';
 	$row['post_modified'] = $row['post_modified_gmt'] = '2026-12-31 23:59:59';
-	$row = apply_filters( 'wp_insert_post_data', $row, $data );
+	$row = wp_unslash( apply_filters( 'wp_insert_post_data', wp_slash( $row ), $data ) );
 	if ( isset( $GLOBALS['tb_twist'] ) ) $row = call_user_func( $GLOBALS['tb_twist'], $row );
 	foreach ( $row as $k => $v ) $post->$k = $v;
 	return $id;
@@ -219,7 +231,7 @@ check( array( 'triggers' => array( 'page_load' => 'yes', 'page_load_delay' => 3,
 $two = $R::merge( $one, array( 'triggers' => array( 'page_load' => false, 'exit_intent' => true ) ) );
 check( array( 'scrolling_to' => 'yes', 'scrolling_to_selector' => '#oferta', 'exit_intent' => 'yes' ) === $two['triggers'] && $two['timing'] === $one['timing'], 'T11: por partes: lo que no se nombra queda' );
 foreach ( array( array( 'triggers' => array( 'volar' => true ) ), array( 'triggers' => array( 'page_load' => array( 'delay' => -1 ) ) ), array( 'triggers' => array( 'page_load' => 'pronto' ) ), array( 'triggers' => array( 'scrolling_to' => true ) ), array( 'triggers' => array( 'exit_intent' => array( 'x' => 1 ) ) ), array( 'triggers' => array( 'page_load' ) ), array( 'rules' => array( 'devices' => array( 'devices' => array() ) ) ), array( 'rules' => array( 'url' => array( 'action' => 'regex', 'url' => '(' ) ) ), array( 'rules' => array( 'schedule' => true ) ), array( 'rules' => array( 'schedule' => array( 'end_date' => '2020-01-01 10:00' ) ) ), array( 'rules' => array( 'schedule' => array( 'start_date' => '2040-02-31 10:00' ) ) ), array( 'rules' => array( 'schedule' => array( 'start_date' => '2041-01-01 10:00', 'end_date' => '2040-01-01 10:00' ) ) ) ) as $bad ) check( is_string( $R::merge( array(), $bad ) ), 'T11: se rechaza ' . t_json( $bad ) );
-check( '2040-01-01 00:00' === $R::merge( array(), array( 'rules' => array( 'schedule' => array( 'end_date' => '2040-01-01' ) ) ) )['timing']['schedule_end_date'], 'T11: una fecha sola vale' );
+check( '2040-01-01 23:59' === $R::merge( array(), array( 'rules' => array( 'schedule' => array( 'end_date' => '2040-01-01' ) ) ) )['timing']['schedule_end_date'], 'T11: una fecha sola vale, y como fin es hasta que termina el día' );
 $say = $R::say( $one );
 check( 'a los 3 segundos de abrir la página' === $say['triggers']['page_load'] && 'como máximo 1 vez al día a cada visitante' === $say['rules']['times'], 'T11: en llano: ' . t_json( $say ) );
 foreach ( $R::catalog() as $part => $groups ) foreach ( $groups as $group => $info ) check( isset( $R::WHAT[ $group ] ), "T11: $group tiene su explicación" );
@@ -280,5 +292,247 @@ check( ! empty( $on['ok'] ) && 'publish' === get_post_status( $main ), 'T14: qui
 $GLOBALS['user'] = 3;
 check( is_wp_error( $T::permission( array( 'action' => 'list' ) ) ), 'T14: una suscriptora, nada' );
 $GLOBALS['user'] = 1;
+
+/* ================ De la revisión ================ */
+$caps    = $GLOBALS['users'][1]['caps'];
+$no_html = function ( $on = true ) use ( $caps ) { $GLOBALS['users'][1]['caps'] = $on ? array_values( array_diff( $caps, array( 'unfiltered_html' ) ) ) : $caps; };
+$msg     = function ( $r ) { return is_wp_error( $r ) ? $r->get_error_message() : t_json( $r ); };
+$go      = function ( array $in ) use ( $mcp ) { $r = $mcp( $in ); return is_array( $r ) && ! empty( $r['needs_confirmation'] ) ? $mcp( $in + array( 'confirm_code' => $r['confirm_code'] ) ) : $r; };
+$row_of  = function ( $id ) { return json_encode( array( get_object_vars( $GLOBALS['posts'][ $id ] ), $GLOBALS['meta'][ $id ] ) ); };
+$card_of = function ( array $in ) use ( $T ) { $p = 'undo' === $in['action'] ? $T::undo_plan( $in ) : $T::plan( $in ); return is_wp_error( $p ) ? array( 'text' => 'NO: ' . $p->get_error_message(), 'ack' => '' ) : array( 'text' => $p['text'] ?? t_json( $p ), 'ack' => (string) ( $p['ack'] ?? '' ) ); };
+$has     = function ( $text, $what ) { return false !== strpos( (string) $text, $what ); };
+$text    = $w( 'heading', array( 'title' => 'Hola' ) );
+
+/* ---------------- T15 (B1, I1) ---------------- */
+$raw = '<iframe src="https://mapa.test"></iframe><script>medir()</script>TEXTO';
+$css = $make( 'footer', 'Con CSS', array( $text ), 'draft', array( 'include/singular/page' ) );
+$GLOBALS['posts'][ $css ]->post_content = $GLOBALS['posts'][ $css ]->post_excerpt = $raw;
+$GLOBALS['meta'][ $css ]['_elementor_page_settings'] = array( 'custom_css' => '.menu > li{color:red}' );
+$no_html();
+$was = $row_of( $css );
+foreach ( array( array( 'rename', 'title' => 'Otro nombre' ), array( 'conditions', 'conditions' => array( 'include/singular/post' ) ), array( 'turn_on' ), array( 'turn_off' ), array( 'trash' ), array( 'restore' ) ) as $in ) {
+	if ( 'turn_off' === $in[0] ) $go( array( 'action' => 'turn_on', 'template_id' => $css ) );
+	if ( 'restore' === $in[0] ) { $GLOBALS['posts'][ $css ]->post_status = 'trash'; }
+	$then = $row_of( $css );
+	$did  = $go( array( 'action' => $in[0], 'template_id' => $css ) + array_slice( $in, 1 ) );
+	check( ! empty( $did['ok'] ) && $raw === $GLOBALS['posts'][ $css ]->post_content && $raw === $GLOBALS['posts'][ $css ]->post_excerpt && '.menu > li{color:red}' === $GLOBALS['meta'][ $css ]['_elementor_page_settings']['custom_css'], "T15: {$in[0]} sin HTML libre no toca lo que no se pidió: " . $msg( $did ) );
+	$back = $go( array( 'action' => 'undo', 'change_id' => $did['change_id'] ?? '' ) );
+	check( ! empty( $back['ok'] ) && $then === $row_of( $css ), "T15: y deshacer {$in[0]} deja todo idéntico: " . $msg( $back ) );
+}
+if ( 'draft' !== get_post_status( $css ) ) { $GLOBALS['posts'][ $css ]->post_status = 'draft'; }
+$was = $row_of( $css );
+$r   = $mcp( array( 'action' => 'settings', 'template_id' => $css, 'settings' => array( 'digitalisimo_tb_priority' => 5 ) ) );
+check( 'sanitized' === $code_of( $r ) && 409 === $r->get_error_data()['status'] && $has( $msg( $r ), 'CSS propio' ) && $was === $row_of( $css ), 'T15: si guardar dañaría el CSS que ya estaba, se niega antes de escribir: ' . $msg( $r ) );
+$ev = t_ask( TPL, array( 'action' => 'settings', 'template_id' => $css, 'settings' => array( 'width' => 300 ) ) );
+check( ! t_card( $ev ) && $was === $row_of( $css ), 'T15: y en el chat ni siquiera hay tarjeta' );
+unset( $GLOBALS['meta'][ $css ]['_elementor_page_settings'] );
+$r = $mcp( array( 'action' => 'settings', 'template_id' => $css, 'settings' => array( 'custom_css' => 'a > b{}' ) ) );
+check( 'sanitized' === $code_of( $r ) && $has( $msg( $r ), 'lo que va en esos ajustes' ), 'T15: lo que pide y no puede guardar se dice como suyo: ' . $msg( $r ) );
+check( ! empty( $go( array( 'action' => 'settings', 'template_id' => $css, 'settings' => array( 'width' => 300 ) ) )['ok'] ), 'T15: un ajuste sin HTML sí lo guarda' );
+$no_html( false );
+$GLOBALS['meta'][ $css ]['_elementor_page_settings'] = array( 'custom_css' => 'a > b{}' );
+$did = $go( array( 'action' => 'settings', 'template_id' => $css, 'settings' => array( 'custom_css' => 'p{}' ) ) );
+check( ! empty( $did['ok'] ), 'T15: con HTML libre, sí: ' . $msg( $did ) );
+$no_html();
+check( 'sanitized' === $code_of( $mcp( array( 'action' => 'undo', 'change_id' => $did['change_id'] ) ) ), 'T15: deshacer lo que no podría guardar igual se niega' );
+$no_html( false );
+check( ! empty( $go( array( 'action' => 'undo', 'change_id' => $did['change_id'] ) )['ok'] ) && 'a > b{}' === $GLOBALS['meta'][ $css ]['_elementor_page_settings']['custom_css'], 'T15: quien puede, lo deja idéntico' );
+// Un saneador que cambia lo que se escribe después de la tarjeta: se regresa tal cual y el chat no dice «listo».
+$bad = function ( $v ) { return is_array( $v ) ? array_merge( $v, array( 'custom_css' => 'estropeado' ) ) : $v; };
+$GLOBALS['meta'][ $css ]['_elementor_page_settings'] = array( 'custom_css' => 'a > b{}' );
+$was = $row_of( $css );
+$in  = array( 'action' => 'settings', 'template_id' => $css, 'settings' => array( 'width' => 500 ) );
+add_filter( 'sanitize_post_meta__elementor_page_settings', $bad );
+$step = t_yes( t_ask( TPL, $in ) );
+check( 'ok' !== $step['status'] && $was === $row_of( $css ), 'T15: si el sitio guarda otra cosa, se regresa sin volver a limpiarla y no se dice que quedó: ' . t_json( $step ) );
+remove_filter( 'sanitize_post_meta__elementor_page_settings', $bad );
+$make_row = function ( array $more ) use ( $in, $css ) { return $more + array( 'pending' => 1, 'print' => md5( (string) wp_json_encode( ( function ( $i ) { ksort( $i ); return $i; } )( $in ) ) ), 'user' => 1, 'time' => time(), 'action' => 'settings', 'post' => $css, 'before' => array( 'settings' => array( 'custom_css' => 'a > b{}' ), 'popup' => null ) ); };
+$want     = function ( array $write ) use ( $T ) { $m = new ReflectionMethod( $T, 'want' ); if ( PHP_VERSION_ID < 80100 ) $m->setAccessible( true ); return $m->invoke( null, $write ); };
+if ( method_exists( $T, 'want' ) ) {
+	$add = new ReflectionMethod( $T, 'add' ); if ( PHP_VERSION_ID < 80100 ) $add->setAccessible( true );
+	$add->invoke( null, $make_row( array( 'want' => $want( array( 'settings' => array( 'custom_css' => 'a > b{}', 'width' => 500 ) ) ) ) ) );
+	$GLOBALS['meta'][ $css ]['_elementor_page_settings'] = array( 'custom_css' => 'a &gt; b{}', 'width' => 500 );
+	check( null === $T::verify( null, 'digitalisimo-ia/site-templates', $in ), 'T15: distinto de antes no es «quedó»' );
+	$GLOBALS['meta'][ $css ]['_elementor_page_settings'] = array( 'custom_css' => 'a > b{}', 'width' => 500 );
+	check( 'yes' === $T::verify( null, 'digitalisimo-ia/site-templates', $in ), 'T15: lo pedido, sí' );
+	$GLOBALS['meta'][ $css ]['_elementor_page_settings'] = array( 'custom_css' => 'a > b{}' );
+	check( 'no' === $T::verify( null, 'digitalisimo-ia/site-templates', $in ), 'T15: como antes, no' );
+} else check( false, 'T15: verify() compara con lo pedido' );
+
+/* ---------------- T16 (B2) ---------------- */
+$map  = $make( 'footer', 'Con mapa', array( $w( 'html', array( 'html' => '<iframe src="https://mapa.test"></iframe><p>Mapa</p>' ) ) ) );
+$no_html();
+$n = count( $GLOBALS['posts'] );
+$r = $mcp( array( 'action' => 'duplicate', 'template_id' => $map ) );
+check( is_wp_error( $r ) && 409 === $r->get_error_data()['status'] && $n === count( $GLOBALS['posts'] ), 'T16: sin HTML libre, una copia que perdería el mapa no se hace: ' . $msg( $r ) );
+check( 'sanitized' === $code_of( $mcp( array( 'action' => 'duplicate', 'template_id' => $css ) ) ), 'T16: ni una que perdería su CSS' );
+$no_html( false );
+$did = $mcp( array( 'action' => 'duplicate', 'template_id' => $map ) );
+check( ! empty( $did['ok'] ) && $GLOBALS['meta'][ $map ]['_elementor_data'] === $GLOBALS['meta'][ $did['post_id'] ]['_elementor_data'], 'T16: con HTML libre, idéntica: ' . $msg( $did ) );
+$GLOBALS['tb_copy'] = function ( $k, $v ) { return '_elementor_data' === $k ? str_replace( 'Mapa', '', $v ) : $v; };
+$n = count( $GLOBALS['posts'] );
+$r = $mcp( array( 'action' => 'duplicate', 'template_id' => $map ) );
+check( 'write' === $code_of( $r ) && 500 === $r->get_error_data()['status'] && $n === count( $GLOBALS['posts'] ), 'T16: si la copia sale distinta, no se queda: ' . $msg( $r ) );
+unset( $GLOBALS['tb_copy'] );
+
+/* ---------------- T17 (B3) ---------------- */
+$bang = $w( 'html', array( 'html' => '<script>x()</script>' ) );
+foreach ( array( 'popup', 'container' ) as $kind ) {
+	$one = $make( $kind, 'Código ' . $kind, array( $bang ), 'draft', 'popup' === $kind ? array() : null );
+	$ask = $mcp( array( 'action' => 'turn_on', 'template_id' => $one ) );
+	check( ! empty( $ask['needs_confirmation'] ) && $has( $ask['text'] ?? '', 'código' ) && 'draft' === get_post_status( $one ), "T17: encender código sin condiciones ($kind) lleva casilla y segundo paso: " . $msg( $ask ) );
+	$did = $go( array( 'action' => 'turn_on', 'template_id' => $one ) );
+	foreach ( array( array( 'action' => 'undo', 'change_id' => $did['change_id'] ?? '' ), array( 'action' => 'turn_off', 'template_id' => $one ), array( 'action' => 'trash', 'template_id' => $one ) ) as $in ) check( '' !== $card_of( $in )['ack'] && $has( $card_of( $in )['text'], 'código' ), "T17: también {$in['action']} ($kind): " . $card_of( $in )['text'] );
+}
+check( '' === $card_of( array( 'action' => 'turn_on', 'template_id' => $make( 'container', 'Sin código', array( $text ) ) ) )['ack'], 'T17: sin código no se pide' );
+
+/* ---------------- T18 (B4) ---------------- */
+if ( ! function_exists( 'wc_get_page_id' ) ) { function wc_get_page_id( $n ) { return 'shop' === $n ? (int) ( $GLOBALS['shop'] ?? -1 ) : -1; } }
+$shop = $GLOBALS['shop'] = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Tienda', 'post_parent' => 0, 'post_author' => 1, 'post_name' => 'tienda', 'post_content' => '' ) );
+$blog = $GLOBALS['options']['page_for_posts'] = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Noticias del sitio', 'post_parent' => 0, 'post_author' => 1, 'post_name' => 'noticias', 'post_content' => '' ) );
+check( array( 'include/woocommerce/shop_page' ) === $P::check( array( 'include/singular/page/Tienda' ), 'general' ) && array( 'include/general', 'exclude/woocommerce/shop_page' ) === $P::check( array( 'include/general', "exclude/singular/page/$shop" ), 'general' ), 'T18: la página de la tienda es su condición de verdad: ' . t_json( $P::check( array( 'include/singular/page/Tienda' ), 'general' ) ) );
+check( array( 'include/archive/post_archive' ) === $P::check( array( 'include/singular/page/Noticias del sitio' ), 'general' ), 'T18: y la del blog' );
+foreach ( array( 'Tienda' => 'product-archive', 'Noticias del sitio' => 'archive' ) as $name => $kind ) check( is_string( $P::check( array( "include/singular/page/$name" ), 'singular' ) ) && $has( $P::check( array( "include/singular/page/$name" ), 'singular' ), $kind ), "T18: una plantilla de páginas no puede ir en «{$name}», y dice cuál sí" );
+check( $has( $P::words( "include/singular/page/$shop" ), 'no se cumple' ), 'T18: una puesta así desde el editor no se da por buena: ' . $P::words( "include/singular/page/$shop" ) );
+$rows = array( 1 => $row( array( 'include/general' ) ), 2 => $row( array( 'include/singular/page' ) ), 3 => $row( array( 'include/woocommerce/product_archive' ) ) );
+check( 3 === $win( $rows, 'include/woocommerce/shop_page' ) && 3 === $win( $rows, "include/singular/page/$shop" ) && 1 === $win( $rows, "include/singular/page/$blog" ) && 3 === $win( $rows, 'include/product_archive/product_search' ), 'T18: product_archive cubre la tienda, y «todas las páginas» ni la tienda ni el blog' );
+check( $has( $card_of( array( 'action' => 'conditions', 'template_id' => $new, 'conditions' => array( 'include/singular/page' ) ) )['text'], '«Noticias del sitio» y «Tienda» no cuentan' ), 'T18: y la tarjeta lo dice: ' . $card_of( array( 'action' => 'conditions', 'template_id' => $new, 'conditions' => array( 'include/singular/page' ) ) )['text'] );
+$GLOBALS['options']['show_on_front'] = 'posts';
+check( array( 'include/archive/post_archive' ) === $P::check( array( 'include/front_page' ), 'general' ) && is_string( $P::check( array( 'include/front_page' ), 'singular' ) ), 'T18: con las últimas entradas de portada, «inicio» es el blog' );
+$GLOBALS['options']['show_on_front'] = 'page';
+check( array( 'include/singular/front_page' ) === $P::check( array( 'include/front_page' ), 'general' ), 'T18: con una página de portada, sigue igual' );
+$GLOBALS['shop'] = -1;
+
+/* ---------------- T19 (B5) ---------------- */
+$win1 = $make( 'popup', 'Encierro', array( $text ), 'draft', array( 'include/general' ) );
+$shut = array( 'close_button' => '', 'prevent_close_on_background_click' => 'yes' );
+$GLOBALS['meta'][ $win1 ]['_elementor_page_settings'] = $shut;
+check( 'no_way_out' === $code_of( $r = $mcp( array( 'action' => 'turn_on', 'template_id' => $win1 ) ) ) && $has( $msg( $r ), 'cerrarse' ), 'T19: sin forma de cerrarla no se enciende: ' . $msg( $r ) );
+$GLOBALS['meta'][ $win1 ]['_elementor_page_settings'] = array();
+$GLOBALS['posts'][ $win1 ]->post_status = 'publish';
+check( 'no_way_out' === $code_of( $mcp( array( 'action' => 'settings', 'template_id' => $win1, 'settings' => $shut ) ) ), 'T19: ni se le quita estando encendida' );
+check( 'no_way_out' !== $code_of( $mcp( array( 'action' => 'settings', 'template_id' => $win1, 'settings' => array( 'close_button' => '' ) ) ) ), 'T19: si se cierra al pulsar afuera, sí' );
+foreach ( array( array( $shut, true ), array( $shut + array( 'close_automatically' => 5 ), false ), array( array( 'close_button' => '', 'overlay' => '' ), true ), array( array( 'close_button' => '', 'height_type' => 'fit_to_screen' ), true ), array( array(), false ) ) as $case ) check( $case[1] === ( '' === Digitalisimo_AI_Popup_Rules::way_out( $case[0], array() ) ), 'T19: ' . t_json( $case[0] ) );
+check( '' !== Digitalisimo_AI_Popup_Rules::way_out( $shut, array( $w( 'button', array( '__dynamic__' => array( 'link' => '[elementor-tag id="a" name="popup" settings="' . rawurlencode( '{"action":"close"}' ) . '"]' ) ) ) ) ), 'T19: un botón que la cierra vale' );
+foreach ( array( array( array( 'popup_action' => 'close', 'submit_actions' => array( 'popup' ) ), true ), array( array( 'popup_action' => 'close', 'submit_actions' => array( 'email' ) ), false ) ) as $case ) check( $case[1] === ( '' !== Digitalisimo_AI_Popup_Rules::way_out( $shut, array( $box( 'k', array( $w( 'form', $case[0] ) ) ) ) ) ), 'T19: un formulario, sólo si de verdad la cierra' );
+$GLOBALS['meta'][ $win1 ]['_elementor_page_settings'] = $shut;
+check( $has( $card_of( array( 'action' => 'turn_off', 'template_id' => $win1 ) )['text'], 'Voy a apagar' ), 'T19: apagar una así siempre se puede' );
+
+/* ---------------- T20 (B6, I6) ---------------- */
+$vent = $make( 'popup', 'Con pendientes', array( $text ), 'publish', array( 'include/general' ) );
+$GLOBALS['meta'][ $vent ]['_elementor_page_settings'] = array( 'width' => array( 'unit' => 'px', 'size' => 500 ) );
+$auto = function ( $of, $who, array $set ) { $id = wp_insert_post( array( 'post_type' => 'revision', 'post_status' => 'inherit', 'post_title' => 'x', 'post_name' => $of . '-autosave-v1', 'post_parent' => $of, 'post_author' => $who, 'post_content' => '' ) ); $GLOBALS['posts'][ $id ]->post_modified_gmt = '2027-01-01 00:00:00'; $GLOBALS['meta'][ $id ] = array( '_elementor_data' => $GLOBALS['meta'][ $of ]['_elementor_data'] ?? '[]', '_elementor_page_settings' => $set ); return $id; };
+if ( ! function_exists( 'wp_get_post_autosave' ) ) { function wp_get_post_autosave( $id, $user = 0 ) { foreach ( $GLOBALS['posts'] as $p ) if ( 'revision' === $p->post_type && (int) $p->post_parent === (int) $id && ( ! $user || (int) $p->post_author === (int) $user ) ) return $p; return false; } }
+$a1 = $auto( $vent, 1, array( 'width' => array( 'unit' => 'px', 'size' => 700 ) ) );
+check( 'pending' === $code_of( $mcp( array( 'action' => 'settings', 'template_id' => $vent, 'settings' => array( 'width' => 900 ) ) ) ), 'T20: cambios míos sin publicar que sólo son de ajustes también cuentan' );
+$GLOBALS['meta'][ $a1 ]['_elementor_page_settings'] = array( 'width' => array( 'size' => 500, 'unit' => 'px' ) );
+$did = $go( array( 'action' => 'settings', 'template_id' => $vent, 'settings' => array( 'width' => 900 ) ) );
+check( ! empty( $did['ok'] ) && ! get_post( $a1 ), 'T20: un autoguardado mío sin nada distinto no se queda tapando el cambio: ' . $msg( $did ) );
+$a2  = $auto( $vent, 2, array( 'width' => array( 'unit' => 'px', 'size' => 100 ) ) );
+$say = $card_of( array( 'action' => 'settings', 'template_id' => $vent, 'settings' => array( 'width' => 800 ) ) )['text'];
+check( $has( $say, 'Eli Editora también tiene cambios sin publicar' ), 'T20: los de otra persona se dicen: ' . $say );
+check( $has( $card_of( array( 'action' => 'trash', 'template_id' => $vent ) )['text'], 'Eli Editora' ) && '' !== $card_of( array( 'action' => 'trash', 'template_id' => $vent ) )['ack'], 'T20: y a la papelera, con casilla' );
+$mine = $mcp( array( 'action' => 'create', 'type' => 'footer', 'title' => 'Recién creado' ) );
+$auto( $mine['post_id'], 2, array() );
+check( 'changed_since' === $code_of( $mcp( array( 'action' => 'undo', 'change_id' => $mine['change_id'] ) ) ), 'T20: deshacer lo creado no se lleva el trabajo de otra persona' );
+check( isset( $GLOBALS['posts'][ $a2 ] ), 'T20: el autoguardado ajeno no se toca' );
+
+/* ---------------- T21 (B7, I3) ---------------- */
+foreach ( array( 'template', 'button', 'loop-grid', 'shortcode', 'woocommerce-cart', 'text-editor', 'form' ) as $name ) digi_pw_widget( $name, $name, array( 'x' => array( 'type' => 'text', 'tab' => 'content' ) ) );
+$sec  = $make( 'container', 'Franja', array( $text ), 'publish' );
+$loop = $make( 'loop-item', 'Tarjeta', array( $text ), 'publish' );
+$pop  = $make( 'popup', 'Llamada', array( $text ), 'publish', array() );
+$link = function ( $id ) { return '#elementor-action%3Aaction%3Dpopup%3Aopen%26settings%3D' . rawurlencode( base64_encode( json_encode( array( 'id' => (string) $id, 'toggle' => false ) ) ) ); };
+$put  = function ( array $el, $name = 'Usa' ) use ( $box ) { $id = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => $name, 'post_name' => 'usa', 'post_parent' => 0, 'post_author' => 1, 'post_content' => '' ) ); $GLOBALS['meta'][ $id ] = array( '_elementor_edit_mode' => 'builder', '_elementor_data' => json_encode( array( $box( 'u' . $id, array( $el ) ) ) ), '_elementor_element_cache' => 'dibujo' ); return $id; };
+foreach ( array(
+	array( $sec, $w( 'template', array( 'template_id' => (string) $sec ) ), 'dejaría de salir' ),
+	array( $sec, $w( 'shortcode', array( 'shortcode' => "[elementor-template css=\"true\" id='$sec']" ) ), 'SIGUE saliendo' ),
+	array( $loop, $w( 'loop-grid', array( 'template_id' => '1', 'alternate_templates' => array( array( '_id' => 'a', 'template_id' => (string) $loop ) ) ) ), 'SIGUE saliendo' ),
+	array( $sec, $w( 'woocommerce-cart', array( 'additional_template_select' => (string) $sec ) ), 'SIGUE saliendo' ),
+	array( $pop, $w( 'button', array( 'link' => array( 'url' => $link( $pop ) ) ) ), 'dejaría de abrirse' ),
+	array( $pop, $w( 'text-editor', array( 'editor' => '<a href="' . $link( $pop ) . '">abre</a>' ) ), 'dejaría de abrirse' ),
+	array( $pop, $w( 'form', array( 'popup_action' => 'open', 'popup_action_popup_id' => (string) $pop ) ), 'dejaría de abrirse' ),
+) as $case ) {
+	$id = $put( $case[1] );
+	$say = $card_of( array( 'action' => 'turn_off', 'template_id' => $case[0] ) )['text'];
+	check( $has( $say, 'la página «Usa»' ) && $has( $say, $case[2] ) && ! $has( $say, 'deja de verse en tu sitio' ), "T21: {$case[1]['widgetType']} → {$case[2]}: $say" );
+	wp_delete_post( $id, true );
+}
+$id = $put( $w( 'template', array( 'template_id' => '1' . $sec ) ) );
+check( ! $has( $card_of( array( 'action' => 'turn_off', 'template_id' => $sec ) )['text'], 'Usa' ), 'T21: un número que sólo empieza igual no es ése' );
+wp_delete_post( $id, true );
+$item = wp_insert_post( array( 'post_type' => 'nav_menu_item', 'post_status' => 'publish', 'post_title' => 'Abrir', 'post_parent' => 0, 'post_author' => 1, 'post_content' => '' ) );
+$GLOBALS['meta'][ $item ] = array( '_menu_item_url' => $link( $pop ) );
+check( $has( $card_of( array( 'action' => 'turn_off', 'template_id' => $pop ) )['text'], 'un menú' ), 'T21: desde el menú' );
+if ( ! function_exists( 'wp_get_sidebars_widgets' ) ) { function wp_get_sidebars_widgets() { return $GLOBALS['bars'] ?? array(); } }
+$GLOBALS['bars'] = array( 'sidebar-1' => array( 'elementor-library-2' ), 'wp_inactive_widgets' => array( 'text-9' ) );
+$GLOBALS['options']['widget_elementor-library'] = array( 2 => array( 'template_id' => (string) $sec ) );
+check( $has( $say = $card_of( array( 'action' => 'trash', 'template_id' => $sec ) )['text'], 'una barra lateral' ) && $has( $say, 'SIGUE saliendo' ), 'T21: en la barra lateral sigue, aun en la papelera: ' . $say );
+$GLOBALS['bars'] = array();
+$plain = wp_insert_post( array( 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'Nota con código corto', 'post_name' => 'nc', 'post_parent' => 0, 'post_author' => 1, 'post_content' => '[elementor-template id="' . $sec . '"]' ) );
+check( $has( $card_of( array( 'action' => 'turn_off', 'template_id' => $sec ) )['text'], 'Nota con código corto' ), 'T21: en una entrada sin el constructor' );
+wp_delete_post( $plain, true );
+$host = $put( $text, 'Anfitriona' );
+$au   = $auto( $host, 2, array() );
+$GLOBALS['meta'][ $au ]['_elementor_data'] = json_encode( array( $box( 'z', array( $w( 'template', array( 'template_id' => (string) $sec ) ) ) ) ) );
+check( $has( $say = $card_of( array( 'action' => 'turn_off', 'template_id' => $sec ) )['text'], 'en cambios sin publicar de Eli Editora' ), 'T21: en lo que alguien tiene sin publicar: ' . $say );
+$used = $put( $w( 'template', array( 'template_id' => (string) $sec ) ), 'Con dibujo' );
+$go( array( 'action' => 'turn_off', 'template_id' => $sec ) );
+check( ! isset( $GLOBALS['meta'][ $used ]['_elementor_element_cache'] ), 'T21: al apagarla se quita el dibujo guardado de la página que la lleva' );
+
+/* ---------------- T22 (B8) ---------------- */
+$bare = $make( 'single-post', 'Sin cuerpo', array( $text ), 'publish', array() );
+$c    = $card_of( array( 'action' => 'conditions', 'template_id' => $bare, 'conditions' => array( 'include/singular/post' ) ) );
+check( '' !== $c['ack'] && $has( $c['text'], 'la pieza que muestra el contenido' ), 'T22: ya encendida, al ponerle dónde verse: ' . $c['text'] );
+$GLOBALS['posts'][ $bare ]->post_status = 'draft'; $GLOBALS['meta'][ $bare ]['_elementor_conditions'] = array( 'include/singular/post' );
+\ElementorPro\Modules\ThemeBuilder\Module::instance()->conditions->cache->regenerate();
+check( $has( $card_of( array( 'action' => 'turn_on', 'template_id' => $bare ) )['ack'], 'no se verá lo escrito' ), 'T22: y al encenderla' );
+$err = $make( 'error-404', 'No existe', array( $text ), 'draft', array( 'include/singular/not_found404' ) );
+check( '' === $card_of( array( 'action' => 'turn_on', 'template_id' => $err ) )['ack'], 'T22: la página de error no la necesita' );
+
+/* ---------------- T23 (B9, I5) ---------------- */
+$got  = array();
+$part = $T::builder_args( array( 'permission_callback' => function () { return true; }, 'execute_callback' => function ( $in ) use ( &$got ) { $got = $in; return array( 'ok' => true ); } ), 'elementor/manage-site-parts' );
+call_user_func( $part['execute_callback'], array( 'operations' => array( array( 'action' => 'update', 'post_id' => $foot, 'conditions' => array( 'include/general', 'exclude/singular/page/Contacto', 'exclude/front_page' ) ) ) ) );
+check( array( 'include/general', "exclude/singular/page/$page", 'exclude/singular/front_page' ) === ( $got['operations'][0]['conditions'] ?? null ) && $foot === $got['operations'][0]['post_id'], 'T23: el constructor guarda la lista resuelta, no los nombres: ' . t_json( $got ) );
+wp_register_ability( 'elementor/update-page-settings', array( 'label' => 'Ajustes', 'input_schema' => array( 'type' => 'object', 'properties' => array( 'post_id' => array( 'type' => 'integer' ), 'settings' => array( 'type' => 'object' ) ) ), 'meta' => array( 'annotations' => array( 'readonly' => false ), 'mcp' => array( 'public' => true, 'type' => 'tool' ) ) ) + $T::builder_args( $args, 'elementor/update-page-settings' ) );
+foreach ( array( array( array( 'post_status' => 'publish' ), 'turn_on' ), array( array( 'digitalisimo_tb_priority' => 1 ), 'settings' ) ) as $case ) check( ! t_card( t_ask( 'digitalisimo-update-page-settings', array( 'post_id' => $new, 'settings' => $case[0] ) ) ) && $has( t_json( t_sent() ), $case[1] ), 'T23: una plantilla no se enciende ni gana prioridad por los ajustes de página: ' . t_json( t_sent() ) );
+check( (bool) t_card( t_ask( 'digitalisimo-update-page-settings', array( 'post_id' => $page, 'settings' => array( 'post_status' => 'publish' ) ) ) ), 'T23: una página, igual que siempre' );
+
+/* ---------------- T24 (I2, I7) ---------------- */
+$file = function ( array $kids, array $set = array() ) use ( $box ) { return json_encode( array( 'version' => '0.4', 'type' => 'footer', 'title' => 'Traída', 'content' => array( $box( 'i1', $kids ) ), 'page_settings' => $set ) ); };
+digi_pw_widget( 'gallery', 'Galería', array( 'g' => array( 'type' => 'gallery', 'tab' => 'content' ), 'lista' => array( 'type' => 'repeater', 'tab' => 'content', 'fields' => array( 'foto' => array( 'type' => 'media' ) ) ) ) );
+$c = $card_of( array( 'action' => 'import', 'json' => $file( array( $w( 'image', array( 'image' => array( 'url' => 'https://uno.test/pixel?id=1' ) ) ), $w( 'gallery', array( 'g' => array( array( 'id' => 1, 'url' => 'https://dos.test/x' ) ), 'lista' => array( array( 'foto' => array( 'url' => 'https://user:pw@tres.test:8443/f' ) ) ) ) ), $w( 'image', array( 'image' => array( 'url' => 'http://169.254.169.254/latest', 'id' => '' ) ) ) ), array( 'background_image' => array( 'url' => '//cuatro.test/a.png', 'id' => '' ), 'custom_css' => 'a{background:url(https://cinco.test/b.png)}' ) ) ) );
+foreach ( array( 'uno.test', 'dos.test', 'tres.test', '169.254.169.254', 'cuatro.test', 'cinco.test' ) as $one ) check( $has( $c['text'], $one ), "T24: nombra $one: " . $c['text'] );
+check( ! $has( $c['text'], 'user' ) && ! $has( $c['text'], 'sitio.test' ), 'T24: sólo el nombre del servidor' );
+$no_html();
+$r = $mcp( array( 'action' => 'import', 'json' => $file( array( $text ), array( 'custom_css' => 'a > b{}' ) ) ) );
+check( 'sanitized' === $code_of( $r ), 'T24: sin HTML libre, unos ajustes que se dañarían no se traen: ' . $msg( $r ) );
+check( is_wp_error( $mcp( array( 'action' => 'import', 'json' => $file( array( $bang ) ) ) ) ), 'T24: ni un código' );
+$no_html( false );
+foreach ( array( array( array( 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => 'x', 'elements' => array() ) ), array( array( 'elType' => 'widget', 'settings' => array() ) ), array( array( 'elType' => 'container', 'elements' => 'no' ) ) ) as $kids ) check( 'json' === $code_of( $mcp( array( 'action' => 'import', 'json' => $file( $kids ) ) ) ), 'T24: una pieza mal hecha se rechaza antes: ' . t_json( $kids ) );
+
+/* ---------------- T25 (I4) ---------------- */
+$hole = $make( 'footer', 'Hueco', array(), 'draft', array( 'include/general' ), '2026-05-01 00:00:00' );
+$GLOBALS['meta'][ $hole ]['_elementor_data'] = json_encode( array( $box( 'h', array( $box( 'h2', array() ) ) ) ) );
+check( 'empty' === $code_of( $mcp( array( 'action' => 'turn_on', 'template_id' => $hole ) ) ), 'T25: un contenedor vacío no es contenido' );
+$GLOBALS['posts'][ $hole ]->post_status = 'publish'; $GLOBALS['meta'][ $hole ]['_elementor_conditions'] = array();
+\ElementorPro\Modules\ThemeBuilder\Module::instance()->conditions->cache->regenerate();
+check( 'empty' === $code_of( $mcp( array( 'action' => 'conditions', 'template_id' => $hole, 'conditions' => array( 'include/general' ) ) ) ), 'T25: ni al ponerla en un lugar' );
+foreach ( array( array( 'image' => array( 'url' => '', 'id' => '' ) ), array(), array( 'link' => array( 'url' => 'https://sitio.test' ) ) ) as $set ) check( 'logo' === $code_of( $mcp( array( 'action' => 'turn_on', 'template_id' => $make( 'header', 'Foto vacía', array( $w( 'image', $set ) ), 'draft', array( 'include/general' ), '2026-05-01 00:00:00' ) ) ) ), 'T25: una imagen sin foto no es un logo: ' . t_json( $set ) );
+
+/* ---------------- T26 ---------------- */
+$c = $card_of( array( 'action' => 'settings', 'template_id' => $win1, 'settings' => array( 'close_button' => 'yes' ) ) );
+check( $has( $c['text'], 'Botón para cerrar' ) && ! $has( $c['text'], 'Close' ), 'T26: los ajustes se dicen en español: ' . $c['text'] );
+foreach ( array( 'a[', 'body', '.', '#', '.a,', '*' ) as $sel ) check( 'settings' === $code_of( $mcp( array( 'action' => 'settings', 'template_id' => $win1, 'settings' => array( 'open_selector' => $sel ) ) ) ), "T26: open_selector «{$sel}» se rechaza" );
+foreach ( array( '#oferta', '.abre, .abre-2', 'a[href="#x"]' ) as $sel ) check( $R::is_selector( $sel ), "T26: «{$sel}» sí" );
+check( is_string( $R::merge( array(), array( 'triggers' => array( 'exit_intent' => true ), 'rules' => array( 'devices' => array( 'devices' => array( 'mobile' ) ) ) ) ) ), 'T26: «cuando va a salir» sólo en celular no saldría nunca' );
+check( is_string( $R::merge( array(), array( 'rules' => array( 'browsers' => array( 'browsers' => 'custom' ) ) ) ) ), 'T26: elegir sin decir cuáles' );
+$same = $R::merge( array(), array( 'rules' => array( 'schedule' => array( 'start_date' => '2040-01-01', 'end_date' => '2040-01-01' ) ) ) );
+check( is_array( $same ) && '2040-01-01 00:00' === $same['timing']['schedule_start_date'] && '2040-01-01 23:59' === $same['timing']['schedule_end_date'], 'T26: un solo día es el día entero: ' . t_json( $same ) );
+check( ! $has( t_json( $mcp( array( 'action' => 'get', 'template_id' => $loop ) ) ), 'encendida' ), 'T26: lo de la biblioteca no está «encendido»' );
+$GLOBALS['meta'][ $page ]['_elementor_page_settings'] = array();
+$ap = $auto( $page, 1, array( 'custom_css' => 'p{}' ) );
+check( $has( $card_of( array( 'action' => 'save_section', 'post_id' => $page, 'title' => 'Con lo mío' ) )['text'], 'que aún no publicas' ), 'T26: guardar una página con cambios míos sin publicar lo dice' );
 
 echo "OK: $checks comprobaciones\n";

@@ -17,6 +17,8 @@ final class Digitalisimo_AI_Popup_Rules {
 	);
 	/** Campos sin los que ese grupo no hace nada. */
 	const NEEDED = array( 'scrolling_to' => 'selector', 'url' => 'url', 'devices' => 'devices', 'sources' => 'sources' );
+	/** Y los que hacen falta sólo si ese grupo va «a elegir» (`custom`). */
+	const CHOSEN = array( 'browsers' => array( 'browsers', 'browsers_options' ), 'logged_in' => array( 'users', 'roles' ) );
 	/** Qué es cada grupo, para el modelo y para la tarjeta. */
 	const WHAT = array(
 		'page_load'         => 'al abrir la página',
@@ -135,7 +137,8 @@ final class Digitalisimo_AI_Popup_Rules {
 				$out[ $where[0] ] = $done;
 			}
 		}
-		return $out;
+		$bad = self::clash( $out );
+		return '' !== $bad ? $bad : $out;
 	}
 
 	private static function group( array $data, $group, array $fields, $value, $part ) {
@@ -166,6 +169,12 @@ final class Digitalisimo_AI_Popup_Rules {
 		if ( '' !== $need && in_array( $now( $need ), array( '', array(), null ), true ) ) {
 			return 'En ' . $part . '.' . $group . ' falta ' . $need . ': sin eso la ventana ' . ( 'triggers' === $part ? 'no saldría por ahí' : 'no saldría nunca' ) . '.';
 		}
+		if ( isset( self::CHOSEN[ $group ] ) && 'custom' === $now( self::CHOSEN[ $group ][0] ) && ! array_filter( (array) $now( self::CHOSEN[ $group ][1] ) ) ) {
+			return 'En rules.' . $group . ' dijiste custom y falta cuáles, en ' . self::CHOSEN[ $group ][1] . '.';
+		}
+		if ( 'scrolling_to' === $group && ! self::is_selector( $now( 'selector' ) ) ) {
+			return 'En triggers.scrolling_to, «' . self::clip( $now( 'selector' ) ) . '» no es un selector que la página entienda: va como #oferta o .oferta.';
+		}
 		if ( 'schedule' === $group ) {
 			$bad = self::dates( $data, $now );
 			if ( '' !== $bad ) {
@@ -173,7 +182,7 @@ final class Digitalisimo_AI_Popup_Rules {
 			}
 			foreach ( array( 'start_date', 'end_date' ) as $side ) {
 				if ( '' !== (string) $now( $side ) ) {
-					$data[ 'schedule_' . $side ] = self::date( $now( $side ) )->format( 'Y-m-d H:i' );
+					$data[ 'schedule_' . $side ] = self::date( $now( $side ), 'end_date' === $side )->format( 'Y-m-d H:i' );
 				}
 			}
 		}
@@ -183,12 +192,12 @@ final class Digitalisimo_AI_Popup_Rules {
 		return $data;
 	}
 
-	/** Una fecha como la guarda el constructor (la hora del sitio), o null. */
-	private static function date( $text ) {
+	/** Una fecha como la guarda el constructor (la hora del sitio), o null. Un día sin hora, como fin, es hasta que termina. */
+	private static function date( $text, $end = false ) {
 		foreach ( array( 'Y-m-d H:i', 'Y-m-d H:i:s', '!Y-m-d' ) as $format ) {
 			$one = \DateTime::createFromFormat( $format, str_replace( 'T', ' ', trim( (string) $text ) ), wp_timezone() );
 			if ( $one && $one->format( ltrim( $format, '!' ) ) === str_replace( 'T', ' ', trim( (string) $text ) ) ) {
-				return $one;
+				return '!Y-m-d' === $format && $end ? $one->setTime( 23, 59 ) : $one;
 			}
 		}
 		return null;
@@ -205,10 +214,78 @@ final class Digitalisimo_AI_Popup_Rules {
 				return 'En rules.schedule, ' . $side . ' «' . self::clip( $text ) . '» no es una fecha que exista: va como "2027-01-31 18:00" (hora del sitio).';
 			}
 		}
-		if ( '' !== (string) $to && self::date( $to )->getTimestamp() <= time() ) {
+		if ( '' !== (string) $to && self::date( $to, true )->getTimestamp() <= time() ) {
 			return 'La fecha de fin (' . self::clip( $to ) . ') ya pasó: la ventana no saldría nunca.';
 		}
-		return '' !== (string) $from && '' !== (string) $to && self::date( $from ) >= self::date( $to ) ? 'La ventana terminaría antes de empezar: end_date va después de start_date.' : '';
+		return '' !== (string) $from && '' !== (string) $to && self::date( $from ) >= self::date( $to, true ) ? 'La ventana terminaría antes de empezar: end_date va después de start_date.' : '';
+	}
+
+	/** ¿Es un selector que el navegador entiende y que apunta a algo concreto? «a[» rompe el código de la página; «body», se abre con todo. */
+	public static function is_selector( $text ) {
+		$text = trim( (string) $text );
+		if ( '' === $text || strlen( $text ) > 200 || ! preg_match( '/^[\p{L}\p{N}_\-#.,\s>+~:*="\'()\[\]^$|]+$/u', $text ) || preg_match( '/^[,>+~]|[,>+~#.:]$|,\s*,|[#.](?![\p{L}_\-])/u', $text ) ) {
+			return false;
+		}
+		foreach ( array( '[]', '()' ) as $pair ) {
+			if ( substr_count( $text, $pair[0] ) !== substr_count( $text, $pair[1] ) ) {
+				return false;
+			}
+		}
+		if ( substr_count( $text, '"' ) % 2 || substr_count( $text, "'" ) % 2 ) {
+			return false;
+		}
+		foreach ( explode( ',', $text ) as $one ) {
+			if ( in_array( strtolower( trim( $one ) ), array( '', '*', 'html', 'body', 'div', 'main' ), true ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** Lo que se contradice entre sí: con esto no saldría nunca. '' si no hay nada. */
+	private static function clash( array $saved ) {
+		$now = self::read( $saved );
+		$on  = array_keys( $now['triggers'] );
+		if ( array( 'exit_intent' ) === $on && isset( $now['rules']['devices'] ) && ! array_intersect( array( 'desktop', 'laptop', 'widescreen' ), (array) $now['rules']['devices']['devices'] ) ) {
+			return 'Así no saldría nunca: «cuando va a salir» sólo se nota con un cursor, y dijiste que sólo en celular o tableta. Para el celular usa page_load, scrolling o inactivity.';
+		}
+		return '';
+	}
+
+	/**
+	 * ¿Cómo se quita esa ventana quien la ve, en computadora y en celular? '' si no hay forma: taparía el sitio. La tecla Esc
+	 * no cuenta: en un celular no hay.
+	 *
+	 * @param array $settings Los ajustes de la ventana.
+	 * @param array $tree     Sus piezas.
+	 */
+	public static function way_out( array $settings, array $tree ) {
+		if ( 'yes' === (string) ( $settings['close_button'] ?? 'yes' ) ) {
+			return 'botón';
+		}
+		if ( (float) ( $settings['close_automatically'] ?? 0 ) > 0 ) {
+			return 'sola';
+		}
+		if ( self::closes( $tree ) ) {
+			return 'pieza';
+		}
+		$size = is_array( $settings['height'] ?? null ) ? $settings['height'] : array();
+		$full = 'fit_to_screen' === ( $settings['height_type'] ?? 'auto' ) || ( 'custom' === ( $settings['height_type'] ?? 'auto' ) && 'vh' === ( $size['unit'] ?? '' ) && (float) ( $size['size'] ?? 0 ) >= 95 );
+		return 'yes' === (string) ( $settings['overlay'] ?? 'yes' ) && 'yes' !== (string) ( $settings['prevent_close_on_background_click'] ?? '' ) && ! $full ? 'fuera' : '';
+	}
+
+	/** ¿Alguna de esas piezas la cierra? Un enlace o botón con la acción de cerrar, o un formulario que la cierra al enviarse. */
+	private static function closes( array $tree ) {
+		foreach ( $tree as $el ) {
+			$set = is_array( $el ) && is_array( $el['settings'] ?? null ) ? $el['settings'] : array();
+			if ( 'close' === ( $set['popup_action'] ?? '' ) && in_array( 'popup', (array) ( $set['submit_actions'] ?? array() ), true ) ) {
+				return true;
+			}
+			if ( preg_match( '/%22action%22%3A%22(?:close|toggle)%22|"action":"popup_close"|popup(?:%3A|:)close/', (string) wp_json_encode( $set ) ) || self::closes( (array) ( is_array( $el ) ? ( $el['elements'] ?? array() ) : array() ) ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -252,7 +329,7 @@ final class Digitalisimo_AI_Popup_Rules {
 				return 'sólo desde la visita número ' . (int) $f['sessions'];
 			case 'times':
 				$per = array( 'session' => ' por visita', 'day' => ' al día', 'week' => ' a la semana', 'month' => ' al mes' );
-				return 'como máximo ' . $many( $f['times'], 'vez', 'veces' ) . ( $per[ $f['period'] ?? '' ] ?? ' en total' ) . ' a cada visitante';
+				return 'como máximo ' . $many( $f['times'], 'vez', 'veces' ) . ( $per[ $f['period'] ?? '' ] ?? ' en total' ) . ' a cada visitante' . ( 'close' === ( $f['count'] ?? '' ) ? ' (se cuenta cuando la cierra)' : '' );
 			case 'url':
 				return ( 'hide' === $f['action'] ? 'no a quien viene de «' : 'sólo a quien viene de «' ) . self::clip( $f['url'] ) . '»' . ( 'regex' === $f['action'] ? ' (como patrón)' : '' );
 			case 'sources':

@@ -7,6 +7,8 @@ const [ , , port, host, out ] = process.argv;
 const token = fs.readFileSync( `${ out }/probe/token.txt`, 'utf8' ).trim();
 const base = `http://127.0.0.1:${ port }`;
 const only = process.env.ONLY ? new RegExp( process.env.ONLY ) : null;
+// WHO=restringida: todo el ensayo como quien administra el sitio pero no tiene HTML libre.
+const WHO = process.env.WHO ? { como: process.env.WHO } : {};
 let checks = 0;
 const bad = [];
 function expect( ok, what, extra ) {
@@ -36,15 +38,16 @@ const differ = ( a, b ) => Object.keys( { ...a.plantillas, ...b.plantillas } ).f
 	const x = a.plantillas[ id ] || {}, y = b.plantillas[ id ] || {};
 	return [ id, Object.keys( { ...x, ...y } ).filter( ( k ) => JSON.stringify( x[ k ] ) !== JSON.stringify( y[ k ] ) ).map( ( k ) => ( 'meta' === k ? Object.keys( { ...x.meta, ...y.meta } ).filter( ( m ) => JSON.stringify( x.meta?.[ m ] ) !== JSON.stringify( y.meta?.[ m ] ) ).map( ( m ) => [ m, x.meta?.[ m ], y.meta?.[ m ] ] ) : [ k, x[ k ], y[ k ] ] ) ) ];
 } );
-const ask = ( input, more = {} ) => step( 'mensaje', { llamada: { input, ...( more.name ? { name: more.name } : {} ) }, ...more } );
-const yes = ( asked, more = {} ) => step( 'respuesta', { conversacion: asked.conversacion, accion: asked.tarjeta?.id, decision: 'approve', casilla: asked.tarjeta?.ack ? '1' : '', ...more } );
-const mcp = ( entrada, more = {} ) => step( 'mcp', { entrada, confirmar: 1, ...more } );
+const ask = ( input, more = {} ) => step( 'mensaje', { ...WHO, llamada: { input, ...( more.name ? { name: more.name } : {} ) }, ...more } );
+const yes = ( asked, more = {} ) => step( 'respuesta', { ...WHO, conversacion: asked.conversacion, accion: asked.tarjeta?.id, decision: 'approve', casilla: asked.tarjeta?.ack ? '1' : '', ...more } );
+const mcp = ( entrada, more = {} ) => step( 'mcp', { ...WHO, entrada, confirmar: 1, ...more } );
 const tech = /include\/|exclude\/|template_id|turn_on|settings|triggers|rules|conditions|digitalisimo|elementor|widget/i;
 
 /** El camino de la persona: proponer (nada cambia), sí, comprobar y deshacer (todo idéntico). */
-async function round( what, input, { card, ack, after, back = true, public: look } = {} ) {
+async function round( what, input, { card, ack, after, back = true, public: look, como } = {} ) {
 	const before = await photo();
-	const asked = await ask( input );
+	const who = como ? { como } : {};
+	const asked = await ask( input, who );
 	expect( asked.tarjeta, `${ what }: sale la tarjeta`, asked );
 	if ( ! asked.tarjeta ) {
 		return null;
@@ -58,7 +61,7 @@ async function round( what, input, { card, ack, after, back = true, public: look
 		expect( re.test( asked.tarjeta.text ), `${ what }: la tarjeta dice ${ re }`, asked.tarjeta.text );
 	}
 	expect( Boolean( asked.tarjeta.ack ) === Boolean( ack ), `${ what }: ${ ack ? 'pide' : 'no pide' } casilla`, asked.tarjeta );
-	const done = await yes( asked );
+	const done = await yes( asked, who );
 	expect( done.resultado?.estado === 'ok', `${ what }: se hace`, done );
 	if ( look ) {
 		await look( 'hecho' );
@@ -67,9 +70,9 @@ async function round( what, input, { card, ack, after, back = true, public: look
 		await after( done.resultado?.datos || {} );
 	}
 	if ( back ) {
-		const undo = await ask( { action: 'undo', ...( done.resultado?.datos?.change_id ? { change_id: done.resultado.datos.change_id } : {} ) }, { conversacion: asked.conversacion, dice: 'Mejor no, deshazlo' } );
+		const undo = await ask( { action: 'undo', ...( done.resultado?.datos?.change_id ? { change_id: done.resultado.datos.change_id } : {} ) }, { conversacion: asked.conversacion, dice: 'Mejor no, deshazlo', ...who } );
 		expect( undo.tarjeta, `${ what }: deshacer también sale en tarjeta`, undo );
-		const undone = await yes( undo );
+		const undone = await yes( undo, who );
 		expect( undone.resultado?.estado === 'ok', `${ what }: se deshace`, undone );
 		const end = await photo();
 		if ( back === true ) {
@@ -272,14 +275,14 @@ part( 'copias', async () => {
 	await yes( await ask( { post_id: P.contacto }, { name: 'digitalisimo-publish-document' } ) );
 	const ran = ( await photo() ).rastro;
 	const code = await ask( { action: 'insert', template_id: P.guion, post_id: P.contacto } );
-	expect( code.tarjeta?.ack && /código/.test( code.tarjeta.text ), 'insertar algo con código pide casilla', code );
+	expect( WHO.como ? ! code.tarjeta && /HTML libre/.test( code.resultado?.detalle || '' ) : code.tarjeta?.ack && /código/.test( code.tarjeta.text ), 'insertar algo con código pide casilla (o se niega sin HTML libre)', code );
 	expect( ( await photo() ).rastro === ran, 'y nada corrió antes del sí' );
 	const json = ( await step( 'hacer', { que: 'exportar', id: P.principal } ) ).json;
 	await round( 'importar', { action: 'import', json }, { card: [ /Voy a traer la cabecera «Principal»/, /apagada/ ], ack: false, back: 'aparte', after: async ( d ) => { const c = ( await photo() ).plantillas[ d.post_id ]; expect( c.post_status === 'draft' && c.meta._elementor_template_type[ 0 ] === 'header' && c.meta._elementor_data[ 0 ].includes( 'CABECERA PRINCIPAL' ) && ! c.meta._elementor_conditions, 'lo importado queda apagado y sin lugar', c ); } } );
 	const mal = await ask( { action: 'import', json: '{"content":[{"elType":"widget","widgetType":"no-existe","settings":{},"elements":[]}],"type":"header","title":"x"}' } );
 	expect( ! mal.tarjeta && /no tiene/.test( mal.resultado?.detalle || '' ), 'importar piezas que el sitio no tiene se dice antes', mal.resultado );
 	const guion = await ask( { action: 'import', json: ( await step( 'hacer', { que: 'exportar', id: P.guion } ) ).json } );
-	expect( guion.tarjeta?.ack && /código/.test( guion.tarjeta.text ), 'importar código pide casilla', guion );
+	expect( WHO.como ? ! guion.tarjeta && /HTML libre/.test( guion.resultado?.detalle || '' ) : guion.tarjeta?.ack && /código/.test( guion.tarjeta.text ), 'importar código pide casilla (o se niega sin HTML libre)', guion );
 	const usada = await yes( await ask( { action: 'trash', template_id: oferta } ) );
 	expect( usada.resultado?.estado === 'ok', 'a la papelera', usada );
 	await round( 'restaurar', { action: 'restore', template_id: oferta }, { card: [ /apagada/ ] } );
@@ -483,6 +486,139 @@ part( 'tienda', async () => {
 	await round( 'encender el catálogo', { action: 'turn_on', template_id: lista }, { card: [ /los listados de productos/ ], public: async ( when ) => { await shows( SHOP, 'PLANTILLA DE CATALOGO', when === 'hecho', `catálogo, ${ when }` ); await shows( PRODUCT, 'PLANTILLA DE CATALOGO', false, `catálogo, ${ when }` ); await shows( CAT, 'PLANTILLA DE CATALOGO', false, `catálogo, ${ when }` ); } } );
 	await yes( await ask( { action: 'conditions', template_id: P.campana, conditions: [ 'include/woocommerce' ] } ) );
 	await round( 'una cabecera sólo para la tienda', { action: 'turn_on', template_id: P.campana }, { card: [ /toda la tienda/ ], public: async ( when ) => { for ( const where of [ PRODUCT, SHOP ] ) { await shows( where, 'CABECERA CAMPANA', when === 'hecho', `tienda, ${ when }` ); } await shows( CONTACT, 'CABECERA CAMPANA', false, `tienda, ${ when }` ); } } );
+} );
+
+// Quien administra el sitio y no tiene HTML libre: cada escritura sobre algo que WordPress le limpiaría al guardar.
+part( 'sinhtml', async () => {
+	const como = 'restringida';
+	const dirty = async ( valor, estado ) => ( await step( 'hacer', { que: 'sucia', valor, estado, pagina: P.contacto } ) ).id;
+	const kept = async ( id, what ) => { const p = ( await photo() ).plantillas[ id ]; expect( /iframe/.test( p.post_content ) && /<script>/.test( p.post_excerpt ) && p.meta._elementor_page_settings[ 0 ].includes( '.menu > li' ) && p.meta._elementor_data[ 0 ].includes( 'iframe' ), `${ what }: lo que puso otra persona sigue entero`, p ); };
+	const off = await dirty( 'Pie sucio', 'draft' );
+	const steps = [
+		[ 'renombrar', { action: 'rename', template_id: off, title: 'Pie con otro nombre' } ],
+		[ 'condiciones', { action: 'conditions', template_id: off, conditions: [ 'include/singular/post' ] } ],
+		[ 'encender', { action: 'turn_on', template_id: off }, { ack: true, card: [ /código/ ], public: async ( when ) => { await shows( CONTACT, 'PIE SUCIO', when === 'hecho', `sin HTML libre, ${ when }` ); await shows( CONTACT, 'mapa.test', when === 'hecho', `sin HTML libre, el mapa, ${ when }` ); } } ],
+		[ 'papelera', { action: 'trash', template_id: off } ],
+	];
+	for ( const [ what, input, more = {} ] of steps ) {
+		await round( `sin HTML libre, ${ what }`, input, { ...more, como, after: () => kept( off, what ) } );
+		await kept( off, `${ what } y deshacer` );
+	}
+	const on = await dirty( 'Pie sucio encendido', 'publish' );
+	await round( 'sin HTML libre, apagar', { action: 'turn_off', template_id: on }, { ack: true, como, after: () => kept( on, 'apagar' ) } );
+	await yes( await ask( { action: 'trash', template_id: on }, { como } ), { como } );
+	await round( 'sin HTML libre, restaurar', { action: 'restore', template_id: on }, { como, after: () => kept( on, 'restaurar' ) } );
+	const before = await photo();
+	for ( const [ what, input ] of [ [ 'un ajuste con el CSS de otra persona', { action: 'settings', template_id: off, settings: { digitalisimo_tb_priority: 7 } } ], [ 'su propio CSS', { action: 'settings', template_id: P.campana, settings: { custom_css: 'a > b{color:red}' } } ], [ 'duplicar', { action: 'duplicate', template_id: off } ] ] ) {
+		const no = await ask( input, { como } );
+		expect( ! no.tarjeta && no.resultado?.estado !== 'ok' && /HTML libre/.test( no.resultado?.detalle || '' ), `sin HTML libre, ${ what }: se niega antes de la tarjeta`, no );
+		const mudo = await mcp( input, { como } );
+		expect( /HTML libre/.test( mudo.error || '' ), `sin HTML libre, ${ what }: y por el MCP`, mudo );
+	}
+	expect( same( before, await photo() ), 'sin HTML libre: ninguna negativa escribió nada', differ( before, await photo() ) );
+	await round( 'sin HTML libre, un ajuste limpio', { action: 'settings', template_id: P.campana, settings: { digitalisimo_tb_priority: 7 } }, { como } );
+	await round( 'sin HTML libre, duplicar algo limpio', { action: 'duplicate', template_id: P.principal }, { como, back: 'aparte' } );
+	// Con HTML libre alguien pone CSS; quien no lo tiene no puede deshacerlo, porque no lo dejaría igual.
+	const css = await yes( await ask( { action: 'settings', template_id: off, settings: { custom_css: 'p{color:blue}' } }, { como: '' } ), { como: '' } );
+	const back = await ask( { action: 'undo', change_id: css.resultado?.datos?.change_id }, { como } );
+	expect( css.resultado?.estado === 'ok' && ! back.tarjeta && /HTML libre/.test( back.resultado?.detalle || '' ), 'sin HTML libre, deshacer lo que no quedaría idéntico se niega', back );
+	const real = await yes( await ask( { action: 'undo', change_id: css.resultado?.datos?.change_id }, { como: '' } ), { como: '' } );
+	expect( real.resultado?.estado === 'ok', 'y quien sí puede lo deshace', real );
+	await kept( off, 'deshacer el CSS' );
+	const json = ( await step( 'hacer', { que: 'exportar', id: off } ) ).json;
+	const imp = await ask( { action: 'import', json }, { como } );
+	expect( ! imp.tarjeta && /HTML libre/.test( imp.resultado?.detalle || '' ), 'sin HTML libre, traer algo que se dañaría se niega', imp );
+	const only_css = JSON.parse( json );
+	only_css.content = [ { id: 'b1b1b1b', elType: 'container', settings: {}, elements: [ { id: 'c1c1c1c', elType: 'widget', widgetType: 'heading', settings: { title: 'x' }, elements: [] } ] } ];
+	const imp2 = await ask( { action: 'import', json: JSON.stringify( only_css ) }, { como } );
+	expect( ! imp2.tarjeta && /HTML libre/.test( imp2.resultado?.detalle || '' ), 'y si lo que se dañaría son sus ajustes, también', imp2 );
+} );
+
+part( 'revision', async () => {
+	const w = ( id, type, settings ) => ( { id, elType: 'widget', widgetType: type, settings, elements: [] } );
+	const box = ( id, elements, settings = {} ) => ( { id, elType: 'container', settings, elements, isInner: false } );
+	const plantilla = async ( tipo, valor, kids, more = {} ) => ( await step( 'hacer', { que: 'plantilla', tipo, valor, arbol: [ box( 'e' + Math.random().toString( 16 ).slice( 2, 8 ), kids ) ], ...more } ) ).id;
+	const code = [ w( 'f000001', 'heading', { title: 'CON CODIGO' } ), w( 'f000002', 'html', { html: '<script>window.x=1</script>' } ) ];
+	// Código sin lugar donde verse.
+	for ( const tipo of [ 'popup', 'container' ] ) {
+		const id = await plantilla( tipo, `Código ${ tipo }`, code );
+		await round( `encender código sin lugar (${ tipo })`, { action: 'turn_on', template_id: id }, { ack: true, card: [ /código/ ] } );
+		const mudo = await mcp( { action: 'turn_on', template_id: id }, { confirmar: 0 } );
+		expect( mudo.primera && ( await photo() ).plantillas[ id ].post_status === 'draft', `por el MCP pide el segundo paso (${ tipo })`, mudo );
+	}
+	// El blog, y la tienda: listados, no páginas.
+	const blog = ( await step( 'hacer', { que: 'blog' } ) ).id;
+	const places = [ [ 'Novedades', `?page_id=${ blog }`, 'include/archive/post_archive' ] ].concat( P.tienda ? [ [ String( P.tienda ), `?page_id=${ P.tienda }`, 'include/woocommerce/shop_page' ] ] : [] );
+	for ( const [ name, where, real ] of places ) {
+		const set = await yes( await ask( { action: 'conditions', template_id: P.campana, conditions: [ `include/singular/page/${ name }` ] } ) );
+		expect( set.resultado?.estado === 'ok' && JSON.stringify( ( await photo() ).plantillas[ P.campana ].meta._elementor_conditions ).includes( real ), `«${ name }» se guarda como ${ real }`, set );
+		await round( `encender en «${ name }»`, { action: 'turn_on', template_id: P.campana }, { public: async ( when ) => { await shows( where, 'CABECERA CAMPANA', when === 'hecho', `listado, ${ when }` ); await shows( CONTACT, 'CABECERA CAMPANA', false, `listado, ${ when }` ); } } );
+	}
+	const wide = await ask( { action: 'conditions', template_id: P.campana, conditions: [ 'include/singular/page' ] } );
+	expect( /Novedades/.test( wide.tarjeta?.text || '' ) && /no (se )?cuentan?/.test( wide.tarjeta.text ), '«todas las páginas» dice cuáles no cuentan', wide.tarjeta );
+	// Una ventana sin salida.
+	const trap = await plantilla( 'popup', 'Encierro', [ w( 'f000003', 'heading', { title: 'ENCIERRO' } ) ], { lugares: [ 'include/singular/page/' + P.contacto ], ajustes: { close_button: '', prevent_close_on_background_click: 'yes' } } );
+	const shut = await ask( { action: 'turn_on', template_id: trap } );
+	expect( ! shut.tarjeta && /cerrarse/.test( shut.resultado?.detalle || '' ), 'una ventana que no se puede cerrar no se enciende', shut );
+	const open_it = await ask( { action: 'settings', template_id: trap, settings: { close_button: 'yes' } } );
+	expect( /Botón para cerrar/.test( open_it.tarjeta?.text || '' ), 'y dándole su botón sí, dicho en español', open_it.tarjeta );
+	await yes( open_it );
+	await yes( await ask( { action: 'turn_on', template_id: trap } ) );
+	const again = await ask( { action: 'settings', template_id: trap, settings: { close_button: '', prevent_close_on_background_click: 'yes' } } );
+	expect( ! again.tarjeta && /cerrarse/.test( again.resultado?.detalle || '' ), 'ni se le quita la salida estando encendida', again );
+	// Ajustes sin publicar: los propios, y un autoguardado igual que taparía el cambio.
+	await step( 'hacer', { ...WHO, que: 'recien', id: trap, ajustes: { close_button: 'yes', prevent_close_on_background_click: 'yes', width: { unit: 'px', size: 700 } } } );
+	const mine = await ask( { action: 'settings', template_id: trap, settings: { width: 900 } } );
+	expect( ! mine.tarjeta && /sin publicar/.test( mine.resultado?.detalle || '' ), 'unos ajustes propios sin publicar también cuentan', mine );
+	await step( 'hacer', { como: 'editora', que: 'recien', id: P.campana, ajustes: { custom_css: 'p{}' } } );
+	const theirs = await ask( { action: 'settings', template_id: P.campana, settings: { digitalisimo_tb_priority: 9 } } );
+	expect( /Editora también tiene cambios sin publicar/.test( theirs.tarjeta?.text || '' ), 'los de otra persona se dicen', theirs );
+	// Dónde se usa, por cada vía, y dónde sigue saliendo apagada: dicho y comprobado como visitante.
+	const sec = await plantilla( 'container', 'Franja', [ w( 'f000004', 'heading', { title: 'FRANJA USADA' } ) ], { estado: 'publish' } );
+	const pop = await plantilla( 'popup', 'Llamada', [ w( 'f000005', 'heading', { title: 'VENTANA LLAMADA' } ) ], { estado: 'publish' } );
+	const U = await step( 'hacer', { que: 'usos', id: pop, seccion: sec } );
+	for ( const where of [ U.widget, U.corto ] ) {
+		await shows( `?page_id=${ where }`, 'FRANJA USADA', true, 'usos, encendida' );
+	}
+	const cut = await ask( { action: 'turn_off', template_id: sec } );
+	const said = cut.tarjeta?.text || '';
+	expect( /Con widget»[^.]*dejaría de salir/.test( said ) && /Con corto»[^.]*SIGUE saliendo/.test( said ) && /barra lateral/.test( said ) && ! /deja de verse en tu sitio/.test( said ), 'la tarjeta dice dónde deja de salir y dónde sigue', said );
+	expect( ! U.carrito || /Con carrito»/.test( said ), 'también el carrito', said );
+	const did = await yes( cut );
+	await shows( `?page_id=${ U.widget }`, 'FRANJA USADA', false, 'usos, apagada' );
+	await shows( `?page_id=${ U.corto }`, 'FRANJA USADA', true, 'usos, apagada: el código corto la sigue pintando, como se dijo' );
+	await yes( await ask( { action: 'undo', change_id: did.resultado?.datos?.change_id }, { conversacion: 0 } ) );
+	await shows( `?page_id=${ U.widget }`, 'FRANJA USADA', true, 'usos, otra vez encendida' );
+	const pops = ( await ask( { action: 'turn_off', template_id: pop } ) ).tarjeta?.text || '';
+	expect( /Con enlace»/.test( pops ) && /el menú «Arriba/.test( pops ), 'una ventana: el botón con su enlace pegado y el menú', pops );
+	// Sin la pieza del contenido, también al ponerla en un lugar.
+	const bare = await plantilla( 'single-post', 'Sin cuerpo', [ w( 'f000006', 'heading', { title: 'SIN CUERPO' } ) ], { estado: 'publish' } );
+	const bodyless = await ask( { action: 'conditions', template_id: bare, conditions: [ 'include/singular/post' ] } );
+	expect( bodyless.tarjeta?.ack && /lo escrito/.test( bodyless.tarjeta.text ), 'una de entradas sin el contenido, ya encendida: casilla al ponerle lugar', bodyless );
+	// Las puertas de atrás del constructor.
+	const names = await mcp( { operations: [ { action: 'update', post_id: P.pie, conditions: [ 'include/general', 'exclude/singular/page/Contacto', 'exclude/front_page' ] } ] }, { herramienta: 'elementor/manage-site-parts' } );
+	expect( JSON.stringify( ( await photo() ).plantillas[ P.pie ].meta._elementor_conditions ).includes( `exclude/singular/page/${ P.contacto }` ), 'manage-site-parts guarda la lista resuelta', names );
+	await shows( CONTACT, 'PIE GENERAL', false, 'y la excepción por nombre se cumple' );
+	await mcp( { operations: [ { action: 'update', post_id: P.pie, conditions: [ 'include/general' ] } ] }, { herramienta: 'elementor/manage-site-parts' } );
+	for ( const settings of [ { post_status: 'publish' }, { digitalisimo_tb_priority: 1 } ] ) {
+		const door = await ask( { post_id: P.campana, settings }, { name: 'digitalisimo-update-page-settings' } );
+		expect( ! door.tarjeta && /site-templates/.test( door.resultado?.detalle || '' ) && ( await photo() ).plantillas[ P.campana ].post_status === 'draft', `update-page-settings no ${ Object.keys( settings )[ 0 ] } una plantilla en el chat`, door );
+	}
+	// Vacío no es contenido, ni una imagen sin foto un logo.
+	const hole = await plantilla( 'footer', 'Hueco', [ box( 'f000007', [] ) ], { lugares: [ 'include/general' ] } );
+	const no_hole = await ask( { action: 'turn_on', template_id: hole } );
+	expect( ! no_hole.tarjeta && /vacío|vacía/.test( no_hole.resultado?.detalle || '' ), 'un contenedor vacío no se enciende', no_hole );
+	const blank = await plantilla( 'header', 'Foto vacía', [ w( 'f000008', 'image', { image: { id: '', url: '' } } ) ], { lugares: [ 'include/general' ] } );
+	const no_logo = await ask( { action: 'turn_on', template_id: blank } );
+	expect( ! no_logo.tarjeta && /no lleva el logo/.test( no_logo.resultado?.detalle || '' ), 'una imagen sin foto no cuenta como logo', no_logo );
+	// Lo que trae un archivo: todos sus servidores, y nada sale antes del sí.
+	const out_of = ( await photo() ).fuera;
+	const file = JSON.stringify( { version: '0.4', type: 'footer', title: 'Traída', page_settings: { background_background: 'classic', background_image: { url: 'https://cuatro.test/a.png', id: '' } }, content: [ box( 'f000009', [ w( 'f00000a', 'image', { image: { url: 'https://uno.test/pixel?id=1', id: '' } } ), w( 'f00000b', 'image-gallery', { wp_gallery: [ { id: 1, url: 'https://dos.test/x' } ] } ), w( 'f00000c', 'image-carousel', { carousel: [ { id: 2, url: 'https://user:pw@tres.test:8443/f.jpg' } ] } ) ] ) ] } );
+	const trae = await ask( { action: 'import', json: file } );
+	expect( [ 'uno.test', 'dos.test', 'tres.test', 'cuatro.test' ].every( ( h ) => trae.tarjeta?.text.includes( h ) ) && ! /user|pw@/.test( trae.tarjeta.text ), 'importar nombra todos los servidores', trae );
+	expect( ( await photo() ).fuera === out_of, 'y antes del sí no se le habla a ninguno' );
+	const broken = await ask( { action: 'import', json: '{"type":"footer","title":"x","content":[{"elType":"container","settings":{},"elements":[{"elType":"widget","widgetType":"heading","settings":"x","elements":[]}]}]}' } );
+	expect( ! broken.tarjeta && /no es una plantilla/.test( broken.resultado?.detalle || '' ), 'una pieza mal hecha se rechaza antes', broken );
 } );
 
 for ( const [ name, run ] of parts ) {
