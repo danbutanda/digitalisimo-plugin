@@ -7,7 +7,7 @@
  *       entra, sale o cambia de sección deja a las demás del mismo ancho, dicho en la tarjeta; K3 lo que no va en un lugar;
  *   K4  dos guardados en el mismo instante: si la página cambió entre leerla y escribir, no se escribe; la huella del diseño
  *       es la de cuando se leyó; K5 si otro complemento falla en CADA guardado, lo de antes se devuelve directo a la base;
- *   K6  el botón «Actualizar» no borra lo confirmado: se queda pendiente, se publica o pasa al historial y se avisa;
+ *   K6  widgets globales (guardar, poner una copia, cambiar en todas, separar) y versiones guardadas de una página;
  *   K7  dynamic-list dice por el MCP por qué se niega; K8 la caja de autor con la foto sin `id` (Elements).
  * Falla con 5c80765a. Uso: php tests/ia-assistant-contenedores.php
  */
@@ -25,7 +25,7 @@ if ( ! function_exists( 'wp_set_current_user' ) ) { function wp_set_current_user
 $c   = 'digi_fake_control';
 $adv = digi_fake_advanced();
 digi_pw_widget( 'heading', 'Encabezado', $adv + array( 'section_title' => $c( 'section_title', 'section' ), 'title' => $c( 'title', 'text', 'content', array( 'label' => 'Título', 'section' => 'section_title' ) ) ), array( 'categories' => array( 'basic' ) ) );
-foreach ( $GLOBALS['users'] as $k_id => $k_who ) if ( in_array( 'manage_options', $k_who['caps'], true ) ) $GLOBALS['users'][ $k_id ]['caps'][] = 'unfiltered_html';
+foreach ( $GLOBALS['users'] as $k_id => $k_who ) if ( in_array( 'manage_options', $k_who['caps'], true ) ) $GLOBALS['users'][ $k_id ]['caps'] = array_merge( $k_who['caps'], array( 'unfiltered_html', 'publish_posts' ) );
 function k_page( $title, array $tree, $status = 'publish', $type = 'page' ) {
 	$id = wp_insert_post( array( 'post_type' => $type, 'post_status' => $status, 'post_title' => $title ) );
 	$GLOBALS['meta'][ $id ]['_elementor_edit_mode'] = 'builder';
@@ -169,6 +169,77 @@ $r = $raw( array( 'action' => 'configure', 'post_id' => $f, 'element_id' => 'hf0
 check( is_wp_error( $r ) && 500 === k_status( $r ) && $old === k_raw( $f ), 'K5: lo de antes se devuelve aunque cada guardado falle: ' . k_msg( $r ) . ' · ' . k_raw( $f ) );
 check( ! isset( $GLOBALS['meta'][ $f ]['_digitalisimo_ai_aside'] ), 'K5: y no queda la copia apartada' );
 unset( $GLOBALS['pw_on_save'] );
+
+/* ---------------- K6: widgets globales y versiones ---------------- */
+if ( ! function_exists( 'get_user_meta' ) ) { function get_user_meta( $id, $k, $one = false ) { return ''; } }
+if ( ! function_exists( 'wp_trash_post' ) ) { function wp_trash_post( $id ) { $GLOBALS['posts'][ $id ]->post_status = 'trash'; return true; } }
+if ( ! function_exists( 'wp_get_post_revisions' ) ) { function wp_get_post_revisions( $id, $a = array() ) { return array_filter( $GLOBALS['posts'], function ( $p ) use ( $id ) { return 'revision' === $p->post_type && (int) ( $p->post_parent ?? 0 ) === (int) $id; } ); } }
+/** Cuántas páginas usan un widget global: sobre las metas simuladas. */
+class K_DB extends Fake_DB {
+	public $postmeta = 'wp_postmeta';
+	public function esc_like( $t ) { return $t; }
+	public function get_col( $q ) { return array(); }
+	public function get_results( $q ) {
+		$out = array();
+		foreach ( $GLOBALS['posts'] as $p ) {
+			foreach ( preg_grep( '/^%.*%$/', is_array( $q[1][0] ?? null ) ? $q[1][0] : (array) $q[1] ) as $n ) {
+				if ( 'revision' !== $p->post_type && 'trash' !== $p->post_status && false !== strpos( (string) ( $GLOBALS['meta'][ $p->ID ]['_elementor_data'] ?? '' ), trim( $n, '%' ) ) ) { $out[ $p->ID ] = (object) array( 'ID' => $p->ID, 'post_title' => $p->post_title ); }
+			}
+		}
+		return array_values( $out );
+	}
+}
+$GLOBALS['wpdb'] = new K_DB();
+digi_pw_widget( 'digitalisimo-global', 'Global', $adv );
+/** La biblioteca del constructor: guarda la plantilla con su pieza (y otro id). */
+@\Elementor\Plugin::$instance->templates_manager = new class() { // phpcs:ignore
+	public function get_source( $x ) { return $this; }
+	public function save_item( $t ) { $n = $t['content'][0]; $n['id'] = 'tpl0001'; $id = k_page( $t['title'], array( $n ), 'publish', 'elementor_library' ); $GLOBALS['meta'][ $id ]['_elementor_template_type'] = $t['type']; $GLOBALS['posts'][ $id ]->post_password = ''; return $id; }
+};
+$g1  = k_page( 'Portada', array( $B( 'cg00001', 'container', array( $H( 'hg00001', 'Llámanos' ) ) ) ) );
+$g2  = k_page( 'Servicios 2', array( $B( 'cg00002', 'container', array( $H( 'hg00002', 'Otra' ) ) ) ) );
+$old = k_raw( $g1 );
+list( $card, $done, $sent ) = $chat( array( 'action' => 'save_global', 'post_id' => $g1, 'element_id' => 'hg00001' ) );
+$node = k_find( k_tree( $g1 ), 'hg00001' );
+$gid  = (int) ( $node['templateID'] ?? 0 );
+check( $card && false !== strpos( $card['text'], 'hacer global la pieza' ) && 'ok' === $done['status'] && 'digitalisimo-global' === $node['widgetType'] && $gid && 'Llámanos' === get_post( $gid )->post_title, 'K6: una pieza se hace global y queda enlazada: ' . t_json( $card ?? $sent ) . json_encode( $node ) );
+list( , $done ) = $chat( array( 'action' => 'undo' ) );
+check( 'ok' === $done['status'] && $old === k_raw( $g1 ) && 'trash' === get_post( $gid )->post_status, 'K6: deshacer deja la página idéntica y su plantilla en la papelera: ' . t_json( $done ) );
+$r    = $raw( array( 'action' => 'save_global', 'post_id' => $g1, 'element_id' => 'hg00001', 'title' => 'Llamada' ) );
+$gid  = $r['global_id'];
+$mid  = k_raw( $g2 );
+list( $card, $done ) = $chat( array( 'action' => 'add', 'post_id' => $g2, 'global_id' => $gid, 'place' => array( 'before' => 'hg00002' ) ) );
+$copy = k_tree( $g2 )[0]['elements'][0];
+check( $card && false !== strpos( $card['text'], 'copia del widget global «Llamada»' ) && false !== strpos( $card['text'], 'Lo usa una página o plantilla («Portada»)' ) && 'ok' === $done['status'] && $gid === $copy['templateID'], 'K6: se pone en otra página y la tarjeta dice dónde está: ' . t_json( $card ) );
+$no = $raw( array( 'action' => 'configure', 'post_id' => $g2, 'element_id' => $copy['id'], 'settings' => array( 'title' => 'X' ) ) );
+check( 409 === k_status( $no ) && false !== strpos( k_msg( $no ), 'post_id ' . $gid ) && false !== strpos( k_msg( $no ), 'unlink' ), 'K6: una copia no se cambia sola, y se dice cómo: ' . k_msg( $no ) );
+$card = $T::card( array( 'action' => 'configure', 'post_id' => $gid, 'element_id' => 'tpl0001', 'settings' => array( 'title' => 'Escríbenos' ) ) );
+check( $card && false !== strpos( $card['text'], 'Es un widget global. Lo usan dos páginas' ), 'K6: cambiar el global dice en cuántas páginas cambia: ' . t_json( $card ) );
+$two = k_raw( $g2 );
+list( $card, $done ) = $chat( array( 'action' => 'unlink', 'post_id' => $g2, 'element_id' => $copy['id'] ) );
+$free = k_find( k_tree( $g2 ), $copy['id'] );
+check( $card && 'ok' === $done['status'] && 'heading' === $free['widgetType'] && ! isset( $free['templateID'] ) && 'Llámanos' === $free['settings']['title'], 'K6: separarla la deja como una pieza normal: ' . json_encode( $free ) );
+$raw( array( 'action' => 'undo' ) );
+check( $two === k_raw( $g2 ), 'K6: y se vuelve a enlazar al deshacer' );
+foreach ( array( 'un contenedor' => array( 'action' => 'save_global', 'element_id' => 'cg00002' ), 'una copia' => array( 'action' => 'save_global', 'element_id' => $copy['id'] ), 'uno que no existe' => array( 'action' => 'add', 'global_id' => 99999 ), 'global con ajustes' => array( 'action' => 'add', 'global_id' => $gid, 'settings' => array( 'title' => 'x' ) ), 'separar una normal' => array( 'action' => 'unlink', 'element_id' => 'hg00002' ) ) as $what => $in ) {
+	$r = $raw( $in + array( 'post_id' => $g2 ) );
+	check( k_status( $r ) >= 400 && k_status( $r ) < 500 && $two === k_raw( $g2 ), "K6: $what se rechaza sin escribir: " . k_msg( $r ) );
+}
+$rev = k_page( 'x', array( $B( 'cg00002', 'container', array( $H( 'hg00002', 'Antes' ), $H( 'hg00009', 'Se fue' ) ) ) ), 'inherit', 'revision' );
+$ajena = k_page( 'x', array( $H( 'hg00002', 'De otra' ) ), 'inherit', 'revision' );
+foreach ( array( $rev => array( 'post_parent' => $g2, 'post_name' => $g2 . '-revision-v1', 'post_author' => 1 ), $ajena => array( 'post_parent' => $g2, 'post_name' => $g2 . '-autosave-v1', 'post_author' => 99 ) ) as $rid => $set ) foreach ( $set as $k => $v ) $GLOBALS['posts'][ $rid ]->$k = $v;
+$z = $raw( array( 'action' => 'list', 'what' => 'revisions', 'post_id' => $g2 ) );
+check( 2 === count( $z['versiones'] ) && false !== strpos( t_json( $z ), 'de otra persona' ), 'K6: las versiones guardadas, y cuáles no se recuperan: ' . t_json( $z ) );
+$r = $raw( array( 'action' => 'restore', 'post_id' => $g2, 'revision_id' => $ajena ) );
+check( 409 === k_status( $r ) && $two === k_raw( $g2 ), 'K6: el autoguardado de otra persona no se promueve: ' . k_msg( $r ) );
+list( $card, $done ) = $chat( array( 'action' => 'restore', 'post_id' => $g2, 'revision_id' => $rev ) );
+check( ! empty( $card['ack'] ) && false !== strpos( $card['text'], 'vuelve una pieza' ) && 'ok' === $done['status'] && 'Se fue' === k_find( k_tree( $g2 ), 'hg00009' )['settings']['title'], 'K6: recuperar una versión pide casilla y dice qué cambia: ' . t_json( $card ) );
+list( , $done ) = $chat( array( 'action' => 'undo' ) );
+check( 'ok' === $done['status'] && $two === k_raw( $g2 ), 'K6: y se deshace idéntico' );
+$raw( array( 'action' => 'restore', 'post_id' => $g2, 'revision_id' => $rev ) );
+$GLOBALS['meta'][ $g2 ]['_elementor_data'] = str_replace( 'Se fue', 'Editado', k_raw( $g2 ) );
+$r = $raw( array( 'action' => 'undo' ) );
+check( 409 === k_status( $r ), 'K6: si alguien cambió la página después, no se deshace: ' . k_msg( $r ) );
 
 /* ---------------- K7: dynamic-list por el MCP ---------------- */
 require_once $root . 'class-digitalisimo-ai-dynamic-list.php';
