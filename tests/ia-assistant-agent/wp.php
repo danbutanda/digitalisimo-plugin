@@ -260,3 +260,24 @@ $GLOBALS['http'] = array();
 function wp_remote_post( $url, $args ) { $GLOBALS['http'][] = array( 'url' => $url, 'args' => $args ); if ( isset( $GLOBALS['http_server'] ) ) { return $GLOBALS['http_server']( $url, $args ); } return ! empty( $GLOBALS['http_replies'] ) ? array_shift( $GLOBALS['http_replies'] ) : $GLOBALS['http_reply']; }
 function wp_remote_retrieve_response_code( $r ) { return $r['code']; }
 function wp_remote_retrieve_body( $r ) { return $r['body']; }
+/** La única consulta de «quién lo usa» (Digitalisimo_AI_Design_Uses::scan()), sobre las entradas y metas simuladas. */
+function t_uses_rows( $db, $q ) {
+	if ( ! is_array( $q ) || false === strpos( $q[0], 'AS texto' ) ) return null;
+	$a     = is_array( $q[1][0] ?? null ) ? $q[1][0] : $q[1];
+	$GLOBALS['t_uses_queries'] = 1 + ( $GLOBALS['t_uses_queries'] ?? 0 );
+	$metas = false !== strpos( $q[0], 'meta_value AS texto' );
+	$like  = array_map( function ( $n ) { return trim( $n, '%' ); }, preg_grep( '/^%.*%$/s', array_slice( $a, 2, -1 ) ) );
+	$rev   = false === strpos( $q[0], "'revision'" );
+	$out   = array();
+	$n     = 0;
+	foreach ( $GLOBALS['posts'] as $p ) {
+		foreach ( $metas ? array( '_elementor_data', '_elementor_page_settings', '_elementor_code' ) : array( '' ) as $k ) {
+			++$n;
+			$text = $metas ? ( $GLOBALS['meta'][ $p->ID ][ $k ] ?? '' ) : (string) ( $p->post_content ?? '' );
+			$text = is_array( $text ) ? serialize( $text ) : (string) $text;
+			if ( $n <= $a[0] || (int) $p->ID === (int) $a[1] || in_array( $p->post_status, $rev ? array( 'trash', 'auto-draft' ) : array( 'trash', 'auto-draft', 'inherit' ), true ) || ( ! $rev && 'revision' === $p->post_type ) || in_array( $p->post_type, array( 'attachment', 'digitalisimo_ai_chat' ), true ) ) continue;
+			foreach ( $like as $one ) if ( false !== stripos( $text, $one ) ) { $out[] = (object) array( 'fila' => $n, 'texto' => $text, 'ID' => $p->ID, 'post_title' => $p->post_title, 'post_type' => $p->post_type, 'post_name' => $p->post_name ?? '', 'post_parent' => $p->post_parent ?? 0, 'post_status' => $p->post_status ); break; }
+		}
+	}
+	return array_slice( $out, 0, (int) end( $a ) );
+}

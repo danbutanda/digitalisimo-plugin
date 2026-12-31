@@ -110,27 +110,24 @@ final class Digitalisimo_AI_Builder_Assets extends Digitalisimo_AI_Builder_Tool 
 		return ( $words[ $weight ] ?? $weight ) . ( self::STYLES[ (string) ( $row['font_style'] ?? 'normal' ) ] ?? '' );
 	}
 
-	private static function font_uses( $family ) {
-		// En las piezas va en JSON; en los ajustes de una página, como los guarda WordPress (serializado).
-		return self::uses( array( ':' . wp_json_encode( (string) $family ), ':' . wp_json_encode( (string) $family, JSON_UNESCAPED_UNICODE ), 'font_family";s:' . strlen( (string) $family ) . ':"' . $family . '"' ), array( '_elementor_data', '_elementor_page_settings' ) );
+	/** Una fuente o un conjunto de íconos, para contar quién lo usa. */
+	private static function thing( $post ) {
+		$config = self::FONT === $post->post_type ? array() : self::config( $post->ID );
+		return self::FONT === $post->post_type ? array( 'kind' => 'font', 'id' => (string) $post->post_title ) : array( 'kind' => 'icons', 'id' => (string) ( $config['name'] ?? '' ), 'prefix' => (string) ( $config['prefix'] ?? '' ) );
 	}
 
-	private static function font_in_kit( $family ) {
-		$plugin = self::plugin();
-		$kit    = $plugin && isset( $plugin->kits_manager ) ? get_post_meta( (int) $plugin->kits_manager->get_active_id(), '_elementor_page_settings', true ) : '';
-		return false !== strpos( (string) wp_json_encode( $kit ), ':' . wp_json_encode( (string) $family ) );
+	private static function uses( $post ) {
+		return Digitalisimo_AI_Design_Uses::of( array( self::thing( $post ) ) )[0];
 	}
 
-	private static function row( $post ) {
+	private static function row( $post, $uses = null ) {
+		$uses = $uses ? $uses : self::uses( $post );
+		$more = array( 'paginas' => $uses['count'] ) + ( $uses['kit'] ? array( 'en_todo_el_sitio' => true ) : array() ) + ( $uses['by'] ? array( 'en_estilos_o_codigo' => count( $uses['by'] ) ) : array() ) + ( $uses['capped'] ? array( 'hay_mas_sin_contar' => true ) : array() );
 		if ( self::FONT === $post->post_type ) {
-			return array( 'id' => (int) $post->ID, 'fuente' => (string) $post->post_title, 'grosores' => array_map( array( __CLASS__, 'variant_words' ), self::variants( $post->ID ) ), 'paginas' => self::font_uses( $post->post_title )['count'], 'en_todo_el_sitio' => self::font_in_kit( $post->post_title ) );
+			return array( 'id' => (int) $post->ID, 'fuente' => (string) $post->post_title, 'grosores' => array_map( array( __CLASS__, 'variant_words' ), self::variants( $post->ID ) ) ) + $more;
 		}
 		$config = self::config( $post->ID );
-		return array( 'id' => (int) $post->ID, 'iconos' => (string) $post->post_title, 'library' => (string) ( $config['name'] ?? '' ), 'cuantos' => (int) ( $config['count'] ?? 0 ), 'paginas' => self::icon_uses( $config )['count'] );
-	}
-
-	private static function icon_uses( array $config ) {
-		return empty( $config['name'] ) ? array( 'count' => 0, 'names' => array() ) : self::uses( array( '"library":' . wp_json_encode( (string) $config['name'] ) ) );
+		return array( 'id' => (int) $post->ID, 'iconos' => (string) $post->post_title, 'library' => (string) ( $config['name'] ?? '' ), 'cuantos' => (int) ( $config['count'] ?? 0 ) ) + $more;
 	}
 
 	protected static function read( $action, array $input ) {
@@ -141,8 +138,9 @@ final class Digitalisimo_AI_Builder_Assets extends Digitalisimo_AI_Builder_Tool 
 		if ( 'list' === $action ) {
 			$all = get_posts( array( 'post_type' => array( self::FONT, self::ICONS ), 'post_status' => array( 'publish', 'draft', 'private' ), 'posts_per_page' => 200, 'orderby' => 'title', 'order' => 'ASC' ) );
 			$out = array( 'fuentes' => array(), 'iconos' => array() );
-			foreach ( $all as $post ) {
-				$out[ self::FONT === $post->post_type ? 'fuentes' : 'iconos' ][] = self::row( $post );
+			$uses = Digitalisimo_AI_Design_Uses::of( array_map( array( __CLASS__, 'thing' ), $all ) ); // Todos en una sola pasada.
+			foreach ( $all as $n => $post ) {
+				$out[ self::FONT === $post->post_type ? 'fuentes' : 'iconos' ][] = self::row( $post, $uses[ $n ] );
 			}
 			return $out + array( 'nota' => 'Además están las fuentes de Google y las del sistema, y los íconos que ya trae el constructor.' );
 		}
@@ -541,7 +539,7 @@ final class Digitalisimo_AI_Builder_Assets extends Digitalisimo_AI_Builder_Tool 
 			return self::error( 'no_trash', 'Este sitio no tiene papelera: se borraría para siempre. Hazlo en ' . self::screen( $post->post_type ) . '.', 409 );
 		}
 		$font = self::FONT === $post->post_type;
-		return array( 'action' => 'remove', 'id' => (int) $post->ID, 'type' => $post->post_type, 'title' => (string) $post->post_title, 'uses' => $font ? self::font_uses( $post->post_title ) : self::icon_uses( self::config( $post->ID ) ), 'kit' => $font && self::font_in_kit( $post->post_title ) );
+		return array( 'action' => 'remove', 'id' => (int) $post->ID, 'type' => $post->post_type, 'title' => (string) $post->post_title, 'uses' => self::uses( $post ) );
 	}
 
 	private static function plan_icons( array $input ) {
@@ -591,7 +589,7 @@ final class Digitalisimo_AI_Builder_Assets extends Digitalisimo_AI_Builder_Tool 
 		if ( class_exists( '\Elementor\Fonts' ) && method_exists( '\Elementor\Fonts', 'get_fonts' ) ) {
 			$known = array_keys( array_filter( (array) \Elementor\Fonts::get_fonts(), function ( $type ) { return 'custom' !== $type; } ) );
 		}
-		return array( 'action' => 'add_font', 'family' => $family, 'rows' => array_values( $rows ), 'over' => in_array( $family, $known, true ), 'uses' => self::font_uses( $family ), 'kit' => self::font_in_kit( $family ) );
+		return array( 'action' => 'add_font', 'family' => $family, 'rows' => array_values( $rows ), 'over' => in_array( $family, $known, true ), 'uses' => Digitalisimo_AI_Design_Uses::one( 'font', $family ) );
 	}
 
 	private static function plan_variants( array $input ) {
@@ -633,7 +631,7 @@ final class Digitalisimo_AI_Builder_Assets extends Digitalisimo_AI_Builder_Tool 
 				$new[] = $row;
 			}
 		}
-		return array( 'action' => 'update_font', 'id' => (int) $post->ID, 'family' => (string) $post->post_title, 'rows' => array_values( $rows ), 'new' => $new, 'gone' => array_values( array_diff_key( $had, $rows ) ), 'uses' => self::font_uses( $post->post_title ) );
+		return array( 'action' => 'update_font', 'id' => (int) $post->ID, 'family' => (string) $post->post_title, 'rows' => array_values( $rows ), 'new' => $new, 'gone' => array_values( array_diff_key( $had, $rows ) ), 'uses' => self::uses( $post ) );
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -705,7 +703,7 @@ final class Digitalisimo_AI_Builder_Assets extends Digitalisimo_AI_Builder_Tool 
 		}
 		self::refresh_lists( self::FONT );
 		self::update_entry( $change, array( 'pending' => 0, 'now' => self::hash( self::variants( $id ) ) ) );
-		return array( 'ok' => true, 'change_id' => $change ) + self::row( get_post( $id ) ) + array( 'nota' => 'Ya se puede elegir por su nombre en cualquier ajuste de tipografía; ' . ( self::font_in_kit( $plan['family'] ) ? 'el diseño general de tu sitio ya la pide por ese nombre: se ve desde ahora' : ( $plan['uses']['count'] ? 'ya ' . self::uses_words( $plan['uses'], 'la' ) . ': se ve ahí desde ahora' : 'todavía no la usa nadie' ) ) . '. Se puede deshacer con action undo y este change_id.' );
+		return array( 'ok' => true, 'change_id' => $change ) + self::row( get_post( $id ) ) + array( 'nota' => 'Ya se puede elegir por su nombre en cualquier ajuste de tipografía; ' . ( Digitalisimo_AI_Design_Uses::used( $plan['uses'] ) ? 'ya se pide por ese nombre: ' . Digitalisimo_AI_Design_Uses::words( $plan['uses'], 'la' ) . ', y se ve ahí desde ahora' : 'todavía no encontré quién la use' ) . '. Se puede deshacer con action undo y este change_id.' );
 	}
 
 	private static function apply_remove( array $plan ) {
@@ -860,7 +858,7 @@ final class Digitalisimo_AI_Builder_Assets extends Digitalisimo_AI_Builder_Tool 
 		if ( 'trash' === $post->post_status || (string) ( $entry['now'] ?? '' ) !== $now ) {
 			return $late;
 		}
-		return array( 'id' => (int) $post->ID, 'state' => $now, 'kit' => $font && self::font_in_kit( $post->post_title ), 'uses' => 'update_font' === $entry['kind'] ? null : ( $font ? self::font_uses( $post->post_title ) : self::icon_uses( self::config( $post->ID ) ) ) );
+		return array( 'id' => (int) $post->ID, 'state' => $now, 'uses' => 'update_font' === $entry['kind'] ? null : self::uses( $post ) );
 	}
 
 	protected static function apply_undo( array $plan ) {
@@ -907,9 +905,9 @@ final class Digitalisimo_AI_Builder_Assets extends Digitalisimo_AI_Builder_Tool 
 		}
 		if ( 'remove' === $plan['action'] ) {
 			$font = self::FONT === $plan['type'];
-			$used = $plan['uses']['count'] || $plan['kit'];
+			$used = Digitalisimo_AI_Design_Uses::used( $plan['uses'] );
 			return array(
-				'text' => 'Voy a quitar ' . ( $font ? 'la fuente' : 'el conjunto de íconos' ) . ' «' . self::clip( $plan['title'], 60 ) . '»: ' . ( $plan['kit'] ? 'es parte del diseño general de todo tu sitio y ' : '' ) . self::uses_words( $plan['uses'], $font ? 'la' : 'lo' ) . '.' . ( $used ? ( $font ? ' Ahí se verá otra letra.' : ' Ahí dejarán de verse esos íconos.' ) : '' ) . ' Se va a la papelera, con sus archivos.',
+				'text' => 'Voy a quitar ' . ( $font ? 'la fuente' : 'el conjunto de íconos' ) . ' «' . self::clip( $plan['title'], 60 ) . '»: ' . Digitalisimo_AI_Design_Uses::words( $plan['uses'], $font ? 'la' : 'lo' ) . '.' . ( $used ? ( $font ? ' Ahí se verá otra letra.' : ' Ahí dejarán de verse esos íconos.' ) : '' ) . ' Se va a la papelera, con sus archivos.',
 				'undo' => true,
 			) + ( $used ? array( 'ack' => true, 'ack_label' => 'Sí, quiero quitarlo aunque se use.' ) : array() );
 		}
@@ -917,12 +915,12 @@ final class Digitalisimo_AI_Builder_Assets extends Digitalisimo_AI_Builder_Tool 
 			return array( 'text' => 'Voy a agregar el conjunto de íconos «' . self::clip( $plan['title'], 60 ) . '» (' . $plan['icons']['count'] . ' íconos), del archivo «' . self::clip( $plan['file']['name'], 60 ) . '» de tu biblioteca. Se podrán elegir en cualquier pieza; no cambia nada de lo que ya está.', 'undo' => true );
 		}
 		if ( 'add_font' === $plan['action'] ) {
-			return array( 'text' => 'Voy a agregar la fuente «' . $plan['family'] . '» a tu sitio: ' . self::join( array_map( array( __CLASS__, 'variant_words' ), $plan['rows'] ) ) . '. ' . ( $plan['over'] ? 'Ojo: ya hay una fuente con ese nombre entre las que trae el constructor; se usará la tuya (' . ( $plan['kit'] ? 'la usa el diseño general de todo tu sitio y ' : '' ) . self::uses_words( $plan['uses'], 'la' ) . '). ' : ( $plan['kit'] || $plan['uses']['count'] ? 'Tu sitio ya la pide por ese nombre (' . ( $plan['kit'] ? 'en el diseño general y ' : '' ) . self::uses_words( $plan['uses'], 'la' ) . '): se verá ahí en cuanto digas que sí. ' : 'No cambia nada hasta que la elijas en alguna parte. ' ) ) . 'Usa sólo fuentes que tengas permiso de publicar.', 'undo' => true, 'details' => self::file_rows( $plan['rows'] ) );
+			return array( 'text' => 'Voy a agregar la fuente «' . $plan['family'] . '» a tu sitio: ' . self::join( array_map( array( __CLASS__, 'variant_words' ), $plan['rows'] ) ) . '. ' . ( $plan['over'] ? 'Ojo: ya hay una fuente con ese nombre entre las que trae el constructor; se usará la tuya (' . Digitalisimo_AI_Design_Uses::words( $plan['uses'], 'la' ) . '). ' : ( Digitalisimo_AI_Design_Uses::used( $plan['uses'] ) ? 'Tu sitio ya la pide por ese nombre (' . Digitalisimo_AI_Design_Uses::words( $plan['uses'], 'la' ) . '): se verá ahí en cuanto digas que sí. ' : 'No cambia nada hasta que la elijas en alguna parte. ' ) ) . 'Usa sólo fuentes que tengas permiso de publicar.', 'undo' => true, 'details' => self::file_rows( $plan['rows'] ) );
 		}
 		$gone  = array_map( array( __CLASS__, 'variant_words' ), $plan['gone'] );
 		$new   = array_map( array( __CLASS__, 'variant_words' ), $plan['new'] );
 		$parts = array_filter( array( $new ? 'pongo ' . self::join( $new ) : '', $gone ? 'quito ' . self::join( $gone ) : '' ) );
-		return array( 'text' => 'Voy a cambiar la fuente «' . self::clip( $plan['family'], 60 ) . '» (' . self::uses_words( $plan['uses'], 'la' ) . '): ' . self::join( $parts ) . '. Se nota donde ya se usa.', 'undo' => true, 'details' => self::file_rows( $plan['rows'] ) ) + ( $gone ? array( 'ack' => true, 'ack_label' => 'Sí, quiero quitar esos grosores.' ) : array() );
+		return array( 'text' => 'Voy a cambiar la fuente «' . self::clip( $plan['family'], 60 ) . '» (' . Digitalisimo_AI_Design_Uses::words( $plan['uses'], 'la' ) . '): ' . self::join( $parts ) . '. Se nota donde ya se usa.', 'undo' => true, 'details' => self::file_rows( $plan['rows'] ) ) + ( $gone ? array( 'ack' => true, 'ack_label' => 'Sí, quiero quitar esos grosores.' ) : array() );
 	}
 
 	protected static function undo_card( array $plan ) {
@@ -936,8 +934,8 @@ final class Digitalisimo_AI_Builder_Assets extends Digitalisimo_AI_Builder_Tool 
 			return array( 'text' => 'Voy a dejar ' . $what . ' como estaba antes de mi cambio.', 'undo' => false );
 		}
 		$uses = (array) $plan['uses'];
-		$used = $uses['count'] || $plan['kit'];
-		return array( 'text' => 'Voy a quitar ' . $what . ', que agregué' . ( $used ? '. Ojo: ' . ( $plan['kit'] ? 'ya es parte del diseño general de todo tu sitio y ' : 'ya ' ) . self::uses_words( $uses, $font ? 'la' : 'lo' ) . '.' . ( $font ? ' Ahí se verá otra letra' : ' Ahí dejarán de verse esos íconos' ) : '' ) . '. Se va a la papelera.', 'undo' => false ) + ( $used ? array( 'ack' => true, 'ack_label' => 'Sí, quiero quitarlo aunque se use.' ) : array() );
+		$used = $uses && Digitalisimo_AI_Design_Uses::used( $uses );
+		return array( 'text' => 'Voy a quitar ' . $what . ', que agregué' . ( $used ? '. Ojo: ' . 'ya ' . Digitalisimo_AI_Design_Uses::words( $uses, $font ? 'la' : 'lo' ) . '.' . ( $font ? ' Ahí se verá otra letra' : ' Ahí dejarán de verse esos íconos' ) : '' ) . '. Se va a la papelera.', 'undo' => false ) + ( $used ? array( 'ack' => true, 'ack_label' => 'Sí, quiero quitarlo aunque se use.' ) : array() );
 	}
 
 	/* ------------------------------------------------------------------ */

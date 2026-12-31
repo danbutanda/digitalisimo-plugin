@@ -201,12 +201,20 @@ if ( modes.includes( 'kit' ) ) {
 	expect( /--e-global-color-verde01:\s*#0A7A3B/i.test( seen.text ), 'y al deshacer, el de antes', seen.page.codigo );
 	await round( 'cambiar uno del sistema que nunca se guardó', DESIGN, { action: 'set', settings: { system_colors: [ { _id: 'primary', color: '#111111' } ] } }, { text: /además de las piezas que lo toman de fábrica/, done: ( n ) => /#111111/.test( kitOf( n ) ) } );
 	await round( 'agregar un color', DESIGN, { action: 'set', settings: { custom_colors: [ { title: 'Naranja', color: '#FF6600' } ] } }, { text: /se agrega el color «Naranja»/, done: ( n ) => /Naranja/.test( kitOf( n ) ) && /Verde marca/.test( kitOf( n ) ) } );
-	await round( 'quitar un color en uso (casilla)', DESIGN, { action: 'set', settings: { custom_colors: [ { _id: 'verde01', _remove: true } ] } }, { ack: true, text: /quedarán sin él/, done: ( n ) => ! /Verde marca/.test( kitOf( n ) ) } );
+	await round( 'quitar un color en uso (casilla)', DESIGN, { action: 'set', settings: { custom_colors: [ { _id: 'verde01', _remove: true } ] } }, { ack: true, text: /se quedaría sin él/, done: ( n ) => ! /Verde marca/.test( kitOf( n ) ) } );
 	// Los botones de todo el sitio siguen a ese color.
 	const follow = await answer( await ask( DESIGN, { action: 'set', settings: { __globals__: { button_background_color: 'globals/colors?id=verde01' } } } ) );
 	const kitcard = await ask( DESIGN, { action: 'set', settings: { custom_colors: [ { _id: 'verde01', _remove: true } ] } } );
-	expect( kitcard.tarjeta?.ack && /lo usa el diseño general de todo tu sitio \(/.test( kitcard.tarjeta.text ), 'un color que siguen los botones de todo el sitio: se dice, con casilla', said( kitcard ) );
+	expect( kitcard.tarjeta?.ack && /lo usan? (el diseño general de todo tu sitio \(|.*el diseño general)/.test( kitcard.tarjeta.text ), 'un color que siguen los botones de todo el sitio: se dice, con casilla', said( kitcard ) );
 	await answer( await ask( DESIGN, { action: 'undo', change_id: follow.resultado?.datos?.change_id || '' } ) );
+	// Nombrado a mano en un CSS, sin que nada lo «siga».
+	const byhand = await answer( await ask( DESIGN, { action: 'set', settings: { custom_colors: [ { title: 'Dorado', color: '#aa8800' } ] } } ) );
+	const gold = ( await mcp( 'digitalisimo-ia/builder-design', { action: 'get' } ) ).ok?.colores?.find( ( c ) => c.title === 'Dorado' )?._id;
+	const css1 = await answer( await ask( DESIGN, { action: 'set', settings: { custom_css: `.x{color:var(--e-global-color-${ gold })}` } } ) );
+	const goldcard = await ask( DESIGN, { action: 'set', settings: { custom_colors: [ { _id: gold, _remove: true } ] } } );
+	expect( goldcard.tarjeta?.ack && /el CSS de todo el sitio/.test( goldcard.tarjeta.text ), 'un color nombrado a mano en el CSS del sitio también cuenta', said( goldcard ) );
+	await answer( await ask( DESIGN, { action: 'undo', change_id: css1.resultado?.datos?.change_id || '' } ) );
+	await answer( await ask( DESIGN, { action: 'undo', change_id: byhand.resultado?.datos?.change_id || '' } ) );
 	await round( 'cambiar la letra de los textos, por pantalla', DESIGN, { action: 'set', settings: { system_typography: [ { _id: 'text', typography_font_family: 'Lato', typography_font_size_mobile: { size: 15, unit: 'px' } } ] } }, { text: /letra de .* a Lato/, done: ( n ) => /Lato/.test( kitOf( n ) ) } );
 	await round( 'botones, ancho y puntos de quiebre', DESIGN, { action: 'set', settings: { button_border_radius: { top: 8, right: 8, bottom: 8, left: 8, unit: 'px' }, container_width: { size: 1200, unit: 'px' }, viewport_mobile: 700 } }, { text: /Hasta qué ancho es celular/, done: ( n ) => /1200/.test( kitOf( n ) ) } );
 	await round( 'CSS de todo el sitio (casilla)', DESIGN, { action: 'set', settings: { custom_css: '.digi-x > a { color: red; background: url(https://otro.test/a.png) }' } }, { ack: true, text: /otro\.test/, done: ( n ) => /digi-x > a/.test( kitOf( n ) ), after: async () => {
@@ -263,7 +271,7 @@ if ( modes.includes( 'variables' ) ) {
 		const s1 = await state();
 		const vid = Object.keys( JSON.parse( s1.variables ).data )[ 0 ];
 		const ch = await probeOf( 'digitalisimo-manage-global-variable', { operations: [ { action: 'update', id: vid, label: 'marca', value: '#000000' } ] } );
-		expect( /«marca»: de #0A7A3B a #000000 \(no lo usa ninguna página\)/i.test( ch.asked.tarjeta?.text || '' ), 'la tarjeta dice cuántas páginas la usan', said( ch.asked ) );
+		expect( /«marca»: de #0A7A3B a #000000 \(no encontré ninguna página que lo use\)/i.test( ch.asked.tarjeta?.text || '' ), 'la tarjeta dice cuántas páginas la usan', said( ch.asked ) );
 		const back = await answer( await ask( DESIGN, { action: 'undo', change_id: ch.yes?.resultado?.datos?.change_id || '' } ) );
 		expect( back.resultado?.estado === 'ok' && same( JSON.parse( ( await state() ).variables ).data, JSON.parse( s1.variables ).data ), 'y se deshace', back.resultado );
 		const c1 = await probeOf( 'digitalisimo-manage-classes', { operations: [ { action: 'create', label: 'tarjeta', css: 'color: red; padding: 10px' } ] } );

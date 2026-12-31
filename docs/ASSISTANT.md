@@ -1837,9 +1837,14 @@ pedido, `estilo`, para que el texto fijo de cada petición no crezca:
   Toda escritura se prueba también con esa persona.
 - *Descartar en el editor es descartar*: si quien guarda es la dueña de lo pendiente, con el diseño, y el editor se lo estaba
   mostrando, lo que no quedó pasa al historial; antes seguía pendiente y la siguiente publicación lo revivía.
-- *Quién lo usa*: un color o una letra global también se busca en los ajustes de cada página, y lo que sigue el propio diseño general
-  (botones, títulos, enlaces) se dice aparte y pide casilla al quitarlo. Una variable se busca también en las clases y en los
-  estilos de fábrica, con las páginas de esas clases. La tarjeta de una variable dice el valor nuevo.
+- *Quién lo usa* lo cuenta una sola función, `Digitalisimo_AI_Design_Uses`: colores, tipografías, fuentes, íconos, variables, clases y
+  widgets globales se buscan en TODOS los lugares donde se pueden usar (piezas y su CSS, estilos propios del editor nuevo, piezas
+  HTML, ajustes y CSS de cada página, contenido de WordPress, CSS adicional del tema, código propio, diseño general y su CSS,
+  variables, clases y estilos de fábrica, también con su CSS en base64), por su referencia, por su `var(--…)` o por su nombre, y se
+  sigue la cadena letra → variable → clase → página. Un lugar nuevo se agrega ahí, una vez, para todo. La prueba es una tabla: cada
+  cosa por cada lugar, y en cada uno algo parecido que no debe contar (D16). Varias cosas se cuentan en una pasada (el resumen).
+  Nunca se afirma que nadie lo usa: «no encontré ninguna página que lo use»; y si se detuvo en el tope (`MAX`, filtro
+  `digitalisimo_ai_design_uses_max`), se dice. La tarjeta de una variable dice el valor nuevo.
 - *CSS que no parece CSS*: el nombre de una letra admite letras, números, espacios, comas, puntos y guiones; un texto que su control mete
   en una regla, y los selectores del diseño general, no llevan llaves, punto y coma, «<» ni barras invertidas.
 - *Conjuntos de íconos*: el CSS se lee entero, regla por regla (`css_problem()`), y sólo puede declarar su propia fuente y pintar clases con
@@ -1850,6 +1855,14 @@ pedido, `estilo`, para que el texto fijo de cada petición no crezca:
 - *La plantilla de un widget global es una sola pieza*: ahí sólo vale `configure`. Deshacer `save_global` no se lleva la plantilla si otra
   página ya la tiene puesta, aunque no la haya publicado.
 - Un cambio de código que se cortó a la mitad conserva su copia y se puede deshacer; la tarjeta lo dice.
+
+**Pendientes para la siguiente versión** (de la segunda revisión; ninguno pierde datos):
+
+- Nombres de fuentes con «&», apóstrofo, paréntesis, «+», «/» o acentos combinados (hindi): hoy se rechazan.
+- `page_title_selector` con «>»: lo admite `IN_CSS` y lo rechaza después el esquema (`Widget_Schema::value()`); tampoco pasan `:not()` ni
+  `[class*=…]`.
+- Mensajes más claros para un conjunto de IcoMoon con selector `i`, y para uno de Fontello con sufijo o sin nombre.
+- Sin probar: una red multisitio de verdad (se simula la falta de `unfiltered_html`), MySQL y las tarjetas en un navegador.
 
 **Queda fuera, y por qué**:
 

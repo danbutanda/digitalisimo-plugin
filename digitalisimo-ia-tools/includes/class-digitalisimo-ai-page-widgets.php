@@ -3326,7 +3326,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			}
 			if ( ! empty( $entry['global'] ) && ! is_wp_error( self::global_template( $entry['global'] ) ) ) {
 				// Sólo si ya nadie lo usa: cuenta lo publicado de esta misma página, y lo que alguien ya puso y no ha publicado.
-				if ( self::global_uses( $entry['global'], true )[0] ) {
+				if ( Digitalisimo_AI_Design_Uses::used( self::global_uses( $entry['global'], true ) ) ) {
 					$out['nota'] .= ' El widget global se queda: ya lo usa otra página, o ésta lo tiene publicado.';
 				} else {
 					wp_trash_post( (int) $entry['global'] );
@@ -3398,7 +3398,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			$text .= ' Queda guardado sin publicar: tus visitantes lo verán cuando lo publiques.';
 		}
 		if ( self::is_global( $post ) ) {
-			$text .= ' Es un widget global. ' . self::global_words( $post->ID ) . ( self::global_uses( $post->ID )[0] ? ': cambiará ahí también cuando lo publiques.' : '.' );
+			$text .= ' Es un widget global. ' . self::global_words( $post->ID ) . ( Digitalisimo_AI_Design_Uses::used( self::global_uses( $post->ID ) ) ? ': cambiará ahí también cuando lo publiques.' : '.' );
 		} elseif ( self::sitewide( $post ) ) {
 			$text .= ' Es parte de todo tu sitio: se verá en todas las páginas que lo usan.';
 		}

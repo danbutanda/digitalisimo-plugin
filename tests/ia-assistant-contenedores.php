@@ -191,16 +191,7 @@ class K_DB extends Fake_DB {
 	public $postmeta = 'wp_postmeta';
 	public function esc_like( $t ) { return $t; }
 	public function get_col( $q ) { return array(); }
-	public function get_results( $q ) {
-		$out = array();
-		$all = false !== strpos( $q[0], 'p.post_parent' ); // La que cuenta también los autoguardados pide todas las filas.
-		foreach ( $GLOBALS['posts'] as $p ) {
-			foreach ( preg_grep( '/^%.*%$/', is_array( $q[1][0] ?? null ) ? $q[1][0] : (array) $q[1] ) as $n ) {
-				if ( ( $all || 'revision' !== $p->post_type ) && 'trash' !== $p->post_status && false !== strpos( (string) ( $GLOBALS['meta'][ $p->ID ]['_elementor_data'] ?? '' ), trim( $n, '%' ) ) ) { $out[ $p->ID ] = (object) array( 'ID' => $p->ID, 'post_title' => $p->post_title, 'post_type' => $p->post_type, 'post_name' => $p->post_name ?? '', 'post_parent' => $p->post_parent ?? 0, 'post_status' => $p->post_status ); }
-			}
-		}
-		return array_values( $out );
-	}
+	public function get_results( $q ) { return (array) t_uses_rows( $this, $q ); }
 }
 $GLOBALS['wpdb'] = new K_DB();
 digi_pw_widget( 'digitalisimo-global', 'Global', $adv );

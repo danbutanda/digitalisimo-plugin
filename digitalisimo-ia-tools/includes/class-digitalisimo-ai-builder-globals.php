@@ -86,43 +86,15 @@ final class Digitalisimo_AI_Builder_Globals {
 		return $out;
 	}
 
-	/**
-	 * Quién usa ese estilo: las piezas lo llevan por su id, entre comillas. Una variable puede estar dentro de una clase o de un
-	 * estilo de fábrica, y entonces se nota en las páginas de esa clase aunque no la nombren.
-	 *
-	 * @return array{count:int,names:string[],by:string[]} `by`: las clases y etiquetas que la llevan.
-	 */
-	private static function uses( $id, $what = 'classes' ) {
-		if ( ! preg_match( '/^[A-Za-z0-9_-]{2,60}$/', (string) $id ) ) {
-			return array( 'count' => 0, 'names' => array(), 'by' => array() );
-		}
-		$needles = array( '"' . $id . '"' );
-		$by      = array();
-		if ( 'variables' === $what ) {
-			foreach ( array( 'classes' => 'la clase «%s»', 'tags' => 'el estilo de fábrica de «%s»' ) as $kind => $says ) {
-				foreach ( (array) ( self::state( $kind )['items'] ?? array() ) as $key => $item ) {
-					if ( false === strpos( (string) wp_json_encode( $item ), '"' . $id . '"' ) ) {
-						continue;
-					}
-					$by[] = sprintf( $says, Digitalisimo_AI_Assistant_Tools::clip( (string) ( 'classes' === $kind ? ( $item['label'] ?? $key ) : $key ), 40 ) );
-					if ( 'classes' === $kind ) {
-						$needles[] = '"' . $key . '"';
-					}
-				}
-			}
-		}
-		return Digitalisimo_AI_Builder_Design::uses_of( $needles ) + array( 'by' => $by );
+	/** Quién usa ese estilo (Digitalisimo_AI_Design_Uses): por su id y por su nombre. */
+	private static function uses( $what, $id, $label = '' ) {
+		return Digitalisimo_AI_Design_Uses::one( 'variables' === $what ? 'variable' : 'class', $id, array( 'label' => (string) $label ) );
 	}
 
-	/** «la usan la clase «boton» y dos páginas (…)» o «no lo usa ninguna página». */
-	private static function uses_words( array $uses ) {
-		if ( ! $uses['by'] ) {
-			return Digitalisimo_AI_Builder_Design::say_uses( $uses );
-		}
-		$by   = array_slice( $uses['by'], 0, 4 );
-		$more = count( $uses['by'] ) - count( $by );
-		$list = Digitalisimo_AI_Builder_Design::listed( array_merge( $by, $more > 0 ? array( $more . ' más' ) : array() ) );
-		return ( 1 === count( $uses['by'] ) ? 'lo lleva ' : 'lo llevan ' ) . $list . ', y ' . ( $uses['count'] ? 'así ' . Digitalisimo_AI_Builder_Design::say_uses( $uses ) : 'todavía no lo usa ninguna página' );
+	/** Cómo se llama hoy una variable o una clase. */
+	private static function label_now( $state, $id ) {
+		$all = isset( $state['raw'] ) ? (array) ( json_decode( (string) $state['raw'], true )['data'] ?? array() ) : (array) ( $state['items'] ?? array() );
+		return (string) ( $all[ $id ]['label'] ?? '' );
 	}
 
 	/** El valor de una variable, en corto: «#0a3b7a», «16px». */
@@ -150,7 +122,7 @@ final class Digitalisimo_AI_Builder_Globals {
 	/** ¿Se quita una clase que alguna página usa? Deshacerlo no la devolvería a esas páginas. */
 	private static function loses( $what, array $ops ) {
 		foreach ( 'classes' === $what ? $ops : array() as $op ) {
-			if ( 'delete' === $op[0] && self::uses( $op[1] )['count'] ) {
+			if ( 'delete' === $op[0] && self::uses( $what, $op[1], $op[2] )['count'] ) {
 				return true;
 			}
 		}
@@ -176,9 +148,9 @@ final class Digitalisimo_AI_Builder_Globals {
 			if ( 'tags' === $what ) {
 				continue;
 			}
-			$uses    = self::uses( $op[1], $what );
+			$uses    = self::uses( $what, $op[1], $op[2] );
 			$change  = 'variables' === $what && 'update' === $op[0] ? self::change_words( $op, $state ) : '';
-			$words[] = '«' . Digitalisimo_AI_Assistant_Tools::clip( $op[2], 40 ) . '»: ' . ( '' !== $change ? $change . ' (' . self::uses_words( $uses ) . ')' : self::uses_words( $uses ) );
+			$words[] = '«' . Digitalisimo_AI_Assistant_Tools::clip( $op[2], 40 ) . '»: ' . ( '' !== $change ? $change . ' (' . Digitalisimo_AI_Design_Uses::words( $uses ) . ')' : Digitalisimo_AI_Design_Uses::words( $uses ) );
 			if ( 'delete' === $op[0] && $uses['by'] ) {
 				$broken = true;
 			}
@@ -292,9 +264,9 @@ final class Digitalisimo_AI_Builder_Globals {
 		}
 		// Un estilo que se creó y alguna página ya usa: quitarlo la descompondría.
 		foreach ( array_diff( (array) $entry['ids'], array_map( 'strval', array_keys( (array) $entry['was']['items'] ) ) ) as $id ) {
-			$uses = 'tags' !== $entry['what'] ? self::uses( $id, $entry['what'] ) : array( 'count' => 0, 'by' => array() );
-			if ( $uses['count'] || $uses['by'] ) {
-				return new WP_Error( 'digitalisimo_ia_builder_design_in_use', 'Ese estilo se creó con ese cambio y ya se usa (' . self::uses_words( $uses ) . '): no lo quito para no descomponerlo.', array( 'status' => 409 ) );
+			$uses = 'tags' !== $entry['what'] ? self::uses( $entry['what'], $id, self::label_now( $now, $id ) ) : Digitalisimo_AI_Design_Uses::NONE;
+			if ( Digitalisimo_AI_Design_Uses::used( $uses ) ) {
+				return new WP_Error( 'digitalisimo_ia_builder_design_in_use', 'Ese estilo se creó con ese cambio y ya se usa (' . Digitalisimo_AI_Design_Uses::words( $uses ) . '): no lo quito para no descomponerlo.', array( 'status' => 409 ) );
 			}
 		}
 		return array( 'state' => self::hash( $now ) );

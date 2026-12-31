@@ -1,5 +1,6 @@
 <?php
 defined( 'ABSPATH' ) || exit;
+require_once __DIR__ . '/class-digitalisimo-ai-design-uses.php';
 
 /**
  * Widgets globales y versiones guardadas de una página, para `digitalisimo-ia/page-widgets` (Digitalisimo_AI_Page_Widgets):
@@ -31,40 +32,18 @@ trait Digitalisimo_AI_Page_More {
 	}
 
 	/**
-	 * En qué páginas está enlazado: [ cuántas, sus nombres ].
+	 * Dónde está enlazado (Digitalisimo_AI_Design_Uses): sus copias y los códigos cortos que lo pintan.
 	 *
 	 * @param bool $pending También donde alguien ya lo puso y todavía no lo publica (su autoguardado).
 	 * @param int  $but     Sin contar esta página.
 	 */
 	private static function global_uses( $id, $pending = false, $but = 0 ) {
-		$db = $GLOBALS['wpdb'] ?? null;
-		if ( ! is_object( $db ) || ! method_exists( $db, 'get_results' ) || ! method_exists( $db, 'esc_like' ) ) {
-			return array( 0, array() );
-		}
-		$id   = (int) $id;
-		$want = array_map( function ( $n ) use ( $db ) { return '%' . $db->esc_like( $n ) . '%'; }, array( '"templateID":' . $id . ',', '"templateID":' . $id . '}', '"templateID":"' . $id . '"' ) );
-		if ( $pending ) {
-			// Los autoguardados se cuentan por su página: se resuelve aquí, no en la consulta.
-			$rows = (array) $db->get_results( $db->prepare( "SELECT p.ID, p.post_title, p.post_type, p.post_name, p.post_parent, p.post_status FROM {$db->postmeta} m INNER JOIN {$db->posts} p ON p.ID = m.post_id WHERE m.meta_key = '_elementor_data' AND p.post_status NOT IN ( 'trash', 'auto-draft' ) AND ( m.meta_value LIKE %s OR m.meta_value LIKE %s OR m.meta_value LIKE %s ) ORDER BY p.ID DESC LIMIT 5000", $want ) ); // phpcs:ignore WordPress.DB
-			$out  = array();
-			foreach ( $rows as $row ) {
-				if ( 'revision' === (string) $row->post_type ) {
-					$row = false !== strpos( (string) $row->post_name, '-autosave' ) ? get_post( (int) $row->post_parent ) : null; // Una versión del historial no cuenta.
-				}
-				if ( $row && ! in_array( (string) $row->post_status, array( 'trash', 'auto-draft', 'inherit' ), true ) && (int) $row->ID !== (int) $but ) {
-					$out[ (int) $row->ID ] = '«' . self::clip( (string) $row->post_title, 50 ) . '»';
-				}
-			}
-			return array( count( $out ), array_slice( array_values( $out ), 0, 3 ) );
-		}
-		$rows = (array) $db->get_results( $db->prepare( "SELECT DISTINCT p.ID, p.post_title FROM {$db->postmeta} m INNER JOIN {$db->posts} p ON p.ID = m.post_id WHERE m.meta_key = '_elementor_data' AND p.post_type <> 'revision' AND p.post_status NOT IN ( 'trash', 'auto-draft', 'inherit' ) AND ( m.meta_value LIKE %s OR m.meta_value LIKE %s OR m.meta_value LIKE %s ) LIMIT 2000", $want ) ); // phpcs:ignore WordPress.DB
-		return array( count( $rows ), array_map( function ( $row ) { return '«' . self::clip( (string) $row->post_title, 50 ) . '»'; }, array_slice( $rows, 0, 3 ) ) );
+		return Digitalisimo_AI_Design_Uses::of( array( array( 'kind' => 'global', 'id' => (string) (int) $id ) ), array( 'pending' => $pending, 'but' => (int) $but ) )[0];
 	}
 
-	/** «Lo usan cinco páginas («Inicio», …)» o «No lo usa ninguna página». */
+	/** «Lo usan cinco páginas o plantillas («Inicio», …)» o «No encontré ninguna página que lo use». */
 	private static function global_words( $id ) {
-		list( $n, $names ) = self::global_uses( $id );
-		return $n ? 'Lo ' . ( 1 === $n ? 'usa ' : 'usan ' ) . self::count_words( $n, 'página o plantilla', 'páginas o plantillas' ) . ' (' . ( $n > count( $names ) ? implode( ', ', $names ) . '…' : self::join( $names ) ) . ')' : 'Todavía no lo usa ninguna página';
+		return self::ucfirst( Digitalisimo_AI_Design_Uses::words( self::global_uses( $id ) ) );
 	}
 
 	/** ¿Es la plantilla de un widget global? */
@@ -77,8 +56,9 @@ trait Digitalisimo_AI_Page_More {
 		if ( is_wp_error( self::global_template( $id ) ) ) {
 			return '';
 		}
-		list( $n, $names ) = self::global_uses( $id, true, $page );
-		return ' El widget global «' . self::clip( (string) get_the_title( $id ), 60 ) . '» ' . ( $n ? 'se queda: lo ' . ( 1 === $n ? 'usa ' : 'usan ' ) . self::count_words( $n, 'página o plantilla', 'páginas o plantillas' ) . ' (' . ( $n > count( $names ) ? implode( ', ', $names ) . '…' : self::join( $names ) ) . '), contando lo que está puesto sin publicar.' : ( in_array( (string) get_post_status( $page ), array( 'publish', 'private' ), true ) && self::global_uses( $id )[0] ? 'se queda: esta página todavía lo tiene publicado.' : 'se va a la papelera: no lo usa ninguna otra página.' ) );
+		$uses = self::global_uses( $id, true, $page );
+		$live = in_array( (string) get_post_status( $page ), array( 'publish', 'private' ), true ) && Digitalisimo_AI_Design_Uses::used( self::global_uses( $id ) );
+		return ' El widget global «' . self::clip( (string) get_the_title( $id ), 60 ) . '» ' . ( Digitalisimo_AI_Design_Uses::used( $uses ) ? 'se queda: ' . Digitalisimo_AI_Design_Uses::words( $uses ) . ', contando lo que está puesto sin publicar.' : ( $live ? 'se queda: esta página todavía lo tiene publicado.' : 'se va a la papelera: no encontré otra página que lo use.' ) );
 	}
 
 	/** Lo que lleva dentro una caja que se quita o se copia: una fila por pieza, y lo delicado por su nombre. @return array{0:array[],1:string} */
@@ -111,9 +91,11 @@ trait Digitalisimo_AI_Page_More {
 
 	private static function globals_list() {
 		$rows = array();
-		foreach ( get_posts( array( 'post_type' => 'elementor_library', 'post_status' => array( 'publish', 'draft', 'private' ), 'posts_per_page' => 100, 'orderby' => 'title', 'order' => 'ASC', 'meta_key' => '_elementor_template_type', 'meta_value' => 'widget' ) ) as $post ) { // phpcs:ignore WordPress.DB.SlowDBQuery
+		$all  = get_posts( array( 'post_type' => 'elementor_library', 'post_status' => array( 'publish', 'draft', 'private' ), 'posts_per_page' => 100, 'orderby' => 'title', 'order' => 'ASC', 'meta_key' => '_elementor_template_type', 'meta_value' => 'widget' ) ); // phpcs:ignore WordPress.DB.SlowDBQuery
+		$uses = Digitalisimo_AI_Design_Uses::of( array_map( function ( $post ) { return array( 'kind' => 'global', 'id' => (string) (int) $post->ID ); }, $all ) );
+		foreach ( $all as $n => $post ) {
 			$one    = self::global_template( $post->ID );
-			$rows[] = array( 'global_id' => (int) $post->ID, 'title' => self::clip( $post->post_title, 60 ), 'paginas' => self::global_uses( $post->ID )[0] ) + ( is_wp_error( $one ) ? array( 'aviso' => $one->get_error_message() ) : array( 'widget' => (string) Digitalisimo_AI_Assistant_Tools::marca_out( $one['node']['widgetType'] ), 'element_id' => (string) $one['node']['id'], 'dice' => self::clip( self::text_of( $one['node'] ), 60 ) ) ) + ( 'publish' === $post->post_status ? array() : array( 'publicado' => false ) );
+			$rows[] = array( 'global_id' => (int) $post->ID, 'title' => self::clip( $post->post_title, 60 ), 'paginas' => $uses[ $n ]['count'] ) + ( is_wp_error( $one ) ? array( 'aviso' => $one->get_error_message() ) : array( 'widget' => (string) Digitalisimo_AI_Assistant_Tools::marca_out( $one['node']['widgetType'] ), 'element_id' => (string) $one['node']['id'], 'dice' => self::clip( self::text_of( $one['node'] ), 60 ) ) ) + ( 'publish' === $post->post_status ? array() : array( 'publicado' => false ) );
 		}
 		return array( 'globales' => $rows, 'nota' => $rows ? 'Poner una copia: add con global_id y place. Cambiarlo en todas las páginas: configure con post_id = global_id y su element_id, y publicarlo.' : 'Este sitio no tiene widgets globales: una pieza se hace global con save_global.' );
 	}

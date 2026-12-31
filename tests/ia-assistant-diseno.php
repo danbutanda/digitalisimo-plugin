@@ -63,18 +63,7 @@ class D_DB extends Fake_DB {
 		if ( false === strpos( $q, 'LIKE' ) ) return parent::prepare( $q, ...$a );
 		return array( $q, 1 === count( $a ) && is_array( $a[0] ) ? $a[0] : $a );
 	}
-	public function get_results( $q ) {
-		if ( ! is_array( $q ) ) return array();
-		$needles = array_map( function ( $n ) { return trim( $n, '%' ); }, preg_grep( '/^%.*%$/s', $q[1] ) );
-		$out = array();
-		foreach ( $GLOBALS['posts'] as $p ) {
-			$raw = '';
-			foreach ( array( '_elementor_data', '_elementor_page_settings' ) as $k ) if ( in_array( $k, $q[1], true ) ) { $v = $GLOBALS['meta'][ $p->ID ][ $k ] ?? ''; $raw .= is_array( $v ) ? serialize( $v ) : $v; }
-			if ( 'trash' === $p->post_status || 'revision' === $p->post_type || in_array( $p->ID, $q[1], true ) ) continue;
-			foreach ( $needles as $n ) if ( false !== strpos( $raw, $n ) ) { $out[] = (object) array( 'ID' => $p->ID, 'post_title' => $p->post_title ); break; }
-		}
-		return $out;
-	}
+	public function get_results( $q ) { return (array) t_uses_rows( $this, $q ); }
 	public function get_col( $q ) { return array(); }
 }
 foreach ( $GLOBALS['users'] as $d_id => $d_who ) if ( in_array( 'manage_options', $d_who['caps'], true ) ) $GLOBALS['users'][ $d_id ]['caps'] = array_merge( $GLOBALS['users'][ $d_id ]['caps'], array( 'unfiltered_html', 'edit_theme_options' ) );
@@ -180,7 +169,7 @@ foreach ( array(
 	'un color, por su fila' => array( array( 'custom_colors' => array( array( '_id' => 'verde01', 'color' => '#0B5E2C' ) ) ), '/el color «Verde marca»: de #0A7A3B a #0B5E2C \(lo usan dos páginas o plantillas \(«Inicio» y «Contacto»\)\)/u', false ),
 	'uno del sistema que nunca se guardó' => array( array( 'system_colors' => array( array( '_id' => 'primary', 'color' => '#111111' ) ) ), '/«Principal»: de #6EC1E4 a #111111 .*de fábrica/u', false ),
 	'uno nuevo' => array( array( 'custom_colors' => array( array( 'title' => 'Naranja', 'color' => '#FF6600' ) ) ), '/se agrega el color «Naranja»/u', false ),
-	'quitar uno en uso' => array( array( 'custom_colors' => array( array( '_id' => 'verde01', '_remove' => true ) ) ), '/que quedarán sin él/u', true ),
+	'quitar uno en uso' => array( array( 'custom_colors' => array( array( '_id' => 'verde01', '_remove' => true ) ) ), '/ahí se quedaría sin él/u', true ),
 	'una letra' => array( array( 'system_typography' => array( array( '_id' => 'text', 'typography_font_family' => 'Lato' ) ) ), '/letra de Roboto a Lato/u', false ),
 	'botones por pantalla' => array( array( 'button_padding_mobile' => array( 'top' => 8, 'right' => 8, 'bottom' => 8, 'left' => 8 ), 'button_text_color' => null ), '/Relleno de Botones \(celular\).*Color de letra de Botones/u', false ),
 	'un color que sigue al global' => array( array( '__globals__' => array( 'button_text_color' => 'globals/colors?id=verde01' ) ), '/sigue al global «Verde marca»/u', false ),
@@ -421,7 +410,7 @@ $G    = 'Digitalisimo_AI_Builder_Globals';
 $tool = $G::wrap( array( 'execute_callback' => function ( $in ) use ( $KIT ) { $d = json_decode( $GLOBALS['meta'][ $KIT ]['_elementor_global_variables'], true ); $d['data']['e-gv-1']['value'] = $in['operations'][0]['value']; $d['watermark']++; $GLOBALS['meta'][ $KIT ]['_elementor_global_variables'] = json_encode( $d ); return array( 'status' => 'ok' ); } ), 'elementor/manage-global-variable' )['execute_callback'];
 $in   = array( 'operations' => array( array( 'action' => 'update', 'id' => 'e-gv-1', 'value' => '#222' ) ) );
 $card = $with( function () use ( $G, $in ) { return $G::card( array( 'text' => 'Voy a cambiar los estilos' ), 'elementor/manage-global-variable', $in ); } );
-check( false !== strpos( $card['text'], '«marca»: de #111 a #222 (no lo usa ninguna página)' ) && ! empty( $card['server_input']['digitalisimo_seal'] ) && true === $card['undo'], 'D13: la tarjeta de una variable dice el valor nuevo, quién la usa y va sellada: ' . t_json( $card ) );
+check( false !== strpos( $card['text'], '«marca»: de #111 a #222 (no encontré ninguna página que lo use)' ) && ! empty( $card['server_input']['digitalisimo_seal'] ) && true === $card['undo'], 'D13: la tarjeta de una variable dice el valor nuevo, quién la usa y va sellada: ' . t_json( $card ) );
 $bad  = $with( function () use ( $tool, $in ) { return $tool( $in + array( 'digitalisimo_seal' => 'otra' ) ); } );
 check( 412 === $stat( $bad ) && $vars === $GLOBALS['meta'][ $KIT ]['_elementor_global_variables'], 'D13: si cambiaron desde la tarjeta, no se escribe' );
 $r    = $with( function () use ( $tool, $in, $card ) { return $tool( $in + $card['server_input'] ); } );
@@ -590,11 +579,11 @@ $GLOBALS['d_kit']['custom_typography']['name'] = 'custom_typography';
 $GLOBALS['meta'][ $bare ]['_elementor_page_settings'] = array( '__globals__' => array( 'background_color' => 'globals/colors?id=marca01' ) );
 $memo = new ReflectionMethod( $D, 'controls' );
 $card = $with( function () use ( $D ) { return $D::card( array( 'action' => 'set', 'settings' => array( 'custom_colors' => array( array( '_id' => 'marca01', '_remove' => true ) ) ) ) ); } );
-check( ! empty( $card['ack'] ) && preg_match( '/lo usa el diseño general de todo tu sitio \(Color de letra de Botones\) y lo usa una página o plantilla \(«Sin ajustes»\), que quedarán sin él/u', $card['text'] ), 'D16: quitar un color que siguen los botones de todo el sitio: ' . t_json( $card ) );
+check( ! empty( $card['ack'] ) && preg_match( '/lo usan el diseño general de todo tu sitio \(Color de letra de Botones\) y una página o plantilla \(«Sin ajustes»\), y ahí se quedaría sin él/u', $card['text'] ), 'D16: quitar un color que siguen los botones de todo el sitio: ' . t_json( $card ) );
 $card = $with( function () use ( $D ) { return $D::card( array( 'action' => 'set', 'settings' => array( 'custom_colors' => array( array( '_id' => 'marca01', 'color' => '#ff0000' ) ) ) ) ); } );
-check( empty( $card['ack'] ) && false !== strpos( $card['text'], 'lo usa el diseño general de todo tu sitio' ), 'D16: y cambiarlo: ' . $card['text'] );
+check( empty( $card['ack'] ) && false !== strpos( $card['text'], 'el diseño general de todo tu sitio (' ), 'D16: y cambiarlo: ' . $card['text'] );
 $card = $with( function () use ( $D ) { return $D::card( array( 'action' => 'set', 'settings' => array( 'custom_colors' => array( array( '_id' => 'suelto1', '_remove' => true ) ) ) ) ); } );
-check( empty( $card['ack'] ) && false !== strpos( $card['text'], 'no lo usa ninguna página' ), 'D16: uno que de verdad no usa nadie: ' . $card['text'] );
+check( empty( $card['ack'] ) && false !== strpos( $card['text'], 'no encontré ninguna página que lo use' ), 'D16: uno que de verdad no usa nadie: ' . $card['text'] );
 $g = $with( function () use ( $run ) { return $run( 'digitalisimo-ia/builder-design', array( 'action' => 'get' ) ); } );
 check( 1 === ( array_column( $g['colores'], null, '_id' )['marca01']['en_el_diseno_general'] ?? 0 ), 'D16: el resumen también lo dice: ' . t_json( $g['colores'] ) );
 // Una variable dentro de una clase y de un estilo de fábrica: se nota en las páginas de esa clase.
@@ -604,7 +593,7 @@ $GLOBALS['d_classes'] = array( 'g-boton' => array( 'id' => 'g-boton', 'label' =>
 $GLOBALS['d_tags']    = array( 'h1' => array( 'props' => array( 'color' => array( 'value' => 'e-gv-1' ) ) ) );
 $GLOBALS['meta'][ $PAGE ]['_elementor_data'] = '[{"id":"a","settings":{"classes":{"value":["g-boton"]}}}]';
 $card = $with( function () use ( $G ) { return $G::card( array( 'text' => 'Voy a cambiar los estilos' ), 'elementor/manage-global-variable', array( 'operations' => array( array( 'action' => 'delete', 'id' => 'e-gv-1' ) ) ) ); } );
-check( false !== strpos( $card['text'], '«marca»: lo llevan la clase «boton» y el estilo de fábrica de «h1», y así lo usa una página o plantilla («Contacto»)' ) && false !== strpos( $card['final'] ?? '', 'sin ese valor' ), 'D16: una variable que está en una clase: ' . t_json( $card ) );
+check( false !== strpos( $card['text'], '«marca»: lo usan la clase «boton», el estilo de fábrica de «h1» y una página o plantilla («Contacto»)' ) && false !== strpos( $card['final'] ?? '', 'sin ese valor' ), 'D16: una variable que está en una clase: ' . t_json( $card ) );
 $GLOBALS['meta'][ $PAGE ]['_elementor_data'] = '[]';
 $late = new WP_Error( 'late', 'late', array( 'status' => 409 ) );
 $part = new ReflectionMethod( $G, 'part' );
@@ -613,6 +602,131 @@ $stt  = new ReflectionMethod( $G, 'state' );
 if ( PHP_VERSION_ID < 80100 ) foreach ( array( $part, $hash, $stt ) as $m ) $m->setAccessible( true );
 $z = $with( function () use ( $G, $late, $KIT, $part, $hash, $stt ) { return $G::undo_check( array( 'what' => 'variables', 'id_kit' => $KIT, 'ids' => array( 'e-gv-1' ), 'was' => array( 'items' => array() ), 'now' => $hash->invoke( null, $part->invoke( null, 'variables', $stt->invoke( null, 'variables' ), array(), array( 'e-gv-1' ) ) ) ), $late ); } );
 check( 409 === $stat( $z ) && false !== strpos( $msg( $z ), 'la clase «boton»' ), 'D16: deshacer su creación, si una clase ya la lleva, se niega: ' . $msg( $z ) );
+
+// La tabla: cada cosa que se puede quitar × cada lugar donde se puede usar. Una sola función (Digitalisimo_AI_Design_Uses).
+$U    = 'Digitalisimo_AI_Design_Uses';
+$keep_all = array( $GLOBALS['posts'], $GLOBALS['meta'], $GLOBALS['d_classes'], $GLOBALS['d_tags'] );
+$what = array(
+	'un color global'        => array( array( 'kind' => 'color', 'id' => 'dorado1' ), array( 'ref' => 'globals/colors?id=dorado1', 'css' => 'color:var(--e-global-color-dorado1)' ), array( 'ref' => 'globals/colors?id=dorado12', 'css' => 'color:var(--e-global-color-dorado1-b)' ) ),
+	'una tipografía global'  => array( array( 'kind' => 'typography', 'id' => 'letra7' ), array( 'ref' => 'globals/typography?id=letra7', 'css' => 'font-family:var( --e-global-typography-letra7-font-family )' ), array( 'ref' => 'globals/typography?id=letra77', 'css' => 'font-family:var(--e-global-typography-letra77-font-family)' ) ),
+	'una fuente'             => array( array( 'kind' => 'font', 'id' => 'Ñandú Sans' ), array( 'family' => 'Ñandú Sans', 'css' => "font-family:'Ñandú Sans',serif", 'list' => 'Arial, "Ñandú Sans", sans-serif' ), array( 'family' => 'Ñandú Sans Condensada', 'css' => 'font-family:"Ñandú Sans Condensada"', 'list' => 'Arial, serif', 'title' => 'Ñandú Sans' ) ),
+	'una variable'           => array( array( 'kind' => 'variable', 'id' => 'e-gv-77', 'label' => 'rojo' ), array( 'atomic' => 'e-gv-77', 'css' => 'color:var(--rojo)' ), array( 'atomic' => 'e-gv-777', 'css' => 'color:var(--rojo-oscuro)' ) ),
+	'una clase'              => array( array( 'kind' => 'class', 'id' => 'g-77', 'label' => 'aviso' ), array( 'atomic' => 'g-77', 'html' => '<p class="caja aviso">x</p>' ), array( 'atomic' => 'g-777', 'html' => '<p class="avisos">aviso</p>' ) ),
+	'un conjunto de íconos'  => array( array( 'kind' => 'icons', 'id' => 'ferreteria', 'prefix' => 'ferre-' ), array( 'icon' => array( 'value' => 'ferre-llave', 'library' => 'ferreteria' ), 'html' => '<i class="ferre-llave"></i>' ), array( 'icon' => array( 'value' => 'fas fa-x', 'library' => 'ferreteria2' ), 'html' => '<i class="ferreteria">ferre-llave</i>' ) ),
+	'un widget global'       => array( array( 'kind' => 'global', 'id' => '4321' ), array( 'copy' => 4321, 'html' => '[elementor-template id="4321"]' ), array( 'copy' => 43210, 'html' => '[elementor-template id="43210"] 4321' ) ),
+);
+$raw64 = function ( $css ) { return array( 'variants' => array( array( 'props' => array(), 'custom_css' => array( 'raw' => base64_encode( $css ) ) ) ) ); };
+$put   = function ( $where, array $s ) use ( $KIT, $raw64 ) {
+	$css   = isset( $s['css'] ) ? '.x{' . $s['css'] . '}' : null;
+	$html  = $s['html'] ?? ( $css ? "<style>$css</style>" : null );
+	$page  = function ( array $node, array $set = null, $type = 'page', $content = '' ) { $id = wp_insert_post( array( 'post_type' => $type, 'post_status' => 'publish', 'post_title' => 'Lugar', 'post_content' => $content ) ); $GLOBALS['posts'][ $id ]->post_content = $content; if ( $node ) $GLOBALS['meta'][ $id ]['_elementor_data'] = wp_json_encode( array( array( 'id' => 'c', 'elType' => 'container', 'elements' => array( $node ) ) ) ); if ( null !== $set ) $GLOBALS['meta'][ $id ]['_elementor_page_settings'] = $set; return $id; };
+	$sets  = function ( array $s ) { return isset( $s['ref'] ) ? array( '__globals__' => array( 'title_color' => $s['ref'] ) ) : ( isset( $s['family'] ) ? array( 'typography_font_family' => $s['family'] ) : null ); };
+	$title = isset( $s['title'] ) ? array( 'title' => $s['title'], 'text' => $s['title'] . ' es una letra' ) : array( 'title' => 'x' );
+	switch ( $where ) {
+		case 'una pieza':
+			if ( isset( $s['copy'] ) ) return $page( array( 'id' => 'g', 'elType' => 'widget', 'widgetType' => 'global', 'templateID' => $s['copy'], 'settings' => array() ) ) ? true : false;
+			$set = isset( $s['icon'] ) ? array( 'selected_icon' => $s['icon'] ) : $sets( $s );
+			return null === $set ? false : (bool) $page( array( 'id' => 'h', 'settings' => $set + $title ) );
+		case 'el estilo propio de una pieza del editor nuevo':
+			$value = isset( $s['atomic'] ) ? array( '$$type' => 'x', 'value' => $s['atomic'] ) : ( isset( $s['family'] ) ? array( '$$type' => 'font-family', 'value' => "'" . $s['family'] . "'" ) : null );
+			return $value ? (bool) $page( array( 'id' => 'h', 'settings' => $title, 'styles' => array( 'e-1' => array( 'variants' => array( array( 'props' => array( 'font-family' => $value ) ) ) ) ) ) ) : false;
+		case '… en una lista de letras':
+			return isset( $s['list'] ) ? (bool) $page( array( 'id' => 'h', 'settings' => $title, 'styles' => array( 'e-1' => array( 'variants' => array( array( 'props' => array( 'font-family' => array( '$$type' => 'string', 'value' => $s['list'] ) ) ) ) ) ) ) ) : false;
+		case '… en su CSS, en base64':
+			return $css ? (bool) $page( array( 'id' => 'h', 'settings' => $title, 'styles' => array( 'e-1' => $raw64( $s['css'] ) ) ) ) : false;
+		case 'el CSS de una pieza':
+			return $css ? (bool) $page( array( 'id' => 'h', 'settings' => array( 'custom_css' => $css ) + $title ) ) : false;
+		case 'una pieza HTML':
+			return $html ? (bool) $page( array( 'id' => 'h', 'widgetType' => 'html', 'settings' => array( 'html' => $html ) ) ) : false;
+		case 'los ajustes de una página':
+			return $sets( $s ) ? (bool) $page( array(), $sets( $s ) ) : false;
+		case 'el CSS de una página':
+			return $css ? (bool) $page( array(), array( 'custom_css' => $css ) ) : false;
+		case 'el contenido de una entrada':
+			return $html ? (bool) $page( array(), null, 'post', $html ) : false;
+		case 'el CSS adicional del tema':
+			return $css ? (bool) $page( array(), null, 'custom_css', $css ) : false;
+		case 'un código propio':
+			if ( ! $html ) return false;
+			$GLOBALS['meta'][ $page( array(), null, 'elementor_snippet' ) ]['_elementor_code'] = $html;
+			return true;
+		case 'el diseño general':
+			if ( ! $sets( $s ) ) return false;
+			$GLOBALS['meta'][ $KIT ]['_elementor_page_settings'] = $sets( $s );
+			return true;
+		case 'el CSS de todo el sitio':
+			if ( ! $css ) return false;
+			$GLOBALS['meta'][ $KIT ]['_elementor_page_settings'] = array( 'custom_css' => $css );
+			return true;
+		case 'una variable':
+			if ( ! isset( $s['family'] ) ) return false;
+			$GLOBALS['meta'][ $KIT ]['_elementor_global_variables'] = wp_json_encode( array( 'data' => array( 'e-gv-9' => array( 'type' => 'global-font-variable', 'label' => 'cuerpo', 'value' => $s['family'] ) ) ) );
+			return true;
+		case 'una clase':
+		case 'un estilo de fábrica':
+			$body = isset( $s['atomic'] ) && 0 === strpos( $s['atomic'], 'e-gv' ) ? array( 'variants' => array( array( 'props' => array( 'color' => array( 'value' => $s['atomic'] ) ) ) ) ) : ( isset( $s['family'] ) ? array( 'variants' => array( array( 'props' => array( 'font-family' => array( 'value' => "'" . $s['family'] . "'" ) ) ) ) ) : null );
+			if ( ! $body ) return false;
+			$GLOBALS[ 'una clase' === $where ? 'd_classes' : 'd_tags' ] = 'una clase' === $where ? array( 'g-9' => array( 'id' => 'g-9', 'label' => 'otra' ) + $body ) : array( 'h2' => $body );
+			return true;
+		case 'el CSS de una clase, en base64':
+			if ( ! $css ) return false;
+			$GLOBALS['d_classes'] = array( 'g-9' => array( 'id' => 'g-9', 'label' => 'otra' ) + $raw64( $s['css'] ) );
+			return true;
+	}
+	return false;
+};
+$places = array( 'una pieza', 'el estilo propio de una pieza del editor nuevo', '… en una lista de letras', '… en su CSS, en base64', 'el CSS de una pieza', 'una pieza HTML', 'los ajustes de una página', 'el CSS de una página', 'el contenido de una entrada', 'el CSS adicional del tema', 'un código propio', 'el diseño general', 'el CSS de todo el sitio', 'una variable', 'una clase', 'un estilo de fábrica', 'el CSS de una clase, en base64' );
+$clear  = function () use ( $KIT, $keep_all ) {
+	$GLOBALS['posts'] = array( $KIT => $keep_all[0][ $KIT ] );
+	$GLOBALS['meta']  = array( $KIT => array( '_elementor_page_settings' => array(), '_elementor_global_variables' => '' ) );
+	$GLOBALS['d_classes'] = array();
+	$GLOBALS['d_tags']    = array();
+};
+$cells = 0;
+foreach ( $what as $name => $case ) {
+	$used_in = 0;
+	foreach ( $places as $where ) {
+		$clear();
+		if ( ! $put( $where, $case[1] ) ) continue; // Ahí no se puede poner esa cosa.
+		$all  = $U::of( array( 'x' => array( 'kind' => 'color', 'id' => 'nada' ), 'y' => $case[0] ) );
+		++$cells;
+		++$used_in;
+		check( $U::used( $all['y'] ) && ! $U::used( $all['x'] ), "D16: $name en $where: se cuenta: " . t_json( $all ) );
+		$clear();
+		$put( $where, $case[2] );
+		$no = $U::of( array( $case[0] ) )[0];
+		check( ! $U::used( $no ), "D16: $name: algo parecido en $where no cuenta: " . t_json( $no ) );
+	}
+	check( $used_in >= 2, "D16: $name tiene sus lugares" );
+}
+check( $cells >= 45, "D16: la tabla está completa ($cells casillas)" );
+// Una letra dentro de una variable, la variable dentro de una clase, y la clase en una página: se sigue la cadena.
+$clear();
+$GLOBALS['meta'][ $KIT ]['_elementor_global_variables'] = wp_json_encode( array( 'data' => array( 'e-gv-9' => array( 'type' => 'global-font-variable', 'label' => 'cuerpo', 'value' => 'Fina' ) ) ) );
+$GLOBALS['d_classes'] = array( 'g-9' => array( 'id' => 'g-9', 'label' => 'otra' ) + $raw64( 'font-family: var(--cuerpo)' ) );
+$put( 'una pieza HTML', array( 'html' => '<p class="otra">x</p>' ) );
+$chain = $U::one( 'font', 'Fina' );
+check( array( 'la variable «cuerpo»', 'la clase «otra»' ) === $chain['by'] && 1 === $chain['count'], 'D16: la cadena letra → variable → clase → página: ' . t_json( $chain ) );
+// El tope: se deja de contar, y se dice.
+$clear();
+for ( $i = 0; $i < 130; $i++ ) $put( 'una pieza', array( 'ref' => 'globals/colors?id=dorado1' ) );
+check( 130 === $U::one( 'color', 'dorado1' )['count'], 'D16: de tanda en tanda se cuentan todas' );
+$top = function () { return 100; };
+add_filter( 'digitalisimo_ai_design_uses_max', $top );
+$cut = $U::one( 'color', 'dorado1' );
+$nil = $U::words( array( 'capped' => 100 ) + $U::NONE );
+$GLOBALS['hooks']['digitalisimo_ai_design_uses_max'] = array();
+check( 100 === $cut['capped'] && false !== strpos( $U::words( $cut ), 'dejé de contar en 100: puede haber más' ) && false !== strpos( $nil, 'no encontré ninguna página que lo use (dejé de contar' ), 'D16: si se detuvo, lo dice: ' . $U::words( $cut ) . ' · ' . $nil );
+// El resumen cuenta todos los colores en una pasada.
+$clear();
+for ( $i = 0; $i < 3; $i++ ) $put( 'una pieza', array( 'ref' => 'globals/colors?id=dorado1' ) );
+$many = array();
+for ( $i = 0; $i < 60; $i++ ) $many[] = array( 'kind' => 'color', 'id' => 0 === $i ? 'dorado1' : 'c' . $i );
+$GLOBALS['t_uses_queries'] = 0;
+$all = $U::of( $many );
+check( 3 === $all[0]['count'] && ! $U::used( $all[5] ) && $GLOBALS['t_uses_queries'] <= 2, 'D16: sesenta colores, dos consultas: ' . $GLOBALS['t_uses_queries'] );
+list( $GLOBALS['posts'], $GLOBALS['meta'], $GLOBALS['d_classes'], $GLOBALS['d_tags'] ) = $keep_all;
+foreach ( glob( $root . '*.php' ) as $f ) check( ! preg_match( '/no l[oa] usa (ninguna|nadie)/u', (string) preg_replace( '#^\s*(\*|//).*$#m', '', file_get_contents( $f ) ) ) || false !== strpos( $f, 'design-uses' ), 'D16: ninguna tarjeta afirma que nadie lo usa: ' . basename( $f ) );
 
 /* ---------------- D17 ---------------- */
 $GLOBALS['d_kit']['page_title_selector']         = $c( 'page_title_selector', 'text', 'settings-layout' );

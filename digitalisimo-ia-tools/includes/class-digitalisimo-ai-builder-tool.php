@@ -2,6 +2,7 @@
 defined( 'ABSPATH' ) || exit;
 require_once __DIR__ . '/class-digitalisimo-ai-sealed-tool.php';
 require_once __DIR__ . '/class-digitalisimo-ai-widget-schema.php';
+require_once __DIR__ . '/class-digitalisimo-ai-design-uses.php';
 
 /**
  * Lo común de las herramientas de diseño general del constructor (docs/ASSISTANT.md, «El diseño general»):
@@ -12,7 +13,7 @@ require_once __DIR__ . '/class-digitalisimo-ai-widget-schema.php';
  * - keys(): lo que una acción no conoce se rechaza en código diciendo lo que vale.
  * - permission(): por el MCP, WordPress cambia una negativa con motivo por un «sin permiso» a secas; ahí el permiso sólo dice
  *   quién puede, y lo que no vale lo dice execute().
- * - uses(): en cuántas páginas y plantillas se usa algo (un color, una clase, una fuente, un widget global), con nombres.
+ * - Quién usa algo (un color, una clase, una fuente, un widget global) lo dice sólo Digitalisimo_AI_Design_Uses.
  * - Código: de dónde trae cosas (hosts()), y la frase y la casilla de todo lo que lo pone o lo regresa (code_final()).
  */
 abstract class Digitalisimo_AI_Builder_Tool extends Digitalisimo_AI_Sealed_Tool {
@@ -111,39 +112,6 @@ abstract class Digitalisimo_AI_Builder_Tool extends Digitalisimo_AI_Sealed_Tool 
 
 	protected static function no_builder() {
 		return self::error( 'no_builder', 'El constructor de páginas no está activo en este sitio.', 503 );
-	}
-
-	/* ------------------------------------------------------------------ */
-	/* Quién lo usa.                                                        */
-	/* ------------------------------------------------------------------ */
-
-	/**
-	 * Las páginas, entradas y plantillas cuyo diseño guardado lleva alguno de esos textos (como están en su JSON), sin
-	 * revisiones ni papelera. El diseño general (el kit) no es una página: lo que usa él se dice aparte.
-	 *
-	 * @param string[]        $needles
-	 * @param string|string[] $meta
-	 * @return array{count:int,names:string[]}
-	 */
-	protected static function uses( array $needles, $meta = '_elementor_data' ) {
-		$metas   = (array) $meta;
-		$db      = $GLOBALS['wpdb'] ?? null;
-		$needles = array_values( array_filter( array_unique( array_map( 'strval', $needles ) ), 'strlen' ) );
-		if ( ! $needles || ! is_object( $db ) || ! method_exists( $db, 'get_results' ) || ! method_exists( $db, 'esc_like' ) ) {
-			return array( 'count' => 0, 'names' => array() );
-		}
-		$likes = array_map( function ( $n ) use ( $db ) { return '%' . $db->esc_like( $n ) . '%'; }, $needles );
-		$rows  = (array) $db->get_results( $db->prepare( "SELECT DISTINCT p.ID, p.post_title FROM {$db->postmeta} m INNER JOIN {$db->posts} p ON p.ID = m.post_id WHERE m.meta_key IN ( " . implode( ', ', array_fill( 0, count( $metas ), '%s' ) ) . " ) AND p.ID <> %d AND p.post_type <> 'revision' AND p.post_status NOT IN ( 'trash', 'auto-draft', 'inherit' ) AND ( " . implode( ' OR ', array_fill( 0, count( $likes ), 'm.meta_value LIKE %s' ) ) . ' ) ORDER BY p.post_modified DESC LIMIT 2000', array_merge( $metas, array( self::kit_id() ), $likes ) ) ); // phpcs:ignore WordPress.DB
-		return array( 'count' => count( $rows ), 'names' => array_map( function ( $row ) { return '' !== trim( (string) $row->post_title ) ? self::clip( $row->post_title, 50 ) : 'sin título'; }, array_slice( $rows, 0, 3 ) ) );
-	}
-
-	/** «lo usan cinco páginas («Inicio», «Contacto», «Blog»…)» o «no lo usa ninguna página». */
-	protected static function uses_words( array $uses, $it = 'lo' ) {
-		if ( ! $uses['count'] ) {
-			return 'no ' . $it . ' usa ninguna página';
-		}
-		$names = array_map( function ( $n ) { return '«' . $n . '»'; }, $uses['names'] );
-		return $it . ( 1 === $uses['count'] ? ' usa ' : ' usan ' ) . self::count_words( $uses['count'], 'página o plantilla', 'páginas o plantillas' ) . ' (' . ( $uses['count'] > count( $names ) ? implode( ', ', $names ) . '…' : self::join( $names ) ) . ')';
 	}
 
 	/* ------------------------------------------------------------------ */

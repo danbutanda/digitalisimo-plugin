@@ -1,0 +1,376 @@
+<?php
+defined( 'ABSPATH' ) || exit;
+require_once __DIR__ . '/class-digitalisimo-ai-change-tool.php';
+
+/**
+ * Quién usa algo del diseño: la ÚNICA cuenta de usos de las tarjetas (docs/ASSISTANT.md, «El diseño general»). Un color o una
+ * tipografía global, una fuente subida, un conjunto de íconos, una variable, una clase o un widget global se buscan en todos los
+ * lugares donde se pueden usar, y cada lugar vale para todos: agregar uno aquí lo agrega para todo lo que se puede quitar.
+ *
+ * - Piezas (`_elementor_data`), ajustes de cada página (`_elementor_page_settings`), código propio (`_elementor_code`) y el
+ *   contenido de WordPress, que trae también el CSS adicional del tema.
+ * - El diseño general (el kit): lo que sigue a un global, sus letras y su CSS. No es una página: se dice aparte.
+ * - Variables, clases y estilos de fábrica del editor nuevo. Lo que está dentro de una variable o de una clase se usa también donde
+ *   se usa ella: se sigue la cadena. Su CSS propio va en base64 y se lee descifrado.
+ *
+ * La consulta sólo aparta candidatos; lo que cuenta lo decide PHP sobre el texto ya descifrado. Varias cosas se cuentan en una sola
+ * pasada. Al llegar al tope se deja de contar, y se dice. Nunca se afirma que nadie lo usa: se dice que no se encontró.
+ */
+final class Digitalisimo_AI_Design_Uses {
+	const METAS = array( '_elementor_data', '_elementor_page_settings', '_elementor_code' );
+	/** Hasta aquí se revisan filas de cada fuente, y de cuántas en cuántas (una página grande pesa mucho). */
+	const MAX   = 4000;
+	const BATCH = 60;
+	const NONE  = array( 'count' => 0, 'names' => array(), 'by' => array(), 'kit' => array(), 'capped' => 0 );
+	const REPO  = 'Elementor\\Modules\\GlobalClasses\\Global_Classes_Repository';
+	const TAGS  = 'Elementor\\Modules\\DefaultStyles\\Default_Styles_Repository';
+
+	/** Una sola cosa: `color`, `typography`, `font`, `icons`, `variable`, `class` o `global`. */
+	public static function one( $kind, $id, array $more = array() ) {
+		return self::of( array( array( 'kind' => $kind, 'id' => (string) $id ) + $more ) )[0];
+	}
+
+	/**
+	 * @param array[] $things Cada una con `kind`, `id` (el nombre, en una fuente o un conjunto) y, si va, `label` (una variable o una
+	 *                        clase) o `prefix` (íconos).
+	 * @param array   $opt    `pending`: también lo que alguien puso y no ha publicado (los autoguardados, por su página). `but`: sin
+	 *                        contar esa página.
+	 * @return array[] Con las mismas claves: `count` y `names` (páginas y plantillas), `by` (clases, variables, códigos… en llano),
+	 *                 `kit` (los ajustes del diseño general) y `capped` (0, o en cuántas se dejó de contar).
+	 */
+	public static function of( array $things, array $opt = array() ) {
+		$out  = array_fill_keys( array_keys( $things ), self::NONE );
+		$find = array_map( array( __CLASS__, 'signs' ), $things );
+		$kit  = self::kit_id();
+		self::in_new_editor( $things, $find, $out, $kit );
+		foreach ( self::kit_texts( $kit ) as $row ) {
+			foreach ( self::hits( $row[1], $find ) as $key ) {
+				$out[ $key ]['kit'][] = $row[0];
+			}
+		}
+		$seen = array();
+		foreach ( array( 'metas', 'posts' ) as $source ) {
+			$capped = self::scan(
+				$source,
+				$find,
+				$kit,
+				! empty( $opt['pending'] ),
+				function ( $row, array $keys ) use ( &$out, &$seen, $opt ) {
+					$type = (string) $row->post_type;
+					if ( 'revision' === $type ) {
+						$row = false !== strpos( (string) $row->post_name, '-autosave' ) ? get_post( (int) $row->post_parent ) : null; // Una versión del historial no cuenta.
+						if ( ! $row || in_array( (string) $row->post_status, array( 'trash', 'auto-draft', 'inherit' ), true ) ) {
+							return;
+						}
+					}
+					$id = (int) $row->ID;
+					if ( $id === (int) ( $opt['but'] ?? 0 ) ) {
+						return;
+					}
+					$title = '' !== trim( (string) $row->post_title ) ? self::clip( (string) $row->post_title, 50 ) : 'sin título';
+					foreach ( $keys as $key ) {
+						if ( isset( $seen[ $key ][ $id ] ) ) {
+							continue;
+						}
+						$seen[ $key ][ $id ] = true;
+						if ( 'elementor_snippet' === $type || 'custom_css' === $type ) {
+							$out[ $key ]['by'][] = 'custom_css' === $type ? 'el CSS adicional de tu tema' : 'el código propio «' . $title . '»';
+							continue;
+						}
+						++$out[ $key ]['count'];
+						if ( count( $out[ $key ]['names'] ) < 3 ) {
+							$out[ $key ]['names'][] = $title;
+						}
+					}
+				}
+			);
+			foreach ( $capped ? array_keys( $out ) : array() as $key ) {
+				$out[ $key ]['capped'] = $capped;
+			}
+		}
+		return $out;
+	}
+
+	/** ¿Lo usa algo? */
+	public static function used( array $uses ) {
+		return $uses['count'] || $uses['by'] || $uses['kit'];
+	}
+
+	/** «lo usan el diseño general de todo tu sitio (Fondo de Botones), la clase «boton» y dos páginas o plantillas («Inicio» y «Blog»)». */
+	public static function words( array $uses, $it = 'lo' ) {
+		$cap = $uses['capped'] ? ' (dejé de contar en ' . number_format( $uses['capped'] ) . ': puede haber más)' : '';
+		if ( ! self::used( $uses ) ) {
+			return 'no encontré ninguna página que ' . $it . ' use' . $cap;
+		}
+		$parts = array();
+		if ( $uses['kit'] ) {
+			$keys    = array_values( array_unique( $uses['kit'] ) );
+			$names   = array_slice( $keys, 0, 4 );
+			$names   = class_exists( 'Digitalisimo_AI_Builder_Design' ) ? Digitalisimo_AI_Builder_Design::kit_labels( $names ) : $names;
+			$parts[] = 'el diseño general de todo tu sitio (' . self::join( array_merge( $names, count( $keys ) > 4 ? array( ( count( $keys ) - 4 ) . ' ajustes más' ) : array() ) ) . ')';
+		}
+		$parts = array_merge( $parts, array_slice( $uses['by'], 0, 5 ), count( $uses['by'] ) > 5 ? array( ( count( $uses['by'] ) - 5 ) . ' estilos o códigos más' ) : array() );
+		if ( $uses['count'] ) {
+			$names   = array_map( function ( $n ) { return '«' . $n . '»'; }, $uses['names'] );
+			$parts[] = Digitalisimo_AI_Change_Tool::count_words( $uses['count'], 'página o plantilla', 'páginas o plantillas' ) . ' (' . ( $uses['count'] > count( $names ) ? implode( ', ', $names ) . '…' : self::join( $names ) ) . ')';
+		}
+		return $it . ( 1 === count( $parts ) && $uses['count'] < 2 ? ' usa ' : ' usan ' ) . self::join( $parts ) . $cap;
+	}
+
+	/* ------------------------------------------------------------------ */
+	/* Cómo se reconoce cada cosa.                                          */
+	/* ------------------------------------------------------------------ */
+
+	/** Las señas de una cosa: `tokens` (referencias exactas), `regex` (sobre el texto descifrado), `font` (sólo donde se dice una letra) y `like` (para apartar candidatos). */
+	private static function signs( array $thing ) {
+		$id   = (string) $thing['id'];
+		$out  = array( 'tokens' => array(), 'regex' => array(), 'font' => array(), 'like' => array() );
+		$safe = preg_match( '/^[A-Za-z0-9_-]{1,80}$/', $id );
+		switch ( $thing['kind'] ) {
+			case 'color':
+			case 'typography':
+				$color = 'color' === $thing['kind'];
+				if ( $safe ) {
+					$out['tokens'][] = $thing['kind'] . ':' . $id;
+					$out['like']     = array( ( $color ? 'colors?id=' : 'typography?id=' ) . $id, '--e-global-' . $thing['kind'] . '-' . $id );
+				}
+				break;
+			case 'variable':
+			case 'class':
+				if ( $safe ) {
+					self::carry( $out, $thing['kind'], $id, (string) ( $thing['label'] ?? '' ) );
+				}
+				break;
+			case 'font':
+				if ( '' !== trim( $id ) ) {
+					$name           = str_replace( '\ ', '\s+', preg_quote( $id, '#' ) );
+					$out['font'][]  = '#(?<![\p{L}\p{N}_-])' . $name . '(?![\p{L}\p{N}_-]|\s+[\p{L}\p{N}])#iu'; // Solo, entre comillas o en una lista: ver font_values().
+					$out['like']    = array_values( array_unique( array( $id, trim( (string) wp_json_encode( $id ), '"' ) ) ) );
+				}
+				break;
+			case 'icons':
+				$out['regex'][] = '#["\']?library["\']?\s*:\s*["\']' . preg_quote( $id, '#' ) . '["\']#i';
+				$out['like'][]  = $id;
+				$prefix         = (string) ( $thing['prefix'] ?? '' );
+				if ( '' !== $prefix ) {
+					$out['regex'][] = '#class\s*=\s*["\'](?:[^"\'>]*\s)?' . preg_quote( $prefix, '#' ) . '[A-Za-z0-9_-]#';
+					$out['like'][]  = $prefix;
+				}
+				break;
+			case 'global':
+				$out['regex'][] = '#["\']templateID["\']\s*:\s*["\']?' . (int) $id . '(?!\d)|\[elementor-template\b[^\]]*\bid\s*=\s*["\']?' . (int) $id . '(?!\d)#';
+				$out['like']    = array( '"templateID":' . (int) $id, '"templateID":"' . (int) $id . '"', '[elementor-template' );
+		}
+		if ( in_array( $thing['kind'], array( 'color', 'typography', 'variable', 'font' ), true ) ) {
+			$out['like'][] = '"raw":"'; // El CSS propio de una pieza del editor nuevo, en base64: se aparta y se lee descifrado.
+		}
+		return $out;
+	}
+
+	/** Las señas de una variable o de una clase: su id entre comillas y, por su nombre, `var(--nombre)` o class="nombre". */
+	private static function carry( array &$signs, $kind, $id, $label ) {
+		$signs['tokens'][] = 'id:' . $id;
+		$signs['like'][]   = '"' . $id . '"';
+		if ( preg_match( '/^[A-Za-z0-9_-]{1,80}$/', $label ) ) {
+			if ( 'variable' === $kind ) {
+				$signs['tokens'][] = 'var:' . $label;
+				$signs['like'][]   = '--' . $label;
+			} else {
+				$signs['regex'][] = '#class\s*=\s*["\'](?:[^"\'>]*\s)?' . preg_quote( $label, '#' ) . '(?=[\s"\'])#';
+				$signs['like'][]  = $label;
+			}
+		}
+	}
+
+	/** Un texto guardado, listo para leerse: ajustes serializados, CSS en base64, escapes de JSON y entidades. */
+	private static function plain( $raw ) {
+		if ( ! is_string( $raw ) ) {
+			$raw = (string) wp_json_encode( $raw );
+		} elseif ( preg_match( '/^a:\d+:\{/', $raw ) ) {
+			$set = @unserialize( $raw, array( 'allowed_classes' => false ) ); // phpcs:ignore WordPress.PHP
+			$raw = is_array( $set ) ? (string) wp_json_encode( $set ) : $raw;
+		}
+		if ( false !== strpos( $raw, '"raw"' ) ) {
+			$raw = (string) preg_replace_callback( '#"raw"\s*:\s*"([A-Za-z0-9+/=\\\\]+)"#', function ( $m ) {
+				$css = base64_decode( str_replace( '\\', '', $m[1] ), true ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions
+				return '"raw":' . ( false === $css ? '""' : (string) wp_json_encode( $css ) );
+			}, $raw );
+		}
+		if ( false !== strpos( $raw, '\u' ) ) {
+			$raw = (string) preg_replace_callback( '#(?:\\\\u[0-9a-f]{4})+#i', function ( $m ) {
+				$text = json_decode( '"' . $m[0] . '"' );
+				return is_string( $text ) ? $text : ' ';
+			}, $raw );
+		}
+		$raw = strtr( $raw, array( '\\n' => ' ', '\\t' => ' ', '\\r' => ' ', '\\' => '' ) );
+		return false !== strpos( $raw, '&' ) ? str_replace( array( '&quot;', '&#34;', '&#034;', '&#039;', '&#39;', '&apos;' ), array( '"', '"', '"', "'", "'", "'" ), $raw ) : $raw;
+	}
+
+	/**
+	 * Lo que ese texto dice de letras: el valor de cada clave o propiedad que hable de ellas (`typography_font_family`,
+	 * `font-family`, `font`), hasta donde acaba. El nombre de una fuente suelto en un párrafo no es usarla.
+	 */
+	private static function font_values( $text ) {
+		$out = array();
+		if ( preg_match_all( '#font[\w-]*["\']?\s*[:=]#i', $text, $m, PREG_OFFSET_CAPTURE ) ) {
+			foreach ( $m[0] as $one ) {
+				$bit   = substr( $text, $one[1] + strlen( $one[0] ), 300 );
+				$end   = strcspn( $bit, ';}' );
+				$bit   = substr( $bit, 0, $end );
+				// En JSON acaba en la clave siguiente; `$$type` y `value` son del mismo dato.
+				$bit   = (string) preg_split( '#["\'\]],\s*["\'](?!value["\']|\$\$type["\'])[\w$-]+["\']\s*:#', $bit )[0];
+				$out[] = function_exists( 'mb_convert_encoding' ) ? mb_convert_encoding( $bit, 'UTF-8', 'UTF-8' ) : $bit; // El corte pudo partir una letra.
+			}
+		}
+		return implode( "\n", array_unique( $out ) );
+	}
+
+	/** Cuáles de las cosas buscadas salen en ese texto. @return array Sus claves. */
+	private static function hits( $raw, array $find ) {
+		$text   = self::plain( $raw );
+		$tokens = array();
+		if ( preg_match_all( '#(color|typography)s?\?id=([A-Za-z0-9_-]+)#', $text, $m, PREG_SET_ORDER ) ) {
+			foreach ( $m as $one ) {
+				$tokens[ $one[1] . ':' . $one[2] ] = true;
+			}
+		}
+		if ( preg_match_all( '#--([A-Za-z0-9_-]+)#', $text, $m ) ) {
+			foreach ( array_unique( $m[1] ) as $name ) {
+				if ( 0 === strpos( $name, 'e-global-color-' ) ) {
+					$tokens[ 'color:' . substr( $name, 15 ) ] = true;
+				} elseif ( preg_match( '/^e-global-typography-(.+)-(?:font|line|letter|word|text)-[a-z]+$/', $name, $one ) ) {
+					$tokens[ 'typography:' . $one[1] ] = true;
+				} else {
+					$tokens[ 'var:' . $name ] = true;
+				}
+			}
+		}
+		$out   = array();
+		$fonts = null;
+		foreach ( $find as $key => $signs ) {
+			$hit = false;
+			foreach ( $signs['tokens'] as $token ) {
+				$hit = $hit || isset( $tokens[ $token ] ) || ( 0 === strpos( $token, 'id:' ) && false !== strpos( $text, '"' . substr( $token, 3 ) . '"' ) );
+			}
+			foreach ( $hit ? array() : $signs['regex'] as $regex ) {
+				$hit = $hit || 1 === preg_match( $regex, $text );
+			}
+			foreach ( $hit ? array() : $signs['font'] as $regex ) {
+				$fonts = null === $fonts ? self::font_values( $text ) : $fonts;
+				$hit   = $hit || 1 === preg_match( $regex, $fonts );
+			}
+			if ( $hit ) {
+				$out[] = $key;
+			}
+		}
+		return $out;
+	}
+
+	/* ------------------------------------------------------------------ */
+	/* Dónde se busca.                                                      */
+	/* ------------------------------------------------------------------ */
+
+	private static function kit_id() {
+		$plugin = class_exists( '\Elementor\Plugin' ) ? \Elementor\Plugin::$instance : null;
+		return $plugin && isset( $plugin->kits_manager ) ? (int) $plugin->kits_manager->get_active_id() : 0;
+	}
+
+	/** El diseño general, ajuste por ajuste (y lo que sigue a un global, uno por uno): [ clave, texto ]. */
+	private static function kit_texts( $kit ) {
+		$set = $kit ? get_post_meta( $kit, '_elementor_page_settings', true ) : array();
+		$out = array();
+		foreach ( is_array( $set ) ? $set : array() as $key => $value ) {
+			foreach ( '__globals__' === $key && is_array( $value ) ? $value : array( $key => $value ) as $name => $one ) {
+				$out[] = array( (string) $name, (string) wp_json_encode( array( (string) $name => $one ) ) );
+			}
+		}
+		return $out;
+	}
+
+	/** Las variables, las clases y los estilos de fábrica que lo llevan; y desde ahí, sus señas cuentan como las de la cosa. */
+	private static function in_new_editor( array $things, array &$find, array &$out, $kit ) {
+		$data = $kit ? get_post_meta( $kit, '_elementor_global_variables', true ) : '';
+		$data = is_string( $data ) ? json_decode( $data, true ) : $data;
+		$rows = array();
+		foreach ( (array) ( $data['data'] ?? array() ) as $id => $item ) {
+			if ( ! is_array( $item ) || ! empty( $item['deleted'] ) || ! empty( $item['deleted_at'] ) ) {
+				continue;
+			}
+			$value  = (string) wp_json_encode( $item['value'] ?? '' );
+			$rows[] = array( 'variable', (string) $id, (string) ( $item['label'] ?? '' ), false !== strpos( (string) ( $item['type'] ?? '' ), 'font' ) ? 'font-family: ' . $value : $value );
+		}
+		foreach ( array( 'class' => self::REPO, 'tag' => self::TAGS ) as $kind => $class ) {
+			try {
+				$items = class_exists( $class ) ? call_user_func( array( $class, 'make' ) )->all( true ) : array();
+				$items = 'class' === $kind && is_object( $items ) ? $items->get_items()->all() : $items;
+			} catch ( \Throwable $e ) {
+				$items = array();
+			}
+			foreach ( is_array( $items ) ? $items : array() as $id => $item ) {
+				$body   = is_array( $item ) ? array_diff_key( $item, array( 'id' => 1, 'label' => 1 ) ) : $item; // Su propio nombre no es un uso.
+				$rows[] = array( $kind, (string) $id, 'class' === $kind ? (string) ( $item['label'] ?? $id ) : (string) $id, (string) wp_json_encode( $body ) );
+			}
+		}
+		$says = array( 'variable' => 'la variable «%s»', 'class' => 'la clase «%s»', 'tag' => 'el estilo de fábrica de «%s»' );
+		foreach ( $rows as $row ) {
+			foreach ( self::hits( $row[3], $find ) as $key ) {
+				if ( $row[0] === $things[ $key ]['kind'] && $row[1] === (string) $things[ $key ]['id'] ) {
+					continue;
+				}
+				$out[ $key ]['by'][] = sprintf( $says[ $row[0] ], self::clip( $row[2], 40 ) );
+				if ( 'tag' !== $row[0] ) {
+					self::carry( $find[ $key ], $row[0], $row[1], $row[2] );
+				}
+			}
+		}
+	}
+
+	/** Las filas que podrían llevarlo, de tanda en tanda. @return int 0, o el tope donde se dejó de contar. */
+	private static function scan( $source, array $find, $kit, $pending, callable $found ) {
+		$db = $GLOBALS['wpdb'] ?? null;
+		if ( ! is_object( $db ) || ! method_exists( $db, 'get_results' ) || ! method_exists( $db, 'esc_like' ) ) {
+			return 0;
+		}
+		$like = array_values( array_unique( array_merge( array(), ...array_values( array_column( $find, 'like' ) ) ) ) );
+		if ( count( $like ) > 40 ) {
+			// Muchas a la vez: se aparta por lo que tienen en común, y lo exacto lo decide hits().
+			$like = array_values( array_unique( array_map( function ( $one ) { return (string) preg_replace( '/^(colors\?id=|typography\?id=|--e-global-(?:color|typography)-).*$/s', '$1', $one ); }, $like ) ) );
+		}
+		if ( ! $like ) {
+			return 0;
+		}
+		$metas = 'metas' === $source;
+		$text  = $metas ? 'm.meta_value' : 'p.post_content';
+		$row   = $metas ? 'm.meta_id' : 'p.ID';
+		$sql   = "SELECT {$row} AS fila, {$text} AS texto, p.ID, p.post_title, p.post_type, p.post_name, p.post_parent, p.post_status FROM " . ( $metas ? "{$db->postmeta} m INNER JOIN {$db->posts} p ON p.ID = m.post_id" : "{$db->posts} p" )
+			. " WHERE {$row} > %d AND p.ID <> %d AND p.post_status NOT IN ( 'trash', 'auto-draft'" . ( $pending ? '' : ", 'inherit'" ) . " ) AND p.post_type NOT IN ( 'attachment', 'digitalisimo_ai_chat'" . ( $pending && $metas ? '' : ", 'revision'" ) . ' )'
+			. ( $metas ? ' AND m.meta_key IN ( ' . implode( ', ', array_fill( 0, count( self::METAS ), '%s' ) ) . ' )' : '' )
+			. ' AND ( ' . implode( ' OR ', array_fill( 0, count( $like ), "{$text} LIKE %s" ) ) . " ) ORDER BY {$row} ASC LIMIT %d";
+		$like  = array_map( function ( $one ) use ( $db ) { return '%' . $db->esc_like( $one ) . '%'; }, $like );
+		$max   = (int) apply_filters( 'digitalisimo_ai_design_uses_max', self::MAX );
+		$last  = 0;
+		$total = 0;
+		do {
+			$rows = (array) $db->get_results( $db->prepare( $sql, array_merge( array( $last, (int) $kit ), $metas ? self::METAS : array(), $like, array( self::BATCH ) ) ) ); // phpcs:ignore WordPress.DB
+			foreach ( $rows as $one ) {
+				$last = (int) $one->fila;
+				if ( ++$total > $max ) {
+					return $max;
+				}
+				$keys = self::hits( (string) $one->texto, $find );
+				if ( $keys ) {
+					$found( $one, $keys );
+				}
+			}
+		} while ( count( $rows ) === self::BATCH );
+		return 0;
+	}
+
+	private static function clip( $text, $max ) {
+		return Digitalisimo_AI_Assistant_Tools::clip( $text, $max );
+	}
+
+	private static function join( array $items ) {
+		return Digitalisimo_AI_Change_Tool::join( $items );
+	}
+}

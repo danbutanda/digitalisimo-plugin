@@ -602,7 +602,7 @@ abstract class Digitalisimo_AI_Change_Tool {
 	}
 
 	/** «A», «A y B», «A, B y C» (o con otra última unión). */
-	protected static function join( array $parts, $last_glue = ' y ' ) {
+	public static function join( array $parts, $last_glue = ' y ' ) {
 		$parts = array_values( array_filter( array_map( 'strval', $parts ), 'strlen' ) );
 		if ( count( $parts ) < 2 ) {
 			return (string) ( $parts[0] ?? '' );
@@ -617,7 +617,7 @@ abstract class Digitalisimo_AI_Change_Tool {
 	}
 
 	/** «uno», «dos»… hasta doce en letra (la tarjeta no lleva números); de ahí en adelante, la cifra. */
-	protected static function count_words( $n, $one = '', $many = '' ) {
+	public static function count_words( $n, $one = '', $many = '' ) {
 		$words = array( 'ninguno', 'uno', 'dos', 'tres', 'cuatro', 'cinco', 'seis', 'siete', 'ocho', 'nueve', 'diez', 'once', 'doce' );
 		$n     = (int) $n;
 		if ( '' === $one ) {
