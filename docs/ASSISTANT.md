@@ -2079,6 +2079,9 @@ globales y contenedores, va aparte). Esta sección se escribió antes de program
   tarjeta nombra de dónde bajará fotos. Nada se baja antes del sí.
 - **Compartido**: `Sealed_Tool` admite `doc|<id>` como candado (es `cc_<id>`), `page-widgets` presta sus funciones de árbol
   por `shared()`, y `Content_Tool::VOLATILE` no cuenta la marca de migración que el constructor pone al abrir la página.
+- **Lo encontró el ensayo**: con `page-widgets` no se podía poner la etiqueta «popup» en el enlace de un botón: los ajustes
+  de enlace sólo dicen que aceptan datos dinámicos, y se tomaba que eran textos. Ahora se pregunta al propio control del
+  constructor qué admite (`Widget_Schema::usual_tags()`, prueba W37); vale igual para fotos, galerías y fechas.
 - **Presupuesto**: la herramienta pesa 3 334 caracteres y viaja sólo con su grupo; las dos que sustituye en el chat pesaban
   3 279. Con todos los grupos dentro, C6 deja 6 100 tokens libres.
 
