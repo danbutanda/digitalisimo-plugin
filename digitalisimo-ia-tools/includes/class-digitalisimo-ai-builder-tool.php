@@ -199,6 +199,12 @@ abstract class Digitalisimo_AI_Builder_Tool extends Digitalisimo_AI_Sealed_Tool 
 		return is_wp_error( $id ) ? $id : get_post( (int) $id );
 	}
 
+	/** ¿Está guardada esa meta? Leyendo la lista entera: metadata_exists() se deja contestar por un filtro, y decía que sí de más. */
+	protected static function has_meta( $id, $key ) {
+		$all = get_metadata( 'post', (int) $id );
+		return is_array( $all ) && array_key_exists( $key, $all );
+	}
+
 	/** Un arreglo con las claves en el orden que tenían: lo que se devuelve queda idéntico, no sólo igual. */
 	protected static function in_order( array $set, array $order ) {
 		return array_intersect_key( array_merge( array_intersect_key( array_flip( array_map( 'strval', $order ) ), $set ), $set ), $set );

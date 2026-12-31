@@ -468,7 +468,7 @@ final class Digitalisimo_AI_Builder_Design extends Digitalisimo_AI_Builder_Tool 
 			return self::error( 'busy', self::BUSY, 423 );
 		}
 		try {
-			$entry = array( 'kind' => 'set', 'doc' => $id, 'kit' => $plan['kit'], 'title' => $plan['title'], 'pending' => 1, 'keys' => $plan['changed'], 'was' => array(), 'order' => array_map( 'strval', array_keys( $plan['stored'] ) ), 'had_meta' => metadata_exists( 'post', $id, self::META ) ? 1 : 0, 'template' => self::template_of( $id ), 'code' => in_array( 'code', $plan['sensitive'], true ) || in_array( 'custom_css', $plan['changed'], true ) ? 1 : 0 );
+			$entry = array( 'kind' => 'set', 'doc' => $id, 'kit' => $plan['kit'], 'title' => $plan['title'], 'pending' => 1, 'keys' => $plan['changed'], 'was' => array(), 'order' => array_map( 'strval', array_keys( $plan['stored'] ) ), 'had_meta' => self::has_meta( $id, self::META ) ? 1 : 0, 'template' => self::template_of( $id ), 'code' => in_array( 'code', $plan['sensitive'], true ) || in_array( 'custom_css', $plan['changed'], true ) ? 1 : 0 );
 			foreach ( $plan['changed'] as $key ) {
 				if ( array_key_exists( $key, $plan['stored'] ) ) {
 					$entry['was'][ $key ] = $plan['stored'][ $key ];
@@ -506,7 +506,7 @@ final class Digitalisimo_AI_Builder_Design extends Digitalisimo_AI_Builder_Tool 
 	}
 
 	private static function template_of( $id ) {
-		return metadata_exists( 'post', $id, '_wp_page_template' ) ? (string) get_metadata( 'post', $id, '_wp_page_template', true ) : null;
+		return self::has_meta( $id, '_wp_page_template' ) ? (string) get_metadata( 'post', $id, '_wp_page_template', true ) : null;
 	}
 
 	/**
@@ -518,7 +518,7 @@ final class Digitalisimo_AI_Builder_Design extends Digitalisimo_AI_Builder_Tool 
 	 */
 	private static function write( $id, array $target, array $changed, $exact = false ) {
 		$before   = self::stored( $id );
-		$existed  = metadata_exists( 'post', $id, self::META );
+		$existed  = self::has_meta( $id, self::META );
 		$template = self::template_of( $id );
 		$fell     = '';
 		$plugin   = self::plugin();

@@ -43,7 +43,7 @@ async function round( what, name, input, { ack = false, text, done, after, post,
 	const yes = await answer( asked );
 	const now = await read();
 	expect( yes.resultado?.estado === 'ok' && ( ! done || done( now, yes ) ), `${ what }: con el sí se hace`, [ yes.resultado, done ? '' : now ] );
-	if ( after ) {
+	if ( after && yes.resultado?.estado === 'ok' ) {
 		await after( now, yes );
 	}
 	const id = yes.resultado?.datos?.change_id || '';

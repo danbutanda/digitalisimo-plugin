@@ -130,6 +130,10 @@ function digi_pw_design( WP_REST_Request $r ) {
 	}
 	if ( 'preparar' === $step ) {
 		require_once ABSPATH . 'wp-admin/includes/file.php';
+		// Con el sitio encendido se puede correr varias veces: fuera lo de la vez anterior.
+		foreach ( get_posts( array( 'post_type' => array( 'attachment', 'elementor_snippet', 'elementor_font', 'elementor_icons' ), 'post_status' => array( 'any', 'trash', 'inherit' ), 'posts_per_page' => -1, 'fields' => 'ids' ) ) as $old ) {
+			wp_delete_post( $old, true );
+		}
 		// El permiso de las clases lo reparte una migración del constructor al entrar al escritorio, y aquí nadie entra.
 		if ( class_exists( '\Elementor\Modules\GlobalClasses\Database\Migrations\Add_Capabilities' ) ) {
 			get_role( 'administrator' )->add_cap( \Elementor\Modules\GlobalClasses\Database\Migrations\Add_Capabilities::UPDATE_CLASS );

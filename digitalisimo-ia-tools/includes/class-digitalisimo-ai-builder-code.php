@@ -299,7 +299,7 @@ final class Digitalisimo_AI_Builder_Code extends Digitalisimo_AI_Builder_Tool {
 		}
 		$out = array( 'title' => (string) $post->post_title, 'status' => (string) $post->post_status, 'metas' => array() );
 		foreach ( self::METAS as $key ) {
-			$out['metas'][ $key ] = metadata_exists( 'post', $id, $key ) ? array( get_post_meta( $id, $key, true ) ) : null;
+			$out['metas'][ $key ] = self::has_meta( $id, $key ) ? array( get_post_meta( $id, $key, true ) ) : null;
 		}
 		return $out;
 	}

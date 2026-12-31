@@ -26,8 +26,8 @@ if ( ! class_exists( 'Digitalisimo_AI_Builder_Design' ) ) { check( false, 'D0: l
 $GLOBALS['post_types'] = array( 'elementor_snippet', 'elementor_font', 'elementor_icons', 'elementor_library', 'page', 'post' );
 function d_def( $name, $fn ) { if ( ! function_exists( $name ) ) { $GLOBALS['d_fn'][ $name ] = $fn; eval( 'function ' . $name . '( ...$a ) { return ( $GLOBALS["d_fn"]["' . $name . '"] )( ...$a ); }' ); } } // phpcs:ignore
 d_def( 'post_type_exists', function ( $t ) { return in_array( $t, $GLOBALS['post_types'], true ); } );
-d_def( 'metadata_exists', function ( $t, $id, $k ) { return isset( $GLOBALS['meta'][ $id ] ) && array_key_exists( $k, $GLOBALS['meta'][ $id ] ); } );
-d_def( 'get_metadata', function ( $t, $id, $k, $one = false ) { return get_post_meta( $id, $k, $one ); } );
+d_def( 'metadata_exists', function () { return true; } ); // Como en un sitio real: un filtro contesta que sí.
+d_def( 'get_metadata', function ( $t, $id, $k = '', $one = false ) { return get_post_meta( $id, $k, $one ); } );
 d_def( 'update_metadata', function ( $t, $id, $k, $v ) { return update_post_meta( $id, $k, $v ); } );
 d_def( 'delete_post_meta', function ( $id, $k ) { unset( $GLOBALS['meta'][ $id ][ $k ] ); return true; } );
 d_def( 'delete_metadata', function ( $t, $id, $k ) { unset( $GLOBALS['meta'][ $id ][ $k ] ); return true; } );
@@ -190,6 +190,15 @@ foreach ( array(
 }
 $r = $D::execute( array( 'action' => 'set', 'settings' => array( 'button_text_color' => '#ffffff' ) ) );
 check( ! empty( $r['sin_cambios'] ) && $was === $kit(), 'D3: lo que ya está así no cambia nada: ' . $msg( $r ) );
+
+// Una página que no tenía ajustes se queda sin ellos, no con unos vacíos.
+$GLOBALS['d_kit']['hide_title'] = $c( 'hide_title', 'switcher', 'settings', array( 'label' => 'Ocultar título', 'return_value' => 'yes' ) );
+$bare = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Sin ajustes' ) );
+$GLOBALS['meta'][ $bare ] = array( '_elementor_edit_mode' => 'builder' );
+$r = $D::execute( array( 'action' => 'set', 'post_id' => $bare, 'settings' => array( 'hide_title' => true ) ) );
+check( ! is_wp_error( $r ) && array( 'hide_title' => 'yes' ) === $GLOBALS['meta'][ $bare ]['_elementor_page_settings'], 'D3: los ajustes de una página: ' . $msg( $r ) );
+$z = $D::execute( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) );
+check( ! is_wp_error( $z ) && ! array_key_exists( '_elementor_page_settings', $GLOBALS['meta'][ $bare ] ), 'D3: y al deshacer se queda sin ellos, no con unos vacíos: ' . $msg( $z ) );
 
 /* ---------------- D4 ---------------- */
 foreach ( array(
