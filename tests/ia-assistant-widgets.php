@@ -500,6 +500,7 @@ check( '<script>contador()</script>' === ( $GLOBALS['options']['widget_custom_ht
 $GLOBALS['options']['widget_custom_html'][78] = array( 'title' => 'Medidor <!-- ', 'content' => '<script>medidor()</script>' );
 $GLOBALS['options']['sidebars_widgets']['sidebar-1'][] = 'custom_html-78';
 foreach ( array( 'quitarlo' => array( 'action' => 'remove' ), 'guardarlo sin verse' => array( 'action' => 'move', 'area' => 'inactivos' ), 'cambiarlo por otro' => array( 'action' => 'edit', 'settings' => array( 'content' => '<script>otro()</script>' ) ) ) as $why => $in ) {
+	$GLOBALS['options']['widget_custom_html'][78]['title'] = 'edit' === $in['action'] ? 'Medidor' : 'Medidor <!-- ';
 	$ev = t_ask( $NAME, $in + array( 'widget' => 'Medidor' ), 'hazlo' );
 	check( (bool) t_card( $ev ), "W21: $why: " . t_json( t_sent() ) );
 	t_yes( $ev );
