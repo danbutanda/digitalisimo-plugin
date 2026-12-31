@@ -653,6 +653,8 @@ check( false !== strpos( (string) ( $data()['enlace'] ?? '' ), 'post_author=1&' 
 $GLOBALS['users'][31] = array_merge( $GLOBALS['users'][1], array( 'name' => 'Cuenta 1', 'login' => 'otra' ) );
 $ev   = t_ask( $NAME, array( 'action' => 'export', 'content' => 'entradas', 'author' => 'cuenta 1' ) );
 check( 'error' === t_status( $ev ) && false !== strpos( t_error( $ev ), 'otra' ) && false !== strpos( t_error( $ev ), 'coinciden' ), 'H14: y si otra se llama así, se pregunta: ' . t_error( $ev ) );
+$ev   = t_ask( $NAME, array( 'action' => 'export', 'content' => 'entradas', 'author' => '@cuenta 1' ) );
+check( false !== strpos( (string) ( $data()['enlace'] ?? '' ), 'post_author=1&' ), 'H14: «@cuenta 1» es la 1: ' . t_json( t_sent() ) );
 $GLOBALS['users'] = $kept;
 
 echo "Asistente IA, herramientas de WordPress: $checks comprobaciones correctas.\n";

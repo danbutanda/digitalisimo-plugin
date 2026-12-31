@@ -347,7 +347,7 @@ final class Digitalisimo_AI_Admin_Site_Tools extends Digitalisimo_AI_Admin_Tool 
 			$byid[ $number ]  = $named;
 		}
 		$shown = array_map( function ( $user ) { return '«' . self::foreign( $user->display_name, 60, $user ) . '» (su usuario es ' . Digitalisimo_AI_Users::handle( $user ) . ')'; }, $byid );
-		$id    = self::pick( $text, $names, 'a ninguna persona de tu sitio', $shown );
+		$id    = self::numbered( self::pick( $text, $names, 'a ninguna persona de tu sitio', $shown ), $text );
 		return is_wp_error( $id ) ? $id : $byid[ $id ];
 	}
 

@@ -642,6 +642,9 @@ $GLOBALS['users'][22] = array_merge( $GLOBALS['users'][2], array( 'name' => 'Jua
 $GLOBALS['users'][23] = array_merge( $GLOBALS['users'][2], array( 'name' => 'Cuenta 22', 'login' => 'pedro', 'email' => 'pedro@correo.test' ) );
 $ev = t_ask( $NAME, array( 'action' => 'app_password_create', 'user' => 'cuenta 22', 'name' => 'Prueba' ) );
 check( ! t_card( $ev ) && false !== strpos( t_error( $ev ), 'pedro' ) && false !== strpos( t_error( $ev ), 'Juana' ), 'P19: dos personas a las que les queda «cuenta 22»: se pregunta: ' . t_error( $ev ) );
+check( false !== strpos( t_error( $ev ), '«@cuenta 22»' ), 'P19: y se dice cómo nombrar a la 22 sin duda: ' . t_error( $ev ) );
+$ev = t_ask( $NAME, array( 'action' => 'app_password_create', 'user' => '@cuenta 22', 'name' => 'Prueba' ) );
+check( t_card( $ev ) && false !== strpos( t_card( $ev )['text'], 'juana.perez@correo.test' ), 'P19: «@cuenta 22» es la 22: ' . t_error( $ev ) );
 $GLOBALS['users'][23]['name'] = 'Cuenta 221';
 $ev = t_ask( $NAME, array( 'action' => 'app_password_create', 'user' => 'cuenta 22', 'name' => 'Prueba' ) );
 check( t_card( $ev ) && false !== strpos( t_card( $ev )['text'], 'juana.perez@correo.test' ), 'P19: si sólo se parece, es la 22: ' . t_error( $ev ) );

@@ -187,7 +187,7 @@ final class Digitalisimo_AI_Admin_Profile extends Digitalisimo_AI_Admin_Tool {
 			$names[ (int) $user->ID ] = array( (string) ( $user->display_name ?? '' ), (string) ( $user->user_login ?? '' ), (string) ( $user->user_nicename ?? '' ), (string) ( $user->user_email ?? '' ), $number === (int) $user->ID ? $text : '' ); // Si otra persona se llama justo así, se pregunta.
 			$shown[ (int) $user->ID ] = '«' . self::foreign( (string) ( $user->display_name ?? '' ), 60, $user ) . '» (su usuario es ' . self::clip( self::handle( $user ) ) . ')';
 		}
-		$hit = self::pick( $text, $names, 'a nadie en tu sitio', $shown );
+		$hit = self::numbered( self::pick( $text, $names, 'a nadie en tu sitio', $shown ), $text );
 		return is_wp_error( $hit ) ? $hit : (int) $hit;
 	}
 

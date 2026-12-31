@@ -1010,7 +1010,7 @@ final class Digitalisimo_AI_Post_Terms {
 		foreach ( array_slice( $users, 0, 6 ) as $user ) {
 			$names[] = class_exists( 'Digitalisimo_AI_Users' ) ? self::clip( Digitalisimo_AI_Users::hide_emails( $user->display_name, $user ) ) . ' (su usuario es ' . self::handle( $user ) . ')' : self::clip( (string) $user->display_name ) . ' (su usuario es ' . self::clip( (string) $user->user_nicename ) . ')';
 		}
-		return self::error( 'ambiguous_author', 'Hay ' . count( $users ) . ' personas que coinciden con «' . self::clip( $name ) . '»: ' . self::join( $names ) . '. Hace falta saber cuál es.' );
+		return self::error( 'ambiguous_author', 'Hay ' . count( $users ) . ' personas que coinciden con «' . self::clip( $name ) . '»: ' . self::join( $names ) . '. Hace falta saber cuál es.' . ( class_exists( 'Digitalisimo_AI_Users' ) ? Digitalisimo_AI_Users::number_hint( $name ) : '' ) );
 	}
 
 	/** Las taxonomías públicas (con pantalla) de un tipo de contenido. */

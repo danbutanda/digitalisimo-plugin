@@ -2027,6 +2027,9 @@ final class Digitalisimo_AI_Admin_Network extends Digitalisimo_AI_Admin_Tool {
 		$text = $only ? substr( $wanted, 1 ) : $wanted;
 		if ( Digitalisimo_AI_Users::by_number( $text ) ) {
 			$add( get_user_by( 'id', Digitalisimo_AI_Users::by_number( $text ) ) );
+			if ( $only && $hits ) {
+				return reset( $hits ); // «@cuenta 12» es siempre la del número, como en las demás herramientas.
+			}
 		}
 		$add( get_user_by( 'login', $text ) );
 		$add( get_user_by( 'slug', $text ) );
@@ -2056,7 +2059,7 @@ final class Digitalisimo_AI_Admin_Network extends Digitalisimo_AI_Admin_Tool {
 			return self::error( 'not_found', 'No encontré a nadie en la red que se llame «' . self::clip( $wanted ) . '».' );
 		}
 		ksort( $hits );
-		return self::error( 'ambiguous', 'Hay ' . self::count_words( count( $hits ) ) . ( count( $hits ) >= 50 ? ' o más' : '' ) . ' que coinciden con «' . self::clip( $wanted ) . '»: ' . self::join( array_map( function ( $user ) { return self::person( $user ); }, array_slice( array_values( $hits ), 0, 8 ) ) ) . '. Hace falta saber cuál es: pregúntalo y usa su usuario con @ adelante.' );
+		return self::error( 'ambiguous', 'Hay ' . self::count_words( count( $hits ) ) . ( count( $hits ) >= 50 ? ' o más' : '' ) . ' que coinciden con «' . self::clip( $wanted ) . '»: ' . self::join( array_map( function ( $user ) { return self::person( $user ); }, array_slice( array_values( $hits ), 0, 8 ) ) ) . '. Hace falta saber cuál es: pregúntalo y usa su usuario con @ adelante.' . Digitalisimo_AI_Users::number_hint( $text ) );
 	}
 
 	private static function spammy( $user ) {

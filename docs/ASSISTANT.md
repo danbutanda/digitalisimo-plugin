@@ -2334,7 +2334,8 @@ Lo que las revisiones dejaron anotado sin que perdiera datos, cerrado en una sol
   página con sólo un video, una imagen o un dibujo no está «SIN contenido»; deshacer algo que regresa código lo dice, con casilla y
   segundo paso (`Sealed_Tool::returned()`); un correo entre «<» y «>» no es código; y el registro ocupado se espera 12 segundos por
   petición, no por escritura.
-- **«cuenta N»**: si otra persona se llama justo así, todas las herramientas preguntan.
+- **«cuenta N»**: si otra persona se llama justo así, todas las herramientas preguntan y dicen que «@cuenta N» es siempre la del
+  número.
 
 Sin hacer, y por qué: que quien no tiene HTML libre ponga un enlace NUEVO con «&» (habría que dejar pasar un dato sin sanear); corregir
 el nombre de la fuente en el propio constructor (es de Elements, no de IA Tools).

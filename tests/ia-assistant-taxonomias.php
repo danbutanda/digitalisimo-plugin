@@ -257,6 +257,9 @@ $GLOBALS['users'][ $pid5 + 1 ] = array( 'name' => 'Cuenta ' . $pid5, 'login' => 
 $say( array( $call( array( 'action' => 'update', 'post' => $title, 'author' => 'cuenta ' . $pid5 ) ) ) );
 $ev = $events( $route( 'rest_message', $req( array( 'message' => 'esa cuenta' ) ) ) );
 check( ! $of( $ev, 'confirm' ) && false !== strpos( (string) ( $of( $ev, 'tool' )[0]['message']['detail'] ?? '' ), 'homonima' ), 'X5: y si otra se llama así, dice las dos y pregunta: ' . json_encode( $of( $ev, 'tool' ), JSON_UNESCAPED_UNICODE ) );
+$say( array( $call( array( 'action' => 'update', 'post' => $title, 'author' => '@cuenta ' . $pid5 ) ) ) );
+$card = $of( $events( $route( 'rest_message', $req( array( 'message' => 'esa cuenta' ) ) ) ), 'confirm' );
+check( 1 === count( $card ) && false !== strpos( $card[0]['action']['text'], $kept_users[ $pid5 ]['name'] ), 'X5: «@cuenta N» es siempre esa persona: ' . json_encode( $card, JSON_UNESCAPED_UNICODE ) );
 $GLOBALS['users'] = $kept_users;
 // Un título que coincide con varias entradas también pregunta.
 wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'draft', 'post_title' => 'Arranca la liga infantil', 'post_author' => 1 ) );

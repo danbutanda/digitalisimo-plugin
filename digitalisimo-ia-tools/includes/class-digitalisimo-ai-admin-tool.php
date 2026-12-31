@@ -56,6 +56,14 @@ abstract class Digitalisimo_AI_Admin_Tool extends Digitalisimo_AI_Change_Tool {
 		}
 	}
 
+	/** Lo que contestó pick(); si «cuenta 12» era de dos, con cómo decir la primera sin duda. */
+	protected static function numbered( $hit, $text ) {
+		$hint = is_wp_error( $hit ) && self::ERR_AMBIGUOUS === substr( (string) $hit->get_error_code(), -strlen( self::ERR_AMBIGUOUS ) ) ? Digitalisimo_AI_Users::number_hint( $text ) : '';
+		return '' === $hint ? $hit : new WP_Error( $hit->get_error_code(), $hit->get_error_message() . $hint, $hit->get_error_data() );
+	}
+
+	const ERR_AMBIGUOUS = 'ambiguous';
+
 	/** ¿Aplica en este sitio? (la de la red, sólo en una red de sitios). Si no, ni se registra. */
 	public static function available() {
 		return true;

@@ -819,6 +819,12 @@ final class Digitalisimo_AI_Users {
 		return is_scalar( $text ) && preg_match( '/^\s*@?cuenta\s+(\d{1,18})\s*$/iu', (string) $text, $m ) ? (int) $m[1] : 0;
 	}
 
+	/** Si «cuenta 12» es de dos (la persona 12 y otra que se llama así), cómo decir la primera sin duda; '' si no viene al caso. */
+	public static function number_hint( $text ) {
+		$number = self::by_number( $text );
+		return $number && '@' !== ltrim( (string) $text )[0] ? ' «@cuenta ' . $number . '» es siempre la persona que tiene ese número.' : '';
+	}
+
 	/**
 	 * ¿Lo que llegó es una dirección (o una lista de direcciones, con o sin nombre: «Ana <a***@dominio.com>») con algún
 	 * correo tapado? is_email() los da por buenos. Un texto que sólo menciona uno, o un CSS, no: eso no es un correo
@@ -916,7 +922,7 @@ final class Digitalisimo_AI_Users {
 		foreach ( array_slice( $users, 0, 6 ) as $user ) {
 			$names[] = self::called( $user ) . ' (su usuario es ' . self::cut( self::handle( $user ), 100 ) . ', ' . self::roles_phrase( (array) $user->roles ) . ')';
 		}
-		return self::error( 'ambiguous', 'Hay ' . count( $users ) . ' personas que coinciden con «' . self::clip( $text ) . '»: ' . self::join( $names ) . '. Hace falta saber cuál es.' );
+		return self::error( 'ambiguous', 'Hay ' . count( $users ) . ' personas que coinciden con «' . self::clip( $text ) . '»: ' . self::join( $names ) . '. Hace falta saber cuál es.' . self::number_hint( $text ) );
 	}
 
 	/** Los roles que esta persona puede dar. */
