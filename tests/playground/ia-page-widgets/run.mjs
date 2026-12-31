@@ -307,6 +307,24 @@ if ( modes.includes( 'chat' ) ) {
 	expect( /sin publicar/.test( held.error || '' ) && same( held.publica, start ), 'con cambios sin publicar, classic-content no escribe en la página', held.error || held.ok );
 	yes = await answer( post, await ask( post, { action: 'undo', change_id: yes.resultado?.datos?.change_id || '' } ) );
 	expect( same( yes.arbol, start ), 'y se deshace', yes.resultado );
+	// El contenido de la página dentro de ella misma sale vacío: se avisa antes; y de verdad no sale nada.
+	const own = await api( '/chat', { paso: 'pagina' } );
+	for ( const widget_type of [ 'digitalisimo-post-content', 'digitalisimo-woo-product-content' ] ) {
+		asked = await ask( own.post, { action: 'add', post_id: own.post, widget_type, place: { after: 'cha0001' } } );
+		expect( /sale vacío/.test( asked.tarjeta?.text || '' ), `${ widget_type } en una página corriente: la tarjeta avisa que saldrá vacío`, asked.tarjeta || asked.resultado );
+	}
+	// La dirección de un webhook nuevo, sin su clave: ni en la tarjeta ni en sus detalles.
+	const formed = await mcp( own.post, 'digitalisimo-ia/page-widgets', { action: 'add', post_id: own.post, widget_type: 'form', settings: { form_name: 'C' }, place: { after: 'cha0001' } } );
+	asked = await ask( own.post, { action: 'configure', post_id: own.post, element_id: formed.ok?.element_id || '', settings: { webhooks: 'https://hooks.test/T0/B0/secreto-xyz' } } );
+	expect( /hooks\.test\/…/.test( JSON.stringify( asked.tarjeta || '' ) ) && ! /secreto-xyz/.test( JSON.stringify( asked.tarjeta || '' ) ), 'de un webhook nuevo la tarjeta dice a qué servidor va y no enseña su clave', asked.tarjeta || asked.resultado || formed );
+	// La sección que se actualiza sola, con otro complemento que falla después de guardar: se dice que sí quedó, y se deshace.
+	const lista = await api( '/chat', { paso: 'pagina' } );
+	const self = await mcp( lista.post, 'digitalisimo-ia/dynamic-list', { action: 'add', post_id: lista.post, type: 'post', count: 1 }, { falla: 1 } );
+	expect( self.ok?.ok && /sí quedó guardado/.test( self.ok.nota || '' ) && self.arbol.length === lista.arbol.length + 1, 'dynamic-list: si otro complemento falla después de guardar, se dice que sí quedó', self.error || self.ok );
+	const selfBack = await mcp( lista.post, 'digitalisimo-ia/dynamic-list', { action: 'undo', change_id: self.ok?.change_id || '' }, { falla: 1 } );
+	expect( selfBack.ok?.ok && same( selfBack.arbol, lista.arbol ), 'y se deshace', selfBack.error || selfBack.ok );
+	const selfFree = await mcp( lista.post, 'digitalisimo-ia/dynamic-list', { action: 'add', post_id: lista.post, type: 'post', count: 1 }, { como: 1 } );
+	expect( selfFree.ok?.ok && same( selfFree.arbol.filter( ( el ) => lista.arbol.some( ( x ) => x.id === el.id ) ), lista.arbol ), 'y sin HTML libre, lo demás de la página queda idéntico', selfFree.error || selfFree.ok );
 	// Dos personas: la editora deja algo sin publicar en una página sin código; quien administra la cambia después; ella publica.
 	const two = await api( '/chat', { paso: 'pagina' } );
 	await mcp( two.post, 'digitalisimo-ia/page-widgets', { action: 'remove', post_id: two.post, element_id: 'chh0001' } );
