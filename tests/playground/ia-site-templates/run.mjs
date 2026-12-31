@@ -126,7 +126,7 @@ part( 'encender', async () => {
 	} );
 	await yes( await ask( { action: 'conditions', template_id: P.campana, conditions: [ 'include/general', 'exclude/singular/post' ] } ) );
 	await round( 'encender en todo el sitio, menos las entradas', { action: 'turn_on', template_id: P.campana }, {
-		card: [ /En todo el sitio deja de verse la cabecera «Principal»/, /menos en todas las entradas/, /todo tu sitio/ ],
+		card: [ /En todo el sitio \(salvo en todas las entradas\) deja de verse la cabecera «Principal»/, /menos en todas las entradas/, /todo tu sitio/ ],
 		public: async ( when ) => {
 			for ( const where of [ HOME, CONTACT, LOST, FIND, CAT ] ) {
 				await shows( where, 'CABECERA CAMPANA', when === 'hecho', `todo el sitio, ${ when }` );
