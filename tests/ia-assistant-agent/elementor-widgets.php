@@ -47,6 +47,7 @@ namespace {
 		public function __construct( $id ) { $this->id = (int) $id; }
 		public function get_elements_data() { $raw = json_decode( (string) ( $GLOBALS['meta'][ $this->id ]['_elementor_data'] ?? '[]' ), true ); return is_array( $raw ) ? $raw : array(); }
 		public function set_is_saving( $v ) {}
+		public function get_post() { return get_post( $this->id ); }
 	}
 	class Digi_PW_Documents {
 		public function get( $id, $from_cache = true ) { return new Digi_PW_Document( $id ); }
@@ -99,7 +100,18 @@ namespace {
 	}
 	class Digi_PW_Elements {
 		public $types = array( 'container', 'section', 'column', 'e-div-block', 'e-flexbox' );
-		public function get_element_types( $name = null ) { return in_array( $name, $this->types, true ) ? new Digi_PW_Element( array( 'elType' => $name ) ) : null; }
+		public function get_element_types( $name = null ) { return ! in_array( $name, $this->types, true ) ? null : ( isset( $this->boxes[ $name ] ) ? $this->boxes[ $name ] : new Digi_PW_Element( array( 'elType' => $name ) ) ); }
+		/** Los contenedores con sus controles, como los registra el núcleo (el de `structure` es de su propio tipo). */
+		public $boxes = array();
+		public function __construct() {
+			$c    = 'digi_fake_control';
+			$base = digi_fake_advanced() + array( 'section_layout' => $c( 'section_layout', 'section', 'layout', array( 'label' => 'Diseño' ) ), 'section_background' => $c( 'section_background', 'section', 'style', array( 'label' => 'Fondo' ) ), 'background_background' => $c( 'background_background', 'choose', 'style', array( 'label' => 'Tipo de fondo', 'options' => array( 'classic' => array( 'title' => 'Clásico' ) ), 'section' => 'section_background' ) ), 'background_color' => $c( 'background_color', 'color', 'style', array( 'label' => 'Color de fondo', 'section' => 'section_background' ) ), 'padding' => $c( 'padding', 'dimensions', 'layout', array( 'label' => 'Relleno', 'size_units' => array( 'px', '%' ), 'is_responsive' => true, 'section' => 'section_layout' ) ) );
+			$this->boxes = array(
+				'container' => new Digi_PW_Widget( 'container', 'Contenedor', $base + array( 'flex_direction' => $c( 'flex_direction', 'choose', 'layout', array( 'label' => 'Dirección', 'options' => array( 'row' => array( 'title' => 'Fila' ), 'column' => array( 'title' => 'Columna' ) ), 'is_responsive' => true, 'section' => 'section_layout' ) ), 'custom_css' => $c( 'custom_css', 'code', 'advanced', array( 'label' => 'CSS propio', 'language' => 'css' ) ) ) ),
+				'section'   => new Digi_PW_Widget( 'section', 'Sección', $base + array( 'structure' => $c( 'structure', 'structure', 'layout', array( 'section' => 'section_layout' ) ) ) ),
+				'column'    => new Digi_PW_Widget( 'column', 'Columna', $base + array( '_inline_size' => $c( '_inline_size', 'number', 'layout', array( 'label' => 'Ancho (%)', 'is_responsive' => true, 'section' => 'section_layout' ) ), '_column_size' => $c( '_column_size', 'select', 'layout' ) ) ),
+			);
+		}
 		public function create_element_instance( array $data ) { return new Digi_PW_Element( $data ); }
 	}
 	class Digi_PW_Roles { public function user_can( $what ) { return empty( $GLOBALS['pw_content_only'] ); } }

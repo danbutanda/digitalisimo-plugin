@@ -1728,6 +1728,60 @@ Pruebas: `tests/ia-assistant-widgets-pagina.php` (W1–W36, con un constructor s
 `tests/ia-assistant-agent/elementor-widgets.php`; el nombre `ia-assistant-widgets.php` ya era de las barras laterales
 del tema) y, con WordPress, el constructor y WooCommerce de verdad, `tests/playground/ia-page-widgets.sh`.
 
+## El diseño general, el código propio, las fuentes y los contenedores (2026-12-30)
+
+Última parte del mandato del 2026-12-27 (el 100 % del constructor), mitad B. La mitad A (plantillas, condiciones y ventanas
+emergentes) va en su propia sección. Diseño escrito antes de programar; «Así quedó» va al final.
+
+**Inventario** (leído en el código, no de memoria):
+
+| Qué trae el constructor | Dónde vive | Qué podía el Asistente | Qué falta |
+|---|---|---|---|
+| Colores y tipografías globales | kit, `system_*` y `custom_*` (`_elementor_page_settings`) | escribirlos con `update-page-settings` sobre el kit, sin esquema, sin decir quién los usa ni deshacer | esquema, tarjeta con antes y después, cuántas páginas los usan, deshacer |
+| Botones, imágenes, campos, títulos y enlaces, fondo, ancho y espaciado, puntos de quiebre, lightbox, CSS del sitio | kit, 13 pestañas (`get_tabs()`), unos 1 900 controles con sus variantes | igual | igual |
+| Identidad (nombre, descripción, logo, ícono) | opciones de WordPress; el kit las copia | `site-settings` y `site-identity`, con tarjeta y deshacer | nada: aquí se manda a esas |
+| Página de mantenimiento o «próximamente» | opciones `elementor_maintenance_mode_*` | nada | verla, encenderla y apagarla |
+| Ajustes de una página (plantilla, fondo, relleno, ocultar título, CSS) | `_elementor_page_settings` de la entrada | `update-page-settings`, sin esquema ni deshacer | lo mismo que en el kit |
+| Variables, clases y estilos de fábrica (editor nuevo) | kit y entradas propias | `manage-global-variable`, `manage-classes`, `manage-default-styles`, con tarjeta | cuántas páginas los usan, y deshacer |
+| Código propio (`elementor_snippet`): cabeza, inicio o final del cuerpo; orden; condiciones | entradas propias | nada | todo |
+| Fuentes subidas (`elementor_font`) | entradas propias y archivos de la biblioteca | nada | todo |
+| Conjuntos de íconos (`elementor_icons`) | entradas propias y `uploads/elementor/custom-icons` | nada | todo |
+| Widgets globales | plantillas de tipo `widget`, y copias con `templateID` | nada (se explicaba) | guardar, insertar, separar y listar |
+| Revisiones de un documento | revisiones de WordPress con las metas del constructor | nada | verlas y recuperar una |
+| Contenedores, secciones y columnas | el árbol de la página | sólo su estilo, y sólo sin cambios pendientes | crearlos, configurarlos, moverlos y quitarlos |
+
+**Cómo se reparte.** Contenedores y widgets globales son piezas del árbol: van en `page-widgets`, con su plan, su
+diferencia, su candado y su deshacer. Lo demás, en tres herramientas nuevas (`Digitalisimo_AI_Sealed_Tool`), en un grupo a
+pedido, `estilo`, para que el texto fijo de cada petición no crezca:
+
+- **`digitalisimo-ia/builder-design`** (ajustes generales y de página). `get` da el resumen (colores y tipografías con cuántas
+  páginas los usan, pantallas, mantenimiento) o, con `tab`, `section` o `control`, el esquema real y los valores
+  (`Digitalisimo_AI_Widget_Schema`, que ya sabe leer y validar controles). `set` cambia ajustes del sitio o, con `post_id`, los
+  de esa página; las listas globales se cambian fila por fila, por su `_id`. `maintenance`; `revisions` y `restore`; `undo`.
+- **`digitalisimo-ia/builder-code`** (código propio): `list`, `get`, `create`, `update`, `status`, `delete`, `undo`.
+- **`digitalisimo-ia/builder-assets`** (fuentes e íconos): `list`, `get`, `add_font`, `update_font`, `add_icons`, `remove`, `undo`.
+- Las tres del editor nuevo (variables, clases, estilos de fábrica) **no se duplican**: siguen siendo las del constructor,
+  envueltas para que su tarjeta diga a cuántas páginas afecta, se nieguen si algo cambió desde la tarjeta y se puedan
+  deshacer con `builder-design`.
+
+**Reglas**, las mismas que en los widgets, desde el principio:
+
+- La tarjeta sale de la diferencia real (antes → después, con el nombre del panel), dice que se ve en todo el sitio y cuántas
+  páginas usan ese color, esa clase o ese widget global. Lo que no se pidió y aparece en la diferencia aborta sin escribir.
+- Esquema cerrado; las claves y los valores desconocidos se rechazan en código; la huella (`seal`) va declarada y no se le
+  enseña al modelo.
+- **Código** (de la cabeza, CSS del sitio, CSS de una página): siempre casilla, con qué es, dónde corre y a qué otros sitios
+  llama; por el MCP externo, segundo paso; también al deshacer algo que lo regresa. Exige `unfiltered_html` y el permiso de esa
+  pantalla (`manage_options` para código, fuentes e íconos; `edit_theme_options` y poder editar el kit para el diseño). Nada
+  se ejecuta ni se pinta antes del sí. Una clave de un servicio dentro del código no se enseña ni se guarda en el registro.
+- **Archivos**: sólo de la biblioteca de medios de este sitio o del chat, nunca de una dirección que alguien escriba. Una fuente se
+  acepta por sus primeros bytes y su tabla de contenido, no por su nombre; un conjunto de íconos se revisa entrada por entrada
+  (sin rutas hacia arriba, sin enlaces, sin nada que no sea fuente, CSS, SVG, JSON o texto) antes de abrirlo en su carpeta.
+- Al confirmar: candado por documento, caché limpia, relectura y comparación con el plan; la copia para deshacer se guarda antes y
+  no se borra; si algo falla se restaura; ningún 4xx después de escribir.
+- **Guardar los ajustes de una página o del sitio nunca borra lo que otra persona tenía pendiente** (`Digitalisimo_AI_Pending_Guard`).
+- En un sitio que ya existe no se cambian colores ni tipografías por gusto: sólo lo que la persona pida.
+
 ## Administración de WordPress (2026-12-27)
 
 Mandato del dueño y D-0072 del cerebro: el Asistente hace todo lo que su usuario puede hacer en el escritorio, y lo que

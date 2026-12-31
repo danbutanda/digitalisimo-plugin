@@ -302,7 +302,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 	public static function definition() {
 		return array(
 			'label'               => 'Widgets del constructor en las páginas',
-			'description'         => 'Pone, configura, mueve, duplica y quita CUALQUIER widget del constructor en una página, entrada o plantilla: carruseles, sliders, formularios, listados de entradas, tablas de precios, cuenta regresiva, mapas, reseñas, tienda… Si lo que piden ya existe como widget, usa el widget; y antes de decir que algo no se puede, mira el catálogo. list (sólo lee): los widgets de este sitio (category, search; what dynamic_tags). get (sólo lee): los ajustes de uno con widget_type, por partes (tab content|style|advanced, section, control, desde); con post_id y element_id, además sus valores. add: widget_type, settings y place {after|before: id} | {inside: id, at: start|end} | {at: start|end}; ids con elementor/get-page-structure. configure: element_id y settings parciales (null quita; una lista va completa, cada elemento con su _id: get los da). move, duplicate, remove. Valida contra los ajustes reales: un error dice lo válido. Dice si falta algo (tienda, menú, plantilla, clave). En una página publicada queda sin publicar hasta elementor/publish-document. Los atómicos (e-…) van por build-composition y manage-elements. Se confirma en pantalla y se deshace con undo.',
+			'description'         => 'Pone, configura, mueve, duplica y quita CUALQUIER widget del constructor, y sus contenedores (widget_type container, section o column), en una página, entrada o plantilla: carruseles, sliders, formularios, listados de entradas, tablas de precios, cuenta regresiva, mapas, reseñas, tienda… Si lo que piden ya existe como widget, usa el widget; y antes de decir que algo no se puede, mira el catálogo. list (sólo lee): los widgets de este sitio (category, search; what dynamic_tags). get (sólo lee): los ajustes de uno con widget_type, por partes (tab content|style|advanced, section, control, desde); con post_id y element_id, además sus valores. add: widget_type, settings y place {after|before: id} | {inside: id, at: start|end} | {at: start|end}; ids con elementor/get-page-structure. configure: element_id y settings parciales (null quita; una lista va completa, cada elemento con su _id: get los da). move, duplicate, remove. Valida contra los ajustes reales: un error dice lo válido. Dice si falta algo (tienda, menú, plantilla, clave). En una página publicada queda sin publicar hasta elementor/publish-document. Los atómicos (e-…) van por build-composition y manage-elements. Se confirma en pantalla y se deshace con undo.',
 			'category'            => Digitalisimo_AI_Assistant_Ability::CATEGORY,
 			'input_schema'        => array(
 				'type'                 => 'object',
@@ -1128,6 +1128,38 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		return is_object( $widget ) && ( is_a( $widget, self::ATOMIC_BASE ) || is_a( $widget, self::ATOMIC_EL ) );
 	}
 
+	/**
+	 * Lo que arma la página y no es un widget: el contenedor y, en páginas hechas antes de él, la sección con sus columnas.
+	 * Se ponen, configuran, mueven, duplican y quitan igual que un widget, con los controles que registra cada uno.
+	 */
+	const BOXES = array( 'container', 'section', 'column' );
+
+	private static function is_box( $node ) {
+		return is_array( $node ) && in_array( (string) ( $node['elType'] ?? '' ), self::BOXES, true );
+	}
+
+	/** El tipo de una pieza: el de su widget o, si es un contenedor, el suyo. */
+	private static function type_of( array $node ) {
+		return self::is_box( $node ) ? (string) $node['elType'] : (string) ( $node['widgetType'] ?? '' );
+	}
+
+	/** Lo que registra el constructor para ese contenedor, sección o columna, o null. */
+	private static function box( $type ) {
+		$plugin = self::plugin();
+		$one    = $plugin && in_array( (string) $type, self::BOXES, true ) && isset( $plugin->elements_manager ) ? $plugin->elements_manager->get_element_types( (string) $type ) : null;
+		return is_object( $one ) ? $one : null;
+	}
+
+	/** Lo registrado para una pieza del árbol: su widget o su contenedor. */
+	private static function kind_of( array $node ) {
+		return self::is_box( $node ) ? self::box( $node['elType'] ) : self::widget( $node['widgetType'] ?? '' );
+	}
+
+	/** Cómo se dice una pieza en la tarjeta: «la pieza «Encabezado»» o «el contenedor que empieza con «Hola»». */
+	private static function piece_words( $type, $name ) {
+		return ( in_array( (string) $type, self::BOXES, true ) ? '' : 'la pieza ' ) . $name;
+	}
+
 	/** Un widget que esta herramienta sabe usar (registrado y no atómico), o el error que dice por dónde. */
 	private static function usable( $type ) {
 		$type = is_scalar( $type ) ? trim( (string) $type ) : '';
@@ -1138,16 +1170,19 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		$type   = (string) Digitalisimo_AI_Assistant_Tools::marca_in( $type );
 		// El constructor registra como «widgets» la sección interior y los ajustes comunes: no son piezas que se pongan.
 		if ( in_array( $type, self::PSEUDO, true ) ) {
-			return self::error( 'not_widget', '«' . self::clip( $type ) . '» no es una pieza que se ponga en una página: es ' . ( 'inner-section' === $type ? 'una sección interior (estructura)' : 'el grupo de ajustes comunes a todos los widgets' ) . '. Aquí se ponen widgets (action list da los de este sitio).' );
+			return self::error( 'not_widget', '«' . self::clip( $type ) . '» no es una pieza que se ponga en una página: es ' . ( 'inner-section' === $type ? 'una sección dentro de una columna (se pone con widget_type section y place inside con esa columna)' : 'el grupo de ajustes comunes a todos los widgets' ) . '. Aquí se ponen widgets (action list da los de este sitio).' );
 		}
 		if ( in_array( $type, array( 'global', 'digitalisimo-global' ), true ) ) {
 			return self::error( 'not_widget', '«' . self::clip( $type ) . '» es una copia enlazada de un widget global: sus ajustes viven en su plantilla (Plantillas → Widgets globales) y se cambian ahí. Aquí todavía no se inserta una copia nueva; se puede poner el mismo widget con esos ajustes, sin enlazar.' );
+		}
+		if ( self::box( $type ) ) {
+			return self::box( $type );
 		}
 		$widget = self::widget( $type );
 		if ( ! $widget ) {
 			$plugin = self::plugin();
 			if ( $plugin && isset( $plugin->elements_manager ) && $plugin->elements_manager->get_element_types( $type ) ) {
-				return self::error( 'not_widget', '«' . self::clip( $type ) . '» es un contenedor, no un widget: aquí se ponen widgets (el contenedor que haga falta lo pone la herramienta).' );
+				return self::error( 'not_widget', '«' . self::clip( $type ) . '» es un contenedor del constructor nuevo: ' . self::ATOMIC_HINT );
 			}
 			return self::error( 'unknown_widget', 'Este sitio no tiene ningún widget «' . self::clip( $type ) . '».' . Digitalisimo_AI_Widget_Schema::suggest( $type, array_keys( (array) $plugin->widgets_manager->get_widget_types() ) ), 404 );
 		}
@@ -1282,10 +1317,10 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			if ( is_wp_error( $at ) ) {
 				return $at;
 			}
-			if ( 'widget' !== ( $at['node']['elType'] ?? '' ) ) {
-				return self::error( 'not_widget', 'Ese elemento es ' . self::name_of( $at['node'] ) . ', no un widget: su diseño se cambia con digitalisimo-ia/classic-content (read_style y style).' );
+			if ( 'widget' !== ( $at['node']['elType'] ?? '' ) && ! self::is_box( $at['node'] ) ) {
+				return self::error( 'atomic', self::ATOMIC_HINT );
 			}
-			$type   = (string) ( $at['node']['widgetType'] ?? '' );
+			$type   = self::type_of( $at['node'] );
 			$values = is_array( $at['node']['settings'] ?? null ) ? $at['node']['settings'] : array();
 			$extra  = array( 'element_id' => (string) $at['node']['id'], 'donde' => self::where( $post ) );
 		} else {
@@ -1298,6 +1333,9 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		$controls = self::controls_of( $widget );
 		if ( is_wp_error( $controls ) ) {
 			return $controls;
+		}
+		if ( 'section' === $type ) {
+			$controls = self::with_structure( $controls );
 		}
 		$controls = self::page_options( $controls, isset( $tree ) ? $tree : array() );
 		$values   = null !== $values ? self::with_list_ids( $values, $controls, $at['node'] ) : null;
@@ -1473,7 +1511,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		if ( 0 === $from ) {
 			$out['categorias'] = $counts;
 		}
-		$notes = array( 'Cada fila: tipo · título · palabras. Los «atómicos» van por elementor/build-composition; los demás, por esta herramienta (add con su tipo; sus ajustes, con get).' );
+		$notes = array( 'Cada fila: tipo · título · palabras. Los «atómicos» van por elementor/build-composition; los demás, por esta herramienta (add con su tipo; sus ajustes, con get). También los que arman la página: container y, en páginas con secciones, section y column.' );
 		if ( null !== $next ) {
 			$out['sigue_desde'] = $next;
 			$notes[]            = 'Hay más: pide lo mismo con desde ' . $next . ', o filtra con category o search.';
@@ -1481,7 +1519,9 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		if ( $masked ) {
 			$notes[] = 'No se listan ' . $masked . ' que el editor esconde de su panel (versiones de antes que siguen pintando páginas hechas con ellas): con hidden true.';
 		}
-		if ( ! $rows ) {
+		if ( ! $rows && preg_match( '/contenedor|seccion|columna|container|section|column/', $search . ' ' . $want ) ) {
+			$notes = array( 'Los que arman la página van con esta misma herramienta: widget_type container (contenedor) y, en páginas hechas con secciones, section y column. Sus ajustes, con get.' );
+		} elseif ( ! $rows ) {
 			$notes = array( 'Ningún widget coincide' . ( '' !== $search ? ' con «' . self::clip( (string) $input['search'] ) . '»' : '' ) . '. Prueba otra palabra o lista todo (sin search ni category): este sitio tiene ' . $total . '.' );
 		}
 		$out['nota'] = implode( ' ', $notes );
@@ -1643,6 +1683,11 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 	 * falta su contexto) y si la pieza ya reventaba antes de este cambio (puede ser justo el que la arregla).
 	 */
 	private static function dry_checked( array $node, $post, $before = null ) {
+		if ( self::is_box( $node ) ) {
+			// Sólo la caja, sin lo que tiene dentro (que no cambia y pintarlo sería ejecutarlo). Vacía es normal; que reviente, no.
+			$dry = '' !== self::unpaintable( array( 'elements' => array() ) + $node ) ? '' : self::dry_render( array( 'elements' => array() ) + $node, $post->ID );
+			return is_wp_error( $dry ) ? $dry : '';
+		}
 		$cannot = self::unpaintable( $node );
 		if ( '' !== $cannot ) {
 			return $cannot;
@@ -1864,9 +1909,11 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 	 * Dónde va una pieza: `parent` ('' es la raíz), `index`, `wrap` (la envoltura que hace falta: '', container, section
 	 * o un contenedor atómico) y `words` (el lugar, en llano).
 	 *
-	 * @param string $moving El elemento que se mueve (no puede ir dentro de sí mismo).
+	 * @param string $moving  El elemento que se mueve (no puede ir dentro de sí mismo).
+	 * @param string $type_in Qué va ahí: un widget, o `container`, `section` o `column`.
 	 */
-	private static function place( array $tree, $place, $moving = '' ) {
+	private static function place( array $tree, $place, $moving = '', $type_in = '' ) {
+		$box    = in_array( $type_in, self::BOXES, true );
 		$place  = is_array( $place ) ? $place : array();
 		$anchor = '';
 		$mode   = '';
@@ -1884,10 +1931,13 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			return self::error( 'place', 'En place, at va como start, end o un número de posición.' );
 		}
 		if ( '' === $mode ) {
+			if ( 'column' === $type_in ) {
+				return self::error( 'place', 'Una columna va dentro de una sección: di inside con el id de la sección, o after o before con otra columna.' );
+			}
 			// Al nivel de la página: una envoltura como las que ya usa.
 			$index = 'start' === $at ? 0 : ( 'end' === $at ? count( $tree ) : min( count( $tree ), (int) $at ) );
 			$near  = $tree ? ( $index >= count( $tree ) ? $tree[ count( $tree ) - 1 ] : $tree[ $index ] ) : null;
-			return array( 'parent' => '', 'index' => $index, 'wrap' => self::wrapper_for( is_array( $near ) ? $near : null ), 'words' => $tree ? ( 0 === $index ? 'al principio de la página' : ( $index >= count( $tree ) ? 'al final de la página' : 'antes de ' . self::name_of( $tree[ $index ] ) ) ) : '' );
+			return array( 'parent' => '', 'index' => $index, 'wrap' => $box ? '' : self::wrapper_for( is_array( $near ) ? $near : null ), 'words' => $tree ? ( 0 === $index ? 'al principio de la página' : ( $index >= count( $tree ) ? 'al final de la página' : 'antes de ' . self::name_of( $tree[ $index ] ) ) ) : '' );
 		}
 		$hit = self::locate_unique( $tree, $anchor, 'el elemento de place' );
 		if ( is_wp_error( $hit ) ) {
@@ -1906,6 +1956,16 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			);
 			if ( $inside ) {
 				return self::error( 'place', 'Una pieza no se puede mover junto a sí misma ni dentro de sí misma.' );
+			}
+		}
+		if ( 'column' === $type_in ) {
+			return self::place_column( $hit, $mode, $at );
+		}
+		if ( 'section' === $type_in ) {
+			// Una sección va en la página o, una sola vez, dentro de una columna (sección interior).
+			$home = 'inside' === $mode ? $node : $hit['parent_node'];
+			if ( is_array( $home ) && ( 'column' !== ( $home['elType'] ?? '' ) || ! empty( $home['isInner'] ) || ! empty( self::section_of( $tree, $home )['isInner'] ) ) ) {
+				return self::error( 'place', 'Una sección va al nivel de la página o dentro de una columna de una sección principal. Ahí va un contenedor (widget_type container).' );
 			}
 		}
 		if ( 'inside' === $mode ) {
@@ -1933,7 +1993,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			// Junto a un widget, o junto a un contenedor que vive dentro de otro: en su mismo padre.
 			$parent = $hit['parent_node'];
 			if ( '' === $hit['parent'] ) {
-				return array( 'parent' => '', 'index' => $index, 'wrap' => self::wrapper_for( null ), 'words' => $words );
+				return array( 'parent' => '', 'index' => $index, 'wrap' => $box ? '' : self::wrapper_for( null ), 'words' => $words );
 			}
 			if ( is_array( $parent ) && 'widget' === ( $parent['elType'] ?? '' ) ) {
 				// Los contenedores de una pestaña o de un acordeón van uno por elemento de su lista: ahí el constructor tira
@@ -1941,12 +2001,32 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 				return self::error( 'place', 'Eso es ' . self::name_of( $node ) . ', el contenido de un elemento de ' . self::name_of( $parent ) . ': junto a él no va nada. Di inside con su id para ponerlo dentro, o after o before con «' . self::clip( (string) $parent['id'], 40 ) . '» para ponerlo junto a la pieza entera.' );
 			}
 			if ( is_array( $parent ) && 'section' === ( $parent['elType'] ?? '' ) ) {
-				return self::error( 'place', 'Ahí van columnas, no widgets: di inside con una columna de esa sección.' );
+				return self::error( 'place', 'Ahí van columnas: di inside con una columna de esa sección.' );
 			}
 			return array( 'parent' => $hit['parent'], 'index' => $index, 'wrap' => '', 'words' => $words );
 		}
 		// Junto a un contenedor o una sección de la raíz: una envoltura igual, a su lado.
-		return array( 'parent' => '', 'index' => $index, 'wrap' => self::wrapper_for( $node ), 'words' => $words );
+		return array( 'parent' => '', 'index' => $index, 'wrap' => $box ? '' : self::wrapper_for( $node ), 'words' => $words );
+	}
+
+	/** La sección donde está esa columna, o un arreglo vacío. */
+	private static function section_of( array $tree, array $column ) {
+		$hit = self::locate( $tree, (string) ( $column['id'] ?? '' ) );
+		return $hit && is_array( $hit['parent_node'] ) ? $hit['parent_node'] : array();
+	}
+
+	/** Una columna va dentro de una sección, o junto a otra columna. */
+	private static function place_column( array $hit, $mode, $at ) {
+		$node = $hit['node'];
+		$type = (string) ( $node['elType'] ?? '' );
+		if ( 'inside' === $mode && 'section' === $type ) {
+			$n = count( (array) ( $node['elements'] ?? array() ) );
+			return array( 'parent' => (string) $node['id'], 'index' => 'start' === $at ? 0 : ( 'end' === $at ? $n : min( $n, (int) $at ) ), 'wrap' => '', 'words' => 'dentro de ' . self::name_of( $node ) );
+		}
+		if ( 'inside' !== $mode && 'column' === $type ) {
+			return array( 'parent' => $hit['parent'], 'index' => $hit['index'] + ( 'after' === $mode ? 1 : 0 ), 'wrap' => '', 'words' => ( 'after' === $mode ? 'después de ' : 'antes de ' ) . self::name_of( $node ) );
+		}
+		return self::error( 'place', 'Una columna va dentro de una sección: di inside con el id de la sección, o after o before con otra columna.' );
 	}
 
 	/** La envoltura que usa esta página para un widget al nivel de la raíz: como su vecino o, vacía, la del sitio. */
@@ -2044,22 +2124,23 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			return $at;
 		}
 		$node = $at['node'];
-		if ( 'widget' !== ( $node['elType'] ?? '' ) ) {
-			return self::error( 'not_widget', 'Ese elemento es ' . self::name_of( $node ) . ', no un widget: aquí se cambian widgets. Su diseño, con digitalisimo-ia/classic-content (read_style y style).' );
-		}
-		$widget = self::widget( $node['widgetType'] ?? '' );
-		if ( $widget && self::is_atomic( $widget ) ) {
+		$widget = self::kind_of( $node );
+		if ( ( 'widget' !== ( $node['elType'] ?? '' ) && ! self::is_box( $node ) ) || ( $widget && self::is_atomic( $widget ) ) ) {
 			return self::error( 'atomic', self::ATOMIC_HINT );
 		}
-		$plan += array( 'element' => (string) $node['id'], 'node' => $node, 'at' => $at, 'name' => self::name_of( $node ), 'widget' => (string) ( $node['widgetType'] ?? '' ) );
+		$plan += array( 'element' => (string) $node['id'], 'node' => $node, 'at' => $at, 'name' => self::name_of( $node ), 'widget' => self::type_of( $node ) );
 		if ( 'configure' === $action ) {
 			$plan = self::plan_configure( $plan, $input, $widget );
 			return is_wp_error( $plan ) ? $plan : self::guard( $plan );
 		}
+		$column = 'column' === $plan['widget'];
+		if ( $column && in_array( $action, array( 'remove', 'move' ), true ) && count( (array) ( $at['parent_node']['elements'] ?? array() ) ) < 2 ) {
+			return self::error( 'place', 'Es la única columna de su sección, y una sección no puede quedarse sin columnas: ' . ( 'remove' === $action ? 'quita la sección entera (' . $at['parent'] . ').' : 'mueve la sección entera (' . $at['parent'] . ').' ) );
+		}
 		if ( 'remove' === $action ) {
 			$plan['after']  = self::detach( $tree, $node['id'] );
 			$plan['expect'] = self::expect( array( 'removed' => self::ids_of( $node ) ) );
-			return self::guard( $plan );
+			return self::guard( $column ? self::even_columns( $plan, array( $at['parent'] ) ) : $plan );
 		}
 		if ( 'duplicate' === $action ) {
 			$made           = array();
@@ -2068,14 +2149,14 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			$plan['piece']  = (string) $copy['id'];
 			$plan['after']  = self::insert( $tree, $at['parent'], $at['index'] + 1, $copy );
 			$plan['expect'] = self::expect( array( 'added' => self::ids_of( $copy ) ) );
-			return self::guard( $plan );
+			return self::guard( $column ? self::even_columns( $plan, array( $at['parent'] ) ) : $plan );
 		}
 		// move
 		if ( ! is_array( $input['place'] ?? null ) || ! $input['place'] ) {
 			return self::error( 'place', 'Falta place: a dónde se mueve ({after|before: id}, {inside: id, at: start|end} o {at: start|end}).' );
 		}
 		$without = self::detach( $tree, $node['id'] );
-		$place   = self::place( $tree, $input['place'], (string) $node['id'] );
+		$place   = self::place( $tree, $input['place'], (string) $node['id'], $plan['widget'] );
 		if ( is_wp_error( $place ) ) {
 			return $place;
 		}
@@ -2089,15 +2170,120 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		$made   = array();
 		$target = '' !== $place['parent'] ? self::locate( $without, $place['parent'] ) : null;
 		if ( '' !== $place['parent'] && ! self::allowed_child( $target ? $target['node'] : null, $node ) ) {
-			return self::error( 'place', 'Ese contenedor no admite un widget de ese tipo.' );
+			return self::error( 'place', 'Ese contenedor no admite una pieza de ese tipo.' );
 		}
-		$piece = self::wrapped( $node, $place['wrap'], $tree, $made );
+		// La marca de una columna es la de su sección; la de lo demás, si va dentro de otro.
+		$held  = self::is_box( $node ) ? self::inner( $node, $column ? ! empty( $target['node']['isInner'] ) : '' !== $place['parent'] ) : $node;
+		$piece = self::wrapped( $held, $place['wrap'], $tree, $made );
 		$after = self::insert( $without, $place['parent'], $place['index'], $piece );
 		$now   = is_array( $after ) ? self::locate( $after, $node['id'] ) : null;
 		$plan += array( 'place' => $place, 'piece' => (string) $piece['id'], 'after' => $after );
 		$plan['loose']  = array( (string) $node['id'] );
-		$plan['expect'] = self::expect( array( 'added' => array_values( array_diff( self::ids_of( $piece ), self::ids_of( $node ) ) ), 'moved' => $now && $now['parent'] !== $at['parent'] ? array( (string) $node['id'] ) : array() ) );
-		return self::guard( $plan );
+		$plan['expect'] = self::expect( array( 'added' => array_values( array_diff( self::ids_of( $piece ), self::ids_of( $node ) ) ), 'moved' => $now && $now['parent'] !== $at['parent'] ? array( (string) $node['id'] ) : array(), 'other' => array_map( 'strval', array_keys( array_diff_assoc( array_map( 'intval', self::inner_marks( $held ) ), array_map( 'intval', self::inner_marks( $node ) ) ) ) ) ) );
+		return self::guard( $column && $place['parent'] !== $at['parent'] ? self::even_columns( $plan, array( $at['parent'], $place['parent'] ) ) : $plan );
+	}
+
+	/** Un contenedor, sección o columna dentro de otro lleva la marca que le pone el editor (`isInner`); la de una columna es la de su sección. */
+	private static function inner( array $node, $inside ) {
+		$node['isInner'] = (bool) $inside;
+		if ( 'section' === ( $node['elType'] ?? '' ) ) {
+			foreach ( (array) ( $node['elements'] ?? array() ) as $i => $kid ) {
+				if ( is_array( $kid ) && 'column' === ( $kid['elType'] ?? '' ) ) {
+					$node['elements'][ $i ]['isInner'] = (bool) $inside;
+				}
+			}
+		}
+		return $node;
+	}
+
+	/** Esa marca, por pieza, en un contenedor y, si es una sección, en sus columnas: id => si está dentro de otro. */
+	private static function inner_marks( $node ) {
+		if ( ! self::is_box( $node ) ) {
+			return array();
+		}
+		$out = array( (string) $node['id'] => ! empty( $node['isInner'] ) );
+		foreach ( 'section' === $node['elType'] ? (array) ( $node['elements'] ?? array() ) : array() as $kid ) {
+			$out[ (string) $kid['id'] ] = ! empty( $kid['isInner'] );
+		}
+		return $out;
+	}
+
+	/** Lo único que cambia en las columnas de una sección cuando entra o sale una. */
+	const WIDTHS = array( '_column_size', '_inline_size', 'structure' );
+
+	/**
+	 * Cuando una sección gana o pierde una columna, todas quedan del mismo ancho, como en el editor: si no, la fila no suma
+	 * 100 % y se rompe. Lo que cambia por eso entra en lo esperado del plan (y en la tarjeta), y se guarda para deshacer.
+	 */
+	private static function even_columns( array $plan, array $sections ) {
+		$tree = $plan['after'];
+		foreach ( array_unique( $sections ) as $id ) {
+			$hit = is_array( $tree ) ? self::locate( $tree, $id ) : null;
+			if ( ! $hit ) {
+				continue;
+			}
+			$section = $hit['node'];
+			$columns = array_values( (array) $section['elements'] );
+			$n       = count( $columns );
+			foreach ( $columns as $i => $column ) {
+				$columns[ $i ]['settings'] = array( '_column_size' => round( 100 / max( 1, $n ), 3 ) + 0, '_inline_size' => null ) + (array) ( $column['settings'] ?? array() );
+			}
+			$section['elements'] = $columns;
+			$section['settings'] = array( 'structure' => (string) ( $n * 10 ) ) + (array) ( $section['settings'] ?? array() );
+			$tree                = self::put_node( $tree, $id, $section );
+		}
+		$plan['after'] = $tree;
+		$was           = self::flat( $plan['tree'] );
+		$now           = self::flat( (array) $tree );
+		foreach ( self::diff( $plan['tree'], (array) $tree, (array) $plan['loose'] )['settings'] as $id => $keys ) {
+			if ( ! array_diff( $keys, self::WIDTHS ) ) {
+				$plan['expect']['settings'][ $id ] = $keys;
+				$plan['widths'][ $id ]             = array( array_intersect_key( $was[ $id ]['settings'], array_flip( $keys ) ), array_intersect_key( $now[ $id ]['settings'], array_flip( $keys ) ), array_map( 'strval', array_keys( $was[ $id ]['settings'] ) ) );
+			}
+		}
+		if ( ! empty( $plan['widths'] ) ) {
+			array_unshift( $plan['warns'], 'Las columnas de esa sección quedan todas del mismo ancho.' );
+		}
+		return $plan;
+	}
+
+	/** El control de las columnas de una sección, con las distribuciones que ofrece el editor. */
+	private static function with_structure( array $controls ) {
+		$class = '\\Elementor\\Element_Section';
+		$list  = array();
+		if ( class_exists( $class ) && method_exists( $class, 'get_presets' ) ) {
+			foreach ( (array) call_user_func( array( $class, 'get_presets' ) ) as $presets ) {
+				foreach ( is_array( $presets ) ? $presets : array() as $one ) {
+					if ( isset( $one['key'], $one['preset'] ) ) {
+						$list[ (string) $one['key'] ] = implode( ' / ', array_map( 'strval', (array) $one['preset'] ) );
+					}
+				}
+			}
+		}
+		foreach ( $list ? array() : range( 1, 6 ) as $n ) {
+			$list[ (string) ( $n * 10 ) ] = $n . ' iguales';
+		}
+		$controls['structure'] = array( 'name' => 'structure', 'type' => 'select', 'label' => 'Columnas', 'options' => $list, 'own_type' => 'structure' ) + array_intersect_key( (array) ( $controls['structure'] ?? array() ), array( 'tab' => 1, 'section' => 1 ) ) + array( 'tab' => 'layout' );
+		return $controls;
+	}
+
+	/** Las columnas de una sección nueva, según su distribución (`structure`). */
+	private static function new_columns( $structure, array $tree, array &$made ) {
+		$n     = max( 1, (int) floor( (int) $structure / 10 ) );
+		$sizes = array();
+		$class = '\\Elementor\\Element_Section';
+		if ( class_exists( $class ) && method_exists( $class, 'get_presets' ) ) {
+			$preset = call_user_func( array( $class, 'get_presets' ), $n, (int) $structure % 10 );
+			$sizes  = array_values( (array) ( $preset['preset'] ?? array() ) );
+		}
+		$out = array();
+		for ( $i = 0; $i < $n; $i++ ) {
+			$id     = self::new_id( $tree, $made );
+			$made[] = $id;
+			$size   = isset( $sizes[ $i ] ) && is_numeric( $sizes[ $i ] ) ? $sizes[ $i ] + 0 : round( 100 / $n, 3 ) + 0;
+			$out[]  = array( 'id' => $id, 'elType' => 'column', 'settings' => array( '_column_size' => $size, '_inline_size' => null ), 'elements' => array(), 'isInner' => false );
+		}
+		return $out;
 	}
 
 	private static function plan_add( array $plan, array $input ) {
@@ -2109,7 +2295,9 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		if ( is_wp_error( $controls ) ) {
 			return $controls;
 		}
-		$controls = self::page_options( $controls, $plan['tree'] );
+		$type     = (string) $widget->get_name();
+		$box      = in_array( $type, self::BOXES, true );
+		$controls = self::page_options( 'section' === $type ? self::with_structure( $controls ) : $controls, $plan['tree'] );
 		$wanted   = isset( $input['settings'] ) ? $input['settings'] : array();
 		if ( is_object( $wanted ) ) {
 			$wanted = (array) $wanted;
@@ -2118,7 +2306,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			return self::error( 'settings', 'settings va como un objeto {clave: valor}.' );
 		}
 		// Lo que una versión anterior trae ya puesto al crearse (vacío en los demás): encima va lo pedido.
-		$base    = self::loaded_settings( array( 'id' => 'nuevo00', 'elType' => 'widget', 'widgetType' => (string) $widget->get_name(), 'settings' => array(), 'elements' => array(), 'isInner' => false ) );
+		$base    = $box ? array() : self::loaded_settings( array( 'id' => 'nuevo00', 'elType' => 'widget', 'widgetType' => (string) $widget->get_name(), 'settings' => array(), 'elements' => array(), 'isInner' => false ) );
 		foreach ( array_keys( $wanted ) as $key ) {
 			// Una pieza nueva lleva la lista que se pide: la de fábrica no se empareja con ella.
 			if ( 'repeater' === (string) ( $controls[ $key ]['type'] ?? '' ) ) {
@@ -2137,7 +2325,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		if ( $needs['missing'] ) {
 			return self::error( 'needs', 'No lo puse: ' . implode( ' ', $needs['missing'] ), 409 );
 		}
-		$place = self::place( $plan['tree'], $input['place'] ?? array() );
+		$place = self::place( $plan['tree'], $input['place'] ?? array(), '', $type );
 		if ( is_wp_error( $place ) ) {
 			return $place;
 		}
@@ -2145,7 +2333,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		$id       = self::new_id( $plan['tree'] );
 		$made[]   = $id;
 		$settings = self::with_item_ids( $checked['settings'], $controls );
-		$node     = array( 'id' => $id, 'elType' => 'widget', 'widgetType' => (string) $widget->get_name(), 'settings' => $settings, 'elements' => self::default_children( $widget, $plan['tree'], $made ), 'isInner' => false );
+		$node     = $box ? self::inner( array( 'id' => $id, 'elType' => $type, 'settings' => $settings + ( 'column' === $type ? array( '_column_size' => 100, '_inline_size' => null ) : array() ), 'elements' => 'section' === $type ? self::new_columns( $settings['structure'] ?? '10', $plan['tree'], $made ) : array(), 'isInner' => false ), 'column' === $type ? ! empty( ( self::locate( $plan['tree'], $place['parent'] )['node'] ?? array() )['isInner'] ) : '' !== $place['parent'] ) : array( 'id' => $id, 'elType' => 'widget', 'widgetType' => (string) $widget->get_name(), 'settings' => $settings, 'elements' => self::default_children( $widget, $plan['tree'], $made ), 'isInner' => false );
 		$lost = self::not_kept( $node, $widget, $controls );
 		if ( '' !== $lost ) {
 			return self::error( 'not_kept', $lost, 422 );
@@ -2157,7 +2345,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		}
 		$target = '' !== $place['parent'] ? self::locate( $plan['tree'], $place['parent'] ) : null;
 		if ( '' !== $place['parent'] && ! self::allowed_child( $target ? $target['node'] : null, $node ) ) {
-			return self::error( 'place', 'Ese contenedor no admite un widget de ese tipo: ponlo junto a él o en otro contenedor.' );
+			return self::error( 'place', 'Ese contenedor no admite una pieza de ese tipo: ponla junto a él o en otro contenedor.' );
 		}
 		$piece = self::wrapped( $node, $place['wrap'], $plan['tree'], $made );
 		$warns = $needs['notes'];
@@ -2168,9 +2356,10 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		if ( '' !== $dry ) {
 			$warns[] = $dry;
 		}
-		$plan += array( 'element' => $id, 'node' => $node, 'piece' => (string) $piece['id'], 'place' => $place, 'after' => self::insert( $plan['tree'], $place['parent'], $place['index'], $piece ), 'widget' => (string) $widget->get_name(), 'name' => '«' . self::clip( self::title( $widget ), 40 ) . '»', 'changed' => $checked['changed'], 'settings' => $settings );
+		$plan += array( 'element' => $id, 'node' => $node, 'piece' => (string) $piece['id'], 'place' => $place, 'after' => self::insert( $plan['tree'], $place['parent'], $place['index'], $piece ), 'widget' => $type, 'name' => $box ? array( 'container' => 'un contenedor vacío', 'section' => 'una sección', 'column' => 'una columna' )[ $type ] : '«' . self::clip( self::title( $widget ), 40 ) . '»', 'changed' => $checked['changed'], 'settings' => $settings );
 		$plan['expect'] = self::expect( array( 'added' => self::ids_of( $piece ) ) );
 		$plan  = self::with_checks( $plan, $checked, $controls, $warns );
+		$plan  = 'column' === $type ? self::even_columns( $plan, array( $place['parent'] ) ) : $plan;
 		$route = self::route( (string) $widget->get_name() );
 		if ( $route && ! is_wp_error( $plan ) ) {
 			// Para el modelo (va en el resultado, no en la tarjeta de la persona).
@@ -2193,6 +2382,9 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		}
 		$controls = self::page_options( $controls, $plan['tree'] );
 		$wanted   = isset( $input['settings'] ) ? $input['settings'] : null;
+		if ( 'section' === $plan['widget'] && ( is_array( $wanted ) || is_object( $wanted ) ) && isset( ( (array) $wanted )['structure'] ) ) {
+			return self::error( 'settings', 'Las columnas de una sección que ya existe se agregan, quitan o mueven una por una (add, remove o move con widget_type column); su ancho, con _inline_size en cada columna. No cambié nada.' );
+		}
 		if ( is_object( $wanted ) ) {
 			$wanted = (array) $wanted;
 		}
@@ -2727,8 +2919,12 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			} else {
 				$entry += array( 'piece' => (string) $plan['piece'] );
 				if ( 'move' === $action ) {
-					$entry += array( 'from' => array( 'parent' => $plan['at']['parent'], 'index' => $plan['at']['index'] ) );
+					$entry['inner'] = self::inner_marks( $plan['node'] );
+					$entry         += array( 'from' => array( 'parent' => $plan['at']['parent'], 'index' => $plan['at']['index'] ) );
 				}
+			}
+			if ( ! empty( $plan['widths'] ) ) {
+				$entry['widths'] = $plan['widths'];
 			}
 			// La copia para deshacer, ANTES de escribir. Desde aquí sólo se quita si se comprobó que la página está como antes.
 			$id     = self::add( $entry );
@@ -2952,8 +3148,28 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 					return $changed;
 				}
 				$without = self::detach( $tree, $piece['node']['id'] );
-				$after   = is_array( $without ) ? self::insert( $without, $parent, (int) ( $from['index'] ?? 0 ), $here['node'] ) : null;
+				$back    = ! empty( $entry['inner'] ) ? self::inner( $here['node'], ! empty( $entry['inner'][ $element ] ) ) : $here['node'];
+				$after   = is_array( $without ) ? self::insert( $without, $parent, (int) ( $from['index'] ?? 0 ), $back ) : null;
 				$touch   = self::ids_of( $piece['node'] );
+			}
+		}
+		if ( is_array( $after ) && ! empty( $entry['widths'] ) && is_array( $entry['widths'] ) ) {
+			// Los anchos de las otras columnas, como estaban; si alguien los cambió después, no se pisan.
+			foreach ( $entry['widths'] as $id => $pair ) {
+				$one = self::locate( $after, (string) $id );
+				if ( ! $one ) {
+					continue; // Era de la propia pieza.
+				}
+				$keys = array_unique( array_merge( array_keys( (array) $pair[0] ), array_keys( (array) $pair[1] ) ) );
+				$set  = (array) ( $one['node']['settings'] ?? array() );
+				if ( empty( $entry['pending'] ) && self::hash( array_intersect_key( $set, array_flip( $keys ) ) ) !== self::hash( (array) $pair[1] ) ) {
+					return $changed;
+				}
+				$set                     = array_diff_key( $set, array_flip( $keys ) ) + (array) $pair[0];
+				// En el orden en que estaban: la página queda idéntica, no sólo igual.
+				$one['node']['settings'] = array_intersect_key( array_merge( array_intersect_key( array_flip( (array) ( $pair[2] ?? array() ) ), $set ), $set ), $set );
+				$after                   = self::put_node( $after, (string) $id, $one['node'] );
+				$touch[]                 = (string) $id;
 			}
 		}
 		if ( ! is_array( $after ) || ! self::confined( $tree, $after, $touch ) ) {
@@ -3056,19 +3272,19 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		$wrapped = isset( $plan['place'] ) && '' !== (string) $plan['place']['wrap'] ? ' Va dentro de un contenedor nuevo, como los demás de la página.' : '';
 		$ack     = '';
 		if ( 'add' === $action ) {
-			$text = 'Voy a agregar la pieza ' . $plan['name'] . ' en ' . $where . ( '' !== $plan['place']['words'] ? ', ' . $plan['place']['words'] : '' ) . '.' . $wrapped;
+			$text = 'Voy a agregar ' . self::piece_words( $plan['widget'], $plan['name'] ) . ' en ' . $where . ( '' !== $plan['place']['words'] ? ', ' . $plan['place']['words'] : '' ) . '.' . $wrapped;
 			$sets = self::settings_words( $plan, $plan['changed'] );
 			$text .= '' !== $sets ? ' Con ' . $sets . '.' : '';
 			$text .= '' !== $inside ? ' ' . $inside : '';
 		} elseif ( 'configure' === $action ) {
-			$text = 'Voy a cambiar en la pieza ' . $plan['name'] . ', en ' . $where . ': ' . self::settings_words( $plan, (array) ( $diff['settings'][ $plan['element'] ] ?? array() ) ) . '.' . ( '' !== $inside ? ' ' . $inside : '' );
+			$text = 'Voy a cambiar en ' . self::piece_words( $plan['widget'], $plan['name'] ) . ', en ' . $where . ': ' . self::settings_words( $plan, (array) ( $diff['settings'][ $plan['element'] ] ?? array() ) ) . '.' . ( '' !== $inside ? ' ' . $inside : '' );
 			$ack  = $diff['removed'] ? 'Sí, quiero quitar también esas piezas de dentro.' : ( self::items_out( $plan ) ? 'Sí, quiero quitar esos elementos de la lista.' : '' );
 		} elseif ( 'move' === $action ) {
-			$text = 'Voy a mover la pieza ' . $plan['name'] . ' en ' . $where . ': ' . $plan['place']['words'] . '.' . $wrapped . ( '' !== $inside ? ' ' . $inside : '' );
+			$text = 'Voy a mover ' . self::piece_words( $plan['widget'], $plan['name'] ) . ' en ' . $where . ': ' . $plan['place']['words'] . '.' . $wrapped . ( '' !== $inside ? ' ' . $inside : '' );
 		} elseif ( 'duplicate' === $action ) {
-			$text = 'Voy a duplicar la pieza ' . $plan['name'] . ' en ' . $where . ': la copia queda justo después.' . ( '' !== $inside ? ' ' . $inside : '' );
+			$text = 'Voy a duplicar ' . self::piece_words( $plan['widget'], $plan['name'] ) . ' en ' . $where . ': la copia queda justo después.' . ( '' !== $inside ? ' ' . $inside : '' );
 		} else {
-			$text = 'Voy a quitar la pieza ' . $plan['name'] . ' de ' . $where . '.' . ( '' !== $inside ? ' ' . $inside : '' );
+			$text = 'Voy a quitar ' . self::piece_words( $plan['widget'], $plan['name'] ) . ' de ' . $where . '.' . ( '' !== $inside ? ' ' . $inside : '' );
 			$ack  = count( $diff['removed'] ) > 1 ? 'Sí, quiero quitarla con lo que tiene dentro.' : '';
 		}
 		$secret = self::lost_secrets( $plan );
@@ -3114,6 +3330,9 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 	 * ella, o que las que tiene quedan igual. '' si no tiene nada dentro.
 	 */
 	private static function inside_words( array $plan ) {
+		if ( 'section' === $plan['widget'] && 'add' === $plan['action'] ) {
+			return 'Trae ' . self::count_words( count( (array) $plan['node']['elements'] ), 'columna vacía', 'columnas vacías' ) . '.';
+		}
 		$diff   = $plan['diff'];
 		$action = $plan['action'];
 		$had    = isset( $plan['node'] ) ? count( self::ids_of( $plan['node'] ) ) - 1 : 0;
@@ -3159,12 +3378,13 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 
 	protected static function undo_card( array $plan ) {
 		$entry = $plan['entry'];
+		$piece = self::piece_words( $entry['widget'] ?? '', (string) ( $entry['name'] ?? '' ) );
 		$says  = array(
-			'add'       => 'Voy a quitar la pieza ' . (string) ( $entry['name'] ?? '' ) . ', que agregué a ' . (string) $entry['where'] . '.',
-			'duplicate' => 'Voy a quitar la copia de la pieza ' . (string) ( $entry['name'] ?? '' ) . ' que hice en ' . (string) $entry['where'] . '.',
-			'remove'    => 'Voy a devolver la pieza ' . (string) ( $entry['name'] ?? '' ) . ' a su lugar en ' . (string) $entry['where'] . ', con lo que tenía.',
-			'move'      => 'Voy a regresar la pieza ' . (string) ( $entry['name'] ?? '' ) . ' a donde estaba en ' . (string) $entry['where'] . '.',
-			'configure' => 'Voy a dejar la pieza ' . (string) ( $entry['name'] ?? '' ) . ' de ' . (string) $entry['where'] . ' como estaba antes de mi cambio.',
+			'add'       => 'Voy a quitar ' . $piece . ', que agregué a ' . (string) $entry['where'] . '.',
+			'duplicate' => 'Voy a quitar la copia de ' . $piece . ' que hice en ' . (string) $entry['where'] . '.',
+			'remove'    => 'Voy a devolver ' . $piece . ' a su lugar en ' . (string) $entry['where'] . ', con lo que tenía.',
+			'move'      => 'Voy a regresar ' . $piece . ' a donde estaba en ' . (string) $entry['where'] . '.',
+			'configure' => 'Voy a dejar ' . $piece . ' de ' . (string) $entry['where'] . ' como estaba antes de mi cambio.',
 		);
 		return array( 'text' => ( $says[ (string) ( $entry['action'] ?? '' ) ] ?? 'Voy a dejar ' . (string) $entry['where'] . ' como estaba antes de ese cambio.' ) . ( '' !== (string) ( $plan['kept_secrets'] ?? '' ) ? ' Ojo: ' . $plan['kept_secrets'] : '' ), 'undo' => false, 'server_input' => array( 'plan_seal' => self::seal( $plan ) ) );
 	}
