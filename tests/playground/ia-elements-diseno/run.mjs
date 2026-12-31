@@ -245,7 +245,7 @@ if ( modes.includes( 'codigo' ) ) {
 		const id = yes.resultado.datos.id;
 		await round( 'dejarlo sólo en una página', CODE, { action: 'update', id, where: [ made.pagina ] }, { ack: true, text: /sólo en «Página del diseño»/, after: async () => expect( await has( made.url ) && ! await has( made.url_otra ), 'corre sólo ahí' ) } );
 		await round( 'cambiar una parte', CODE, { action: 'update', id, find: 'x=1&y=2', with: 'x=9&y=2' }, { ack: true, done: ( s ) => JSON.stringify( s.piezas ).includes( 'x=9&y=2' ) } );
-		await round( 'apagarlo (sin casilla)', CODE, { action: 'status', id, on: false }, { text: /deja de correr/, after: async () => {
+		await round( 'apagarlo (sin casilla)', CODE, { action: 'switch', id, on: false }, { text: /deja de correr/, after: async () => {
 			expect( ! await has( made.url ), 'apagado, no corre' );
 		} } );
 		expect( await has( made.url ), 'y al deshacer vuelve a correr' );

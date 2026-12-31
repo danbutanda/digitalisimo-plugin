@@ -156,6 +156,7 @@ foreach ( array( $D, $K, $A ) as $class ) {
 	list( $schema ) = Digitalisimo_AI_Confirm::for_chat( $class::NAME, $def['input_schema'], $def['description'] );
 	check( isset( $def['input_schema']['properties']['seal'] ) && false === $def['input_schema']['additionalProperties'] && ! isset( $schema['properties']['seal'] ), 'D1: ' . $class::NAME . ': esquema cerrado, con seal declarada y escondida al modelo' );
 	foreach ( array_merge( ...array_values( $class::KEYS ) ) as $key ) check( isset( $def['input_schema']['properties'][ $key ] ), 'D1: ' . $class::NAME . ': ' . $key . ' está en el esquema' );
+	check( ! array_intersect( $class::ACTIONS, array( 'list', 'get', 'read', 'search', 'status', 'log', 'changes', 'label' ) ), 'D1: ninguna acción que cambia algo se llama como una lectura de la bitácora del MCP' );
 	check( in_array( 'digitalisimo_ia_builder_', $T::NOT_APPLIED_PREFIXES, true ) && 0 === strpos( $class::ERR, 'digitalisimo_ia_builder_' ), 'D1: sus errores dicen que no se hizo nada' );
 }
 
@@ -276,7 +277,7 @@ foreach ( array(
 	'una parte' => array( array( 'action' => 'update', 'find' => 'medidor.test/v', 'with' => 'medidor.test/w' ), true, '/cambia el código/' ),
 	'en una página' => array( array( 'action' => 'update', 'where' => array( $PAGE ) ), true, '/sólo en «Contacto» \(hoy, en todo el sitio\)/' ),
 	'el lugar y el orden' => array( array( 'action' => 'update', 'location' => 'body_end', 'priority' => 3, 'jquery' => true ), true, '/al final de la página .*orden pasa de 1 a 3.*jQuery/' ),
-	'apagarlo' => array( array( 'action' => 'status', 'on' => false ), false, '/deja de correr/' ),
+	'apagarlo' => array( array( 'action' => 'switch', 'on' => false ), false, '/deja de correr/' ),
 	'quitarlo' => array( array( 'action' => 'delete' ), false, '/papelera/' ),
 ) as $what => $case ) {
 	$mid = $codes();
@@ -373,7 +374,7 @@ check( array() === $seen, 'D11: una falsa, no: ' . t_json( $seen ) );
 /* ---------------- D12 ---------------- */
 $me   = get_current_user_id();
 $GLOBALS['users'][ $me ]['caps'] = array_values( array_diff( $keep, array( 'manage_options', 'edit_theme_options' ) ) );
-foreach ( array( array( $D, array( 'action' => 'get' ) ), array( $D, array( 'action' => 'maintenance', 'mode' => 'off' ) ), array( $K, array( 'action' => 'list' ) ), array( $K, array( 'action' => 'status', 'id' => $cid, 'on' => false ) ), array( $A, array( 'action' => 'list' ) ), array( $A, array( 'action' => 'remove', 'id' => 1 ) ) ) as $case ) check( is_wp_error( $case[0]::permission( $case[1] ) ) && 403 === $stat( $case[0]::permission( $case[1] ) ), 'D12: sin ser quien administra, no: ' . t_json( $case[1] ) );
+foreach ( array( array( $D, array( 'action' => 'get' ) ), array( $D, array( 'action' => 'maintenance', 'mode' => 'off' ) ), array( $K, array( 'action' => 'list' ) ), array( $K, array( 'action' => 'switch', 'id' => $cid, 'on' => false ) ), array( $A, array( 'action' => 'list' ) ), array( $A, array( 'action' => 'remove', 'id' => 1 ) ) ) as $case ) check( is_wp_error( $case[0]::permission( $case[1] ) ) && 403 === $stat( $case[0]::permission( $case[1] ) ), 'D12: sin ser quien administra, no: ' . t_json( $case[1] ) );
 $GLOBALS['users'][ $me ]['caps'] = $keep;
 $one = $run( 'digitalisimo-ia/builder-code', array( 'action' => 'create', 'title' => 'MCP', 'code' => $js ) );
 check( ! empty( $one['needs_confirmation'] ), 'D12: por el MCP, el código va en dos pasos' );

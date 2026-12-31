@@ -1758,7 +1758,7 @@ pedido, `estilo`, para que el texto fijo de cada petición no crezca:
   páginas los usan, pantallas, mantenimiento) o, con `tab`, `section` o `control`, el esquema real y los valores
   (`Digitalisimo_AI_Widget_Schema`, que ya sabe leer y validar controles). `set` cambia ajustes del sitio o, con `post_id`, los
   de esa página; las listas globales se cambian fila por fila, por su `_id`. `maintenance`; `revisions` y `restore`; `undo`.
-- **`digitalisimo-ia/builder-code`** (código propio): `list`, `get`, `create`, `update`, `status`, `delete`, `undo`.
+- **`digitalisimo-ia/builder-code`** (código propio): `list`, `get`, `create`, `update`, `switch`, `delete`, `undo`.
 - **`digitalisimo-ia/builder-assets`** (fuentes e íconos): `list`, `get`, `add_font`, `update_font`, `add_icons`, `remove`, `undo`.
 - Las tres del editor nuevo (variables, clases, estilos de fábrica) **no se duplican**: siguen siendo las del constructor,
   envueltas para que su tarjeta diga a cuántas páginas afecta, se nieguen si algo cambió desde la tarjeta y se puedan
