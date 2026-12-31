@@ -469,11 +469,16 @@ namespace {
 		public function __construct( $group ) { $this->group = $group; }
 		public function get_fields() { return array_fill_keys( digi_group_parts( $this->group ), array() ); }
 	}
+	if ( ! class_exists( '\Elementor\Core\Frontend\Performance' ) ) {
+		eval( 'namespace Elementor\\Core\\Frontend; class Performance { private static $use = false; public static function set_use_style_controls( $v ) { self::$use = $v; } public static function is_use_style_controls() { return self::$use; } }' ); // phpcs:ignore
+	}
 	\Elementor\Plugin::$instance = (object) array( 'controls_manager' => new Digi_Groups() );
 	class Digi_Stack_Base {
 		public $keys = array();
 		public $twice = array();
-		public function get_controls() { return $this->keys; }
+		// En la página pública el núcleo guarda aparte los controles de estilo, y get_controls() no los da salvo que se pida
+		// (Performance::set_use_style_controls()).
+		public function get_controls() { return ! empty( $GLOBALS['digi_front'] ) && ! \Elementor\Core\Frontend\Performance::is_use_style_controls() ? array() : $this->keys; }
 		private function put( $key ) { if ( isset( $this->keys[ $key ] ) ) { $this->twice[] = $key; } $this->keys[ $key ] = array(); }
 		public function start_controls_section( $name, $args ) {}
 		public function end_controls_section() {}
@@ -490,6 +495,10 @@ namespace {
 		eval( 'class Digi_Stack_' . $n . ' extends Digi_Stack_Base { use \\Digitalisimo\\Elements\\Legacy\\Legacy_Adapter; const LEGACY_ID = "' . $id . '"; public function run() { $this->register_controls(); return $this->twice; } }' ); // phpcs:ignore
 		$class = 'Digi_Stack_' . $n;
 		$twice = ( new $class() )->run();
+		$GLOBALS['digi_front'] = true;
+		$front = ( new $class() )->run();
+		$GLOBALS['digi_front'] = false;
+		check_adapter( ! $front && ! \Elementor\Core\Frontend\Performance::is_use_style_controls(), 'En la página pública, estilos registrados dos veces en ' . $id . ': ' . implode( ', ', array_slice( $front, 0, 5 ) ) );
 		check_adapter( ! $twice, 'Estilos registrados dos veces en ' . $id . ': ' . implode( ', ', array_slice( $twice, 0, 5 ) ) );
 		// Y ninguno se pierde por parecerse a otro: cada estilo del mapa quedó, entero.
 		$keys = ( function ( $class ) { $one = new $class(); $one->run(); return $one->keys; } )( $class );

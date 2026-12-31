@@ -67,8 +67,10 @@ trait Legacy_Adapter {
 		}
 		// Se pone al día con lo que se va registrando: un mapa puede traer dos veces un nombre, o uno que un grupo ya creó. Se
 		// queda el primero, que es lo que hace el constructor (y además deja un aviso en el registro de errores).
-		$existing = array_keys( (array) $this->get_controls() );
-		$first    = $existing;
+		// `$first`, lo del widget propio, se lee como siempre: de él depende qué grupos se agregan, y en la página pública no
+		// incluye los estilos. `$existing` sí los incluye: es sólo para no registrar dos veces el mismo nombre.
+		$first    = array_keys( (array) $this->get_controls() );
+		$existing = $this->all_names();
 		$this->start_controls_section( 'digitalisimo_legacy_style', array(
 			'label' => 'Estilo heredado',
 			'tab'   => \Elementor\Controls_Manager::TAB_STYLE,
@@ -113,7 +115,7 @@ trait Legacy_Adapter {
 					$args['exclude'] = array_merge( (array) ( $args['exclude'] ?? array() ), $taken );
 				}
 				$this->add_group_control( $control['group'], $args );
-				$existing = array_keys( (array) $this->get_controls() );
+				$existing = $this->all_names();
 				continue;
 			}
 			$existing[] = $name;
@@ -133,6 +135,21 @@ trait Legacy_Adapter {
 			}
 		}
 		$this->end_controls_section();
+	}
+
+	/** Los nombres de todos los controles ya registrados, también los de estilo, que en la página pública se guardan aparte. */
+	private function all_names(): array {
+		$front = '\Elementor\Core\Frontend\Performance';
+		if ( ! class_exists( $front ) || ! method_exists( $front, 'set_use_style_controls' ) ) {
+			return array_keys( (array) $this->get_controls() );
+		}
+		$was = $front::is_use_style_controls();
+		$front::set_use_style_controls( true );
+		try {
+			return array_keys( (array) $this->get_controls() );
+		} finally {
+			$front::set_use_style_controls( $was );
+		}
 	}
 
 	/** Los controles que crea un grupo del constructor, sin su prefijo. */
