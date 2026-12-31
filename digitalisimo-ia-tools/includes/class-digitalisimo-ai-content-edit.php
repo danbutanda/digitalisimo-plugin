@@ -256,7 +256,7 @@ final class Digitalisimo_AI_Content_Edit extends Digitalisimo_AI_Content_Tool {
 					}
 				}
 				if ( self::would_save( self::COLUMNS[ $key ], $text, $id ) !== $text ) {
-					return self::error( 'filtered', self::FILTERED );
+					return self::filtered( self::COLUMNS[ $key ], $text, $id );
 				}
 				return $text;
 			case 'slug':

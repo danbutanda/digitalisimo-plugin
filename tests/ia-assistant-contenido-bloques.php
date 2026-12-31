@@ -33,7 +33,7 @@ function wp_update_post( $data, $err = false ) {
 	$GLOBALS['updated_posts'][] = $data;
 	return $id;
 }
-function sanitize_post_field( $field, $value, $id, $context ) { return current_user_can( 'unfiltered_html' ) ? $value : preg_replace( '#<script\b.*?</script>#is', '', (string) $value ); }
+function sanitize_post_field( $field, $value, $id, $context ) { return current_user_can( 'unfiltered_html' ) ? $value : preg_replace( array( '#<script\b.*?</script>#is', '#<[a-z0-9]+[.@][^>]*>#i' ), '', (string) $value ); }
 function post_type_supports( $type, $what ) { return true; }
 function post_type_exists( $type ) { return true; }
 function wp_save_post_revision( $id ) { $GLOBALS['revisions'][] = (int) $id; return 900; }
@@ -357,4 +357,11 @@ check( 'trash' === $GLOBALS['posts'][ $pat ]->post_status, 'B14: el patrón se f
 $c = t_card( t_ask( $NAME, array( 'action' => 'undo', 'change_id' => t_sent()['datos']['change_id'] ?? '' ) ) );
 check( ! empty( $c['ack'] ) && false !== strpos( $c['text'], 'uno.test' ), 'B14: y sacar de la papelera un patrón que la lleva: ' . t_json( $c ) );
 
+// B15: un correo entre «<» y «>» no es código.
+$caps = $GLOBALS['users'][1]['caps'];
+$GLOBALS['users'][1]['caps'] = array_values( array_diff( $caps, array( 'unfiltered_html' ) ) );
+$sin = $mk( array( 'post_title' => 'Con correo', 'post_content' => "<!-- wp:paragraph -->\n<p>Hola.</p>\n<!-- /wp:paragraph -->" ) );
+$ev  = t_ask( $NAME, array( 'action' => 'replace', 'post_id' => $sin, 'block' => '1', 'content' => "<!-- wp:paragraph -->\n<p>Escribe a <ana@tienda.test></p>\n<!-- /wp:paragraph -->" ) );
+check( ! t_card( $ev ) && false === strpos( $said(), 'código' ) && false !== strpos( $said(), 'sin esos signos' ), 'B15: ' . $said() );
+$GLOBALS['users'][1]['caps'] = $caps;
 echo "OK ia-assistant-contenido-bloques: {$GLOBALS['checks']} comprobaciones\n";

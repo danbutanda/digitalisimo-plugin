@@ -297,6 +297,9 @@ check( is_array( $r ) && 'Ventas &amp; Servicios' === json_decode( get_post_meta
 $r = wp_get_ability( $TOOL )->execute( array( 'action' => 'update', 'post_id' => $mapa, 'element_id' => 'ht00001', 'changes' => array( array( 'key' => 'title', 'value' => 'Hola <img src=x onerror=alert(1)>' ) ) ) );
 check( is_wp_error( $r ) || empty( $r['ok'] ), 'K12: un texto que la limpieza cambiaría (onerror) se rechaza, no se guarda limpio en silencio' );
 
+$ev = t_ask( $NAME, array( 'action' => 'update', 'post_id' => $mapa, 'element_id' => 'ht00001', 'changes' => array( array( 'key' => 'title', 'value' => 'Escribe a <ana@tienda.test>' ) ) ), 'cambia' );
+check( ! t_card( $ev ) && false === strpos( k_detail( $ev ), 'código' ) && false !== strpos( k_detail( $ev ), 'sin esos signos: «Escribe a ana@tienda.test»' ), 'K12: un correo entre «<» y «>» no es código, y se dice cómo sí: ' . k_detail( $ev ) );
+
 /* ---------------- K13: candado y relectura después de los avisos ---------------- */
 $doble = k_doc( '', 'Doble', array( k_w( 'd100001', 'heading', array( 'title' => 'Uno' ) ), k_w( 'd200002', 'heading', array( 'title' => 'Dos' ) ) ) );
 $GLOBALS['k_otro'] = $doble;

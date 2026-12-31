@@ -35,7 +35,7 @@ function wp_update_post( $data, $err = false ) {
 	$GLOBALS['updated_posts'][] = $data;
 	return $id;
 }
-function sanitize_post_field( $field, $value, $id, $context ) { return current_user_can( 'unfiltered_html' ) ? $value : preg_replace( '#<script\b.*?</script>#is', '', (string) $value ); }
+function sanitize_post_field( $field, $value, $id, $context ) { return current_user_can( 'unfiltered_html' ) ? $value : preg_replace( array( '#<script\b.*?</script>#is', '#<[a-z0-9]+[.@][^>]*>#i' ), '', (string) $value ); }
 function wp_unique_post_slug( $slug, $id, $status, $type, $parent ) { foreach ( $GLOBALS['posts'] as $p ) if ( (int) $p->ID !== (int) $id && $p->post_type === $type && ( $p->post_name ?? '' ) === $slug ) return $slug . '-2'; return $slug; }
 function add_post_meta( $id, $k, $v ) { $GLOBALS['meta'][ $id ][ $k ] = wp_unslash( $v ); return true; }
 function delete_post_meta( $id, $k ) { unset( $GLOBALS['meta'][ $id ][ $k ] ); return true; }
@@ -471,6 +471,17 @@ $T2 = 'Digitalisimo_AI_Assistant_Tools';
 foreach ( array( 'Escribe a <ana@tienda.test>' => false, 'Escribe a <ana.r+x@tienda.com.mx>.' => false, '<ana@tienda.test onclick=x()>' => true, '<script>x()</script> <ana@tienda.test>' => true, '<a@b.c/onload=x()>' => true ) as $text => $yes ) check( $yes === $T2::string_needs_review( $text ), 'E15: ' . $text . ( $yes ? ' se revisa' : ' no es código' ) );
 $c = t_card( t_ask( $NAME, array( 'action' => 'update', 'post_id' => $vid, 'set' => array( 'excerpt' => 'Escribe a <ana@tienda.test>' ) ) ) );
 check( $c && empty( $c['ack'] ) && false === stripos( t_json( $c ), 'código' ), 'E15: la tarjeta no habla de código por un correo: ' . t_json( $c ) );
+check( false !== strpos( implode( ' ', $c['warnings'] ), '«<ana@tienda.test>» no se verá en la página' ), 'E15: y dice que así no se verá: ' . t_json( $c['warnings'] ) );
+foreach ( array( array( 'Escribe a ana@tienda.test', 'excerpt' ), array( 'Ventas <ana@tienda.test>', 'email_to' ), array( 'Ventas <ana@tienda.test>', 'find' ) ) as $caso ) check( array() === $T2::card_stats( array( $caso[1] => $caso[0] ) )['tagged'], 'E15: donde sí va así, sin aviso: ' . $caso[1] );
+$caps = $GLOBALS['users'][1]['caps'];
+$GLOBALS['users'][1]['caps'] = array_values( array_diff( $caps, array( 'unfiltered_html' ) ) );
+$ev = t_ask( $NAME, array( 'action' => 'update', 'post_id' => $vid, 'set' => array( 'excerpt' => 'Escribe a <ana@tienda.test>' ) ) );
+$r  = t_json( t_sent() );
+check( ! t_card( $ev ) && false === strpos( $r, 'código' ) && false !== strpos( $r, 'sin esos signos' ), 'E15: a quien no tiene HTML libre tampoco se le habla de código: ' . $r );
+$ev = t_ask( $NAME, array( 'action' => 'update', 'post_id' => $vid, 'set' => array( 'excerpt' => '<ana@tienda.test><script>x()</script>' ) ) );
+$r  = t_json( t_sent() );
+check( ! t_card( $ev ) && false !== strpos( $r, 'código' ), 'E15: si además lleva código, sí: ' . $r );
+$GLOBALS['users'][1]['caps'] = $caps;
 // E16: con el registro ocupado se espera una vez por petición, no en cada escritura.
 $reg  = Digitalisimo_AI_Assistant_Guard::lock( 'reg_' . substr( md5( Digitalisimo_AI_Content_Edit::CHANGES ), 0, 12 ), 60 );
 $wait = function () { return 1; };

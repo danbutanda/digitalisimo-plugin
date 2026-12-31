@@ -1056,6 +1056,14 @@ final class Digitalisimo_AI_Assistant_Tools {
 		return false;
 	}
 
+	/** Un correo entre «<» y «>»: ni código ni etiqueta, pero en una página el navegador lo oculta. */
+	const MAIL_TAG = '/<([a-z0-9][a-z0-9._%+-]*@[a-z0-9-]+(?:\.[a-z0-9-]+)+)>/i';
+
+	/** Lo mismo con los correos de MAIL_TAG sin sus signos. */
+	public static function bare_mails( $value ) {
+		return is_array( $value ) ? array_map( array( __CLASS__, 'bare_mails' ), $value ) : ( is_string( $value ) ? (string) preg_replace( self::MAIL_TAG, '$1', $value ) : $value );
+	}
+
 	/** El criterio de needs_review() para un texto. */
 	public static function string_needs_review( $text ) {
 		$text = (string) $text;
@@ -1066,7 +1074,7 @@ final class Digitalisimo_AI_Assistant_Tools {
 			return true;
 		}
 		// Un correo entre «<» y «>» («Escribe a <ana@tienda.test>») no es código: el navegador no ejecuta nada con eso.
-		$text = (string) preg_replace( '/<([a-z0-9][a-z0-9._%+-]*@[a-z0-9-]+(?:\.[a-z0-9-]+)+)>/i', '$1', $text );
+		$text = (string) preg_replace( self::MAIL_TAG, '$1', $text );
 		// XML de composición de Elementor: sólo etiquetas e-* con configuration-id (sin texto ni otros atributos).
 		if ( '' === trim( (string) preg_replace( '#<\s*/?\s*e-[a-z0-9-]+(\s+configuration-id\s*=\s*("[A-Za-z0-9_.:-]*"|\'[A-Za-z0-9_.:-]*\'))?\s*/?\s*>#i', '', $text ) ) ) {
 			return false;
@@ -2450,7 +2458,7 @@ final class Digitalisimo_AI_Assistant_Tools {
 	}
 
 	private static function card_state() {
-		return array( 'hidden' => 0, 'invisible' => 0, 'hosts' => array(), 'html' => false, 'code' => false, 'emails' => 0, 'status' => array(), 'amounts' => array() );
+		return array( 'hidden' => 0, 'invisible' => 0, 'hosts' => array(), 'html' => false, 'code' => false, 'emails' => 0, 'tagged' => array(), 'status' => array(), 'amounts' => array() );
 	}
 
 	/** Lo que se vio al revisar la entrada para la tarjeta (secretos, invisibles, otros dominios, código…). */
@@ -2541,6 +2549,10 @@ final class Digitalisimo_AI_Assistant_Tools {
 		}
 		if ( preg_match( '#<\s*/?\s*[a-z!]#i', $text ) ) {
 			$st['html'] = true;
+		}
+		// «Ventas <ventas@…>» sí se escribe así en el destinatario de un correo, y lo que se busca no se guarda.
+		if ( ! preg_match( '/mail|correo|(^|_)(to|cc|bcc|from|reply|find|search)(_|$)/i', (string) $key ) && preg_match_all( self::MAIL_TAG, $text, $m ) ) {
+			$st['tagged'] = array_values( array_unique( array_merge( $st['tagged'], $m[0] ) ) );
 		}
 		// Código: el mismo criterio que decide si un borrador pasa por la tarjeta (needs_review()).
 		if ( self::string_needs_review( $text ) && ! preg_match( '/^[^<:@]*$/', $text ) ) {

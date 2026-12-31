@@ -486,7 +486,7 @@ final class Digitalisimo_AI_Content_Blocks extends Digitalisimo_AI_Content_Tool 
 			$unknown[ $name ] = true;
 		}
 		if ( self::would_save( 'post_content', $markup ) !== $markup ) {
-			return self::error( 'filtered', self::FILTERED );
+			return self::filtered( 'post_content', $markup );
 		}
 		return array( 'seq' => array_values( array_filter( $seq, 'is_array' ) ), 'markup' => $markup, 'unknown' => array_keys( $unknown ) );
 	}
@@ -812,7 +812,7 @@ final class Digitalisimo_AI_Content_Blocks extends Digitalisimo_AI_Content_Tool 
 			return self::error( 'unsafe', 'Con ese cambio el contenido no volvería a leerse igual. No cambié nada.' );
 		}
 		if ( self::would_save( 'post_content', $content, (int) $post->ID ) !== $content ) {
-			return self::error( 'filtered', self::ucfirst( self::phrase( $post ) ) . ' tiene (o el cambio trae) código que tu usuario no puede publicar y WordPress se lo quitaría al guardar. No cambié nada.' );
+			return self::filtered( 'post_content', $content, (int) $post->ID, self::ucfirst( self::phrase( $post ) ) . ' tiene (o el cambio trae) código que tu usuario no puede publicar y WordPress se lo quitaría al guardar. No cambié nada.' );
 		}
 		foreach ( array( 'post_title', 'post_excerpt' ) as $column ) {
 			if ( self::would_save( $column, (string) $post->$column, (int) $post->ID ) !== (string) $post->$column ) {

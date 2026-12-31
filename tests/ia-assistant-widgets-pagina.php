@@ -966,6 +966,8 @@ $GLOBALS['users'][1]['caps'] = array_values( array_diff( $caps, array( 'unfilter
 $is   = function () use ( $pk ) { return w_tree( $pk ); };
 $seen = json_decode( $old, true );
 $ok   = $raw( $conf38 = array( 'action' => 'configure', 'post_id' => $pk, 'element_id' => 'tk00001', 'settings' => array( 'title' => 'Hola a todos' ) ) );
+$mail = $raw( array( 'action' => 'configure', 'post_id' => $pk, 'element_id' => 'tk00001', 'settings' => array( 'title' => 'Escribe a <ana@tienda.test>' ) ) );
+check( is_wp_error( $mail ) && false === strpos( w_msg( $mail ), 'código' ) && false !== strpos( w_msg( $mail ), 'sin esos signos' ), 'W38: un correo entre «<» y «>» no es código: ' . w_msg( $mail ) );
 $want = $seen;
 $want[0]['elements'][0]['settings']['title'] = 'Hola a todos';
 check( ! is_wp_error( $ok ) && $want === $is(), 'W38: con un «&» en su propio enlace, el de una lista y un mapa al lado, el título cambia y lo demás queda idéntico: ' . w_msg( $ok ) . w_raw( $pk ) );

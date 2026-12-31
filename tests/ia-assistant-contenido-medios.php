@@ -43,7 +43,7 @@ function wp_update_attachment_metadata( $id, $m ) { $GLOBALS['meta'][ (int) $id 
 function wp_attachment_is_image( $id ) { return 0 === strpos( (string) ( $GLOBALS['posts'][ (int) $id ]->post_mime_type ?? '' ), 'image/' ); }
 function wp_get_original_image_path( $id, $unfiltered = false ) { $m = wp_get_attachment_metadata( $id ); return empty( $m['original_image'] ) ? get_attached_file( $id ) : dirname( get_attached_file( $id ) ) . '/' . $m['original_image']; }
 function delete_post_meta( $id, $k ) { unset( $GLOBALS['meta'][ (int) $id ][ $k ] ); return true; }
-function sanitize_post_field( $field, $value, $id, $context ) { return current_user_can( 'unfiltered_html' ) ? $value : preg_replace( '#<script\b.*?</script>#is', '', (string) $value ); }
+function sanitize_post_field( $field, $value, $id, $context ) { return current_user_can( 'unfiltered_html' ) ? $value : preg_replace( array( '#<script\b.*?</script>#is', '#<[a-z0-9]+[.@][^>]*>#i' ), '', (string) $value ); }
 function wp_update_post( $data, $err = false ) {
 	$id = (int) $data['ID'];
 	if ( ! isset( $GLOBALS['posts'][ $id ] ) ) return $err ? new WP_Error( 'db', 'No.' ) : 0;
@@ -560,6 +560,11 @@ check( true === ( $sent['incompleto'] ?? null ) && array() === $sent['archivos']
 foreach ( $lista as $id ) wp_delete_attachment( $id, true );
 unset( $GLOBALS['posts'][ $lugar ], $GLOBALS['meta'][ $lugar ] );
 // Lo tapado no se guarda, y el código en una descripción pide casilla.
+$caps = $GLOBALS['users'][1]['caps'];
+$GLOBALS['users'][1]['caps'] = array_values( array_diff( $caps, array( 'unfiltered_html' ) ) );
+$ev = t_ask( $NAME, array( 'action' => 'update', 'media_id' => $mostrador, 'set' => array( 'description' => 'Escribe a <ana@tienda.test>' ) ) );
+check( ! t_card( $ev ) && false === strpos( $said(), 'código' ) && false !== strpos( $said(), 'sin esos signos' ), 'R1: un correo entre «<» y «>» no es código: ' . $said() );
+$GLOBALS['users'][1]['caps'] = $caps;
 $ev = t_ask( $NAME, array( 'action' => 'update', 'media_id' => $mostrador, 'set' => array( 'description' => 'Plano. password: [clave oculta]' ) ) );
 check( ! t_card( $ev ) && false !== strpos( $said(), 'la clave de verdad se pierde' ), 'R1: una descripción con la clave tapada no llega ni a tarjeta: ' . $said() );
 $ev = t_ask( $NAME, array( 'action' => 'update', 'media_id' => $mostrador, 'set' => array( 'description' => 'Plano <img src="x" alt="a>b" onerror="a()">' ) ) );

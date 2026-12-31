@@ -428,7 +428,7 @@ final class Digitalisimo_AI_Content_Media extends Digitalisimo_AI_Content_Tool {
 				return self::error( 'too_big', 'Ese texto es demasiado largo.' );
 			}
 			if ( self::would_save( $column, $text, (int) $att->ID ) !== $text ) {
-				return self::error( 'filtered', self::FILTERED );
+				return self::filtered( $column, $text, (int) $att->ID );
 			}
 			if ( $text !== (string) $att->$column ) {
 				$changes[ $key ] = array( (string) $att->$column, $text );

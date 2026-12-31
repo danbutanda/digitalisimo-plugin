@@ -371,5 +371,13 @@ abstract class Digitalisimo_AI_Content_Tool extends Digitalisimo_AI_Sealed_Tool 
 		return (string) wp_unslash( sanitize_post_field( $field, wp_slash( (string) $value ), (int) $post_id, 'db' ) );
 	}
 
+	/** Por qué ese texto no se guardaría igual. Un correo entre «<» y «>» no es código, y así se le dice a la persona. */
+	protected static function filtered( $field, $text, $post_id = 0, $why = self::FILTERED ) {
+		$bare = Digitalisimo_AI_Assistant_Tools::bare_mails( (string) $text );
+		return self::error( 'filtered', $bare !== (string) $text && self::would_save( $field, $bare, $post_id ) === $bare ? self::MAIL_HIDDEN : $why );
+	}
+
+	const MAIL_HIDDEN = 'Un correo entre «<» y «>» no se ve en la página: el navegador lo toma por una etiqueta, y al guardar desde tu usuario WordPress lo quitaría. Escribe el correo sin esos signos. No cambié nada.';
+
 	const FILTERED = 'Al guardar, WordPress quitaría de ahí código que tu usuario no puede publicar, y quedaría distinto de lo que pides. No cambié nada.';
 }
