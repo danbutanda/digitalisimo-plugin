@@ -223,9 +223,9 @@ part( 'codigo', async () => {
 part( 'nombre', async () => {
 	await round( 'renombrar', { action: 'rename', template_id: P.principal, title: 'Principal & «nueva»' }, { card: [ /se llamará/ ], after: async () => { const p = await photo(); expect( p.plantillas[ P.principal ].post_title === 'Principal & nueva' || /Principal/.test( p.plantillas[ P.principal ].post_title ), 'el nombre queda' ); } } );
 	// Lo pendiente de una persona sigue a la vista después de cambiar el nombre: la fecha no se mueve.
-	await step( 'hacer', { que: 'pendiente', id: P.principal } );
+	await step( 'hacer', { ...WHO, que: 'pendiente', id: P.principal } );
 	await yes( await ask( { action: 'rename', template_id: P.principal, title: 'Otro nombre' } ) );
-	expect( ( await step( 'hacer', { que: 've_pendiente', id: P.principal } ) ).ve, 'renombrar no esconde los cambios sin publicar' );
+	expect( ( await step( 'hacer', { ...WHO, que: 've_pendiente', id: P.principal } ) ).ve, 'renombrar no esconde los cambios sin publicar' );
 	await yes( await ask( { action: 'rename', template_id: P.principal, title: 'Principal' } ) );
 	const set = await ask( { action: 'settings', template_id: P.principal, settings: { content_wrapper_html_tag: 'nav' } } );
 	expect( ! set.tarjeta && /sin publicar/.test( set.resultado?.detalle || '' ), 'los ajustes no se cambian encima de cambios sin publicar', set.resultado );
@@ -259,7 +259,7 @@ part( 'copias', async () => {
 	const kept = ( await photo() ).plantillas[ oferta ];
 	expect( kept.meta._elementor_data[ 0 ].includes( 'OFERTA GUARDADA' ) && ! kept.meta._elementor_data[ 0 ].includes( 'OTRA PARTE' ) && ! kept.meta._elementor_data[ 0 ].includes( 'aaa0002' ), 'la plantilla lleva sólo esa sección, con ids propios', kept.meta._elementor_data );
 	expect( ! ( await visit( HOME ) ).includes( 'OFERTA GUARDADA' ), 'guardada en la biblioteca no se ve en el sitio' );
-	const tree = async ( id ) => ( await step( 'hacer', { que: 'arbol', id } ) ).arbol;
+	const tree = async ( id ) => ( await step( 'hacer', { ...WHO, que: 'arbol', id } ) ).arbol;
 	const was = await tree( P.contacto );
 	const put = await ask( { action: 'insert', template: 'Oferta', post_id: P.contacto, place: { at: 'start' } } );
 	expect( /al principio/.test( put.tarjeta?.text || '' ) && /copia/.test( put.tarjeta.text ) && ! put.tarjeta.ack, 'insertar dice dónde y que es una copia', put );
