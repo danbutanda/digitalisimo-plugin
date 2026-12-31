@@ -161,28 +161,15 @@ namespace {
 			return $this->make( $id );
 		}
 	}
-	/** La base donde se busca quién usa una plantilla y quién tiene cambios sin publicar: devuelve los candidatos, como un LIKE ancho. */
+	/** La base donde se busca quién usa una plantilla (la consulta única de t_uses_rows()) y quién tiene cambios sin publicar. */
 	class Digi_TB_DB extends Fake_DB {
 		public $postmeta = 'wp_postmeta';
 		public function esc_like( $t ) { return addcslashes( (string) $t, '_%\\' ); }
-		public function prepare( $query, ...$args ) { return false !== strpos( $query, 'wp_options' ) ? parent::prepare( $query, ...$args ) : vsprintf( str_replace( '%s', "'%s'", $query ), $args ); }
-		public function get_results( $q ) {
-			$out = array();
-			if ( false !== strpos( $q, "'_menu_item_url'" ) ) {
-				foreach ( $GLOBALS['meta'] as $id => $all ) if ( isset( $all['_menu_item_url'] ) ) $out[] = (object) array( 'post_id' => $id, 'meta_value' => $all['_menu_item_url'] );
-			} elseif ( false !== strpos( $q, "'_elementor_data'" ) ) {
-				foreach ( $GLOBALS['posts'] as $p ) {
-					$auto = 'revision' === $p->post_type;
-					if ( 'trash' === $p->post_status || ! isset( $GLOBALS['meta'][ $p->ID ]['_elementor_data'] ) || ( $auto && $p->post_modified_gmt <= $GLOBALS['posts'][ $p->post_parent ]->post_modified_gmt ) ) continue;
-					$out[] = (object) array( 'ID' => $p->ID, 'post_type' => $p->post_type, 'post_parent' => $p->post_parent ?? 0, 'post_author' => $p->post_author ?? 0, 'meta_value' => $GLOBALS['meta'][ $p->ID ]['_elementor_data'] );
-				}
-			} else {
-				foreach ( $GLOBALS['posts'] as $p ) if ( in_array( $p->post_type, array( 'post', 'page', 'wp_block' ), true ) && 'trash' !== $p->post_status ) $out[] = (object) array( 'ID' => $p->ID, 'post_content' => $p->post_content ?? '' );
-			}
-			return $out;
-		}
+		public function prepare( $query, ...$args ) { return false === strpos( $query, 'a.post_parent = %d' ) ? parent::prepare( $query, ...$args ) : vsprintf( str_replace( '%s', "'%s'", $query ), $args ); }
+		public function get_results( $q ) { return (array) t_uses_rows( $this, $q ); }
 		/** Los autoguardados más nuevos que su página: los de la persona (sus números) o los de las demás (sus autoras). */
 		public function get_col( $q ) {
+			if ( ! is_string( $q ) ) return array();
 			if ( ! preg_match( '/a\.post_parent = (\d+).*a\.post_author (<>|=) (\d+)/', $q, $m ) ) return array();
 			$out = array();
 			foreach ( $GLOBALS['posts'] as $p ) if ( 'revision' === $p->post_type && (int) $p->post_parent === (int) $m[1] && $p->post_modified_gmt > $GLOBALS['posts'][ $p->post_parent ]->post_modified_gmt && ( '=' === $m[2] ) === ( (int) $p->post_author === (int) $m[3] ) ) $out[] = '=' === $m[2] ? $p->ID : $p->post_author;

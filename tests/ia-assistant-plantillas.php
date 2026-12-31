@@ -34,12 +34,13 @@ require __DIR__ . '/ia-assistant-agent/cambios.php';
 require __DIR__ . '/ia-assistant-agent/elementor-clasico.php';
 require __DIR__ . '/ia-assistant-agent/elementor-widgets.php';
 require __DIR__ . '/ia-assistant-agent/elementor-plantillas.php';
-foreach ( array( 'classic-content', 'page-widgets', 'users', 'site-templates' ) as $part ) {
+foreach ( array( 'classic-content', 'page-widgets', 'users', 'pending-guard', 'site-templates' ) as $part ) {
 	if ( file_exists( $root . 'class-digitalisimo-ai-' . $part . '.php' ) ) require_once $root . 'class-digitalisimo-ai-' . $part . '.php';
 }
 // Elements contesta la lectura de los ajustes aunque no existan, y con eso WordPress dice que sí están.
 function metadata_exists( $type, $id, $k ) { return '_elementor_page_settings' === $k || isset( $GLOBALS['meta'][ (int) $id ][ $k ] ); }
 function get_metadata( $type, $id, $k = '', $s = false ) { return get_post_meta( $id, $k, $s ); }
+if ( ! function_exists( 'update_metadata' ) ) { function update_metadata( $type, $id, $k, $v ) { return update_post_meta( $id, $k, $v ); } }
 if ( ! function_exists( 'delete_post_meta' ) ) { function delete_post_meta( $id, $k ) { unset( $GLOBALS['meta'][ (int) $id ][ $k ] ); return true; } }
 function get_post_type( $id ) { return get_post( $id )->post_type ?? false; }
 function get_post_status( $id ) { return get_post( $id )->post_status ?? false; }
@@ -418,11 +419,17 @@ $GLOBALS['meta'][ $win1 ]['_elementor_page_settings'] = array();
 $GLOBALS['posts'][ $win1 ]->post_status = 'publish';
 check( 'no_way_out' === $code_of( $mcp( array( 'action' => 'settings', 'template_id' => $win1, 'settings' => $shut ) ) ), 'T19: ni se le quita estando encendida' );
 check( 'no_way_out' !== $code_of( $mcp( array( 'action' => 'settings', 'template_id' => $win1, 'settings' => array( 'close_button' => '' ) ) ) ), 'T19: si se cierra al pulsar afuera, sí' );
-foreach ( array( array( $shut, true ), array( $shut + array( 'close_automatically' => 5 ), false ), array( array( 'close_button' => '', 'overlay' => '' ), true ), array( array( 'close_button' => '', 'height_type' => 'fit_to_screen' ), true ), array( array(), false ) ) as $case ) check( $case[1] === ( '' === Digitalisimo_AI_Popup_Rules::way_out( $case[0], array() ) ), 'T19: ' . t_json( $case[0] ) );
+foreach ( array( array( $shut, true ), array( $shut + array( 'close_automatically' => 5 ), false ), array( $shut + array( 'close_automatically' => 9000 ), true ), array( array( 'close_button' => 'yes', 'close_button_delay' => 600 ) + $shut, true ), array( array( 'close_button' => 'yes', 'close_button_delay' => 5 ) + $shut, false ), array( array( 'close_button' => '', 'overlay' => '' ), true ), array( array( 'close_button' => '', 'height_type' => 'fit_to_screen' ), true ), array( array(), false ) ) as $case ) check( $case[1] === ( '' === Digitalisimo_AI_Popup_Rules::way_out( $case[0], array() ) ), 'T19: ' . t_json( $case[0] ) );
 check( '' !== Digitalisimo_AI_Popup_Rules::way_out( $shut, array( $w( 'button', array( '__dynamic__' => array( 'link' => '[elementor-tag id="a" name="popup" settings="' . rawurlencode( '{"action":"close"}' ) . '"]' ) ) ) ) ), 'T19: un botón que la cierra vale' );
 foreach ( array( array( array( 'popup_action' => 'close', 'submit_actions' => array( 'popup' ) ), true ), array( array( 'popup_action' => 'close', 'submit_actions' => array( 'email' ) ), false ) ) as $case ) check( $case[1] === ( '' !== Digitalisimo_AI_Popup_Rules::way_out( $shut, array( $box( 'k', array( $w( 'form', $case[0] ) ) ) ) ) ), 'T19: un formulario, sólo si de verdad la cierra' );
 $GLOBALS['meta'][ $win1 ]['_elementor_page_settings'] = $shut;
 check( $has( $card_of( array( 'action' => 'turn_off', 'template_id' => $win1 ) )['text'], 'Voy a apagar' ), 'T19: apagar una así siempre se puede' );
+
+$GLOBALS['posts'][ $win1 ]->post_status = 'publish';
+$GLOBALS['meta'][ $win1 ]['_elementor_popup_display_settings'] = array( 'triggers' => array( 'click' => 'yes', 'click_times' => 1 ), 'timing' => array( 'times' => 'yes', 'times_times' => 1 ) );
+foreach ( array( array( 'triggers' => array( 'page_load' => true ) ), array( 'rules' => array( 'times' => false ) ) ) as $more ) check( 'no_way_out' === $code_of( $mcp( array( 'action' => 'settings', 'template_id' => $win1 ) + $more ) ), 'T19: encendida y sin cierre, no se le pone cuándo salir ni se le quita un límite: ' . t_json( $more ) );
+check( ! is_wp_error( $mcp( array( 'action' => 'settings', 'template_id' => $win1, 'triggers' => array( 'click' => false ) ) ) ), 'T19: quitarle un disparador sí' );
+$GLOBALS['posts'][ $win1 ]->post_status = 'draft';
 
 /* ---------------- T20 (B6, I6) ---------------- */
 $vent = $make( 'popup', 'Con pendientes', array( $text ), 'publish', array( 'include/general' ) );
@@ -433,7 +440,9 @@ $a1 = $auto( $vent, 1, array( 'width' => array( 'unit' => 'px', 'size' => 700 ) 
 check( 'pending' === $code_of( $mcp( array( 'action' => 'settings', 'template_id' => $vent, 'settings' => array( 'width' => 900 ) ) ) ), 'T20: cambios míos sin publicar que sólo son de ajustes también cuentan' );
 $GLOBALS['meta'][ $a1 ]['_elementor_page_settings'] = array( 'width' => array( 'size' => 500, 'unit' => 'px' ) );
 $did = $go( array( 'action' => 'settings', 'template_id' => $vent, 'settings' => array( 'width' => 900 ) ) );
-check( ! empty( $did['ok'] ) && ! get_post( $a1 ), 'T20: un autoguardado mío sin nada distinto no se queda tapando el cambio: ' . $msg( $did ) );
+check( ! empty( $did['ok'] ) && 900 === ( $GLOBALS['meta'][ $a1 ]['_elementor_page_settings']['width']['size'] ?? 0 ), 'T20: lo mío sin publicar recibe el ajuste: al publicarlo no lo regresa: ' . $msg( $did ) );
+$go( array( 'action' => 'undo', 'change_id' => $did['change_id'] ) );
+check( 500 === $GLOBALS['meta'][ $a1 ]['_elementor_page_settings']['width']['size'] && 500 === $GLOBALS['meta'][ $vent ]['_elementor_page_settings']['width']['size'], 'T20: y al deshacer, también' );
 $a2  = $auto( $vent, 2, array( 'width' => array( 'unit' => 'px', 'size' => 100 ) ) );
 $say = $card_of( array( 'action' => 'settings', 'template_id' => $vent, 'settings' => array( 'width' => 800 ) ) )['text'];
 check( $has( $say, 'Eli Editora también tiene cambios sin publicar' ), 'T20: los de otra persona se dicen: ' . $say );
@@ -474,6 +483,10 @@ if ( ! function_exists( 'wp_get_sidebars_widgets' ) ) { function wp_get_sidebars
 $GLOBALS['bars'] = array( 'sidebar-1' => array( 'elementor-library-2' ), 'wp_inactive_widgets' => array( 'text-9' ) );
 $GLOBALS['options']['widget_elementor-library'] = array( 2 => array( 'template_id' => (string) $sec ) );
 check( $has( $say = $card_of( array( 'action' => 'trash', 'template_id' => $sec ) )['text'], 'una barra lateral' ) && $has( $say, 'SIGUE saliendo' ), 'T21: en la barra lateral sigue, aun en la papelera: ' . $say );
+// La cuenta de usos es una sola: los menús y las barras laterales valen también para lo demás que se puede quitar.
+$GLOBALS['bars'] = array( 'sidebar-1' => array( 'custom_html-3' ), 'wp_inactive_widgets' => array( 'custom_html-4' ) );
+$GLOBALS['options']['widget_custom_html'] = array( 3 => array( 'content' => '<p style="color:var(--e-global-color-oro1)">x</p>' ), 4 => array( 'content' => 'var(--e-global-color-oro2)' ) );
+foreach ( array( 'oro1' => array( 'una barra lateral o el pie del tema' ), 'oro2' => array() ) as $color => $by ) check( $by === Digitalisimo_AI_Design_Uses::one( 'color', $color )['by'], "T21: un color en un widget de la barra lateral ($color)" );
 $GLOBALS['bars'] = array();
 $plain = wp_insert_post( array( 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'Nota con código corto', 'post_name' => 'nc', 'post_parent' => 0, 'post_author' => 1, 'post_content' => '[elementor-template id="' . $sec . '"]' ) );
 check( $has( $card_of( array( 'action' => 'turn_off', 'template_id' => $sec ) )['text'], 'Nota con código corto' ), 'T21: en una entrada sin el constructor' );
@@ -522,6 +535,7 @@ foreach ( array( array( array( 'elType' => 'widget', 'widgetType' => 'heading', 
 $hole = $make( 'footer', 'Hueco', array(), 'draft', array( 'include/general' ), '2026-05-01 00:00:00' );
 $GLOBALS['meta'][ $hole ]['_elementor_data'] = json_encode( array( $box( 'h', array( $box( 'h2', array() ) ) ) ) );
 check( 'empty' === $code_of( $mcp( array( 'action' => 'turn_on', 'template_id' => $hole ) ) ), 'T25: un contenedor vacío no es contenido' );
+check( $has( $msg( $mcp( array( 'action' => 'turn_on', 'template_id' => $hole ) ) ), 'El pie de página «Hueco» está vacío: si lo enciendo' ), 'T25: con su concordancia' );
 $GLOBALS['posts'][ $hole ]->post_status = 'publish'; $GLOBALS['meta'][ $hole ]['_elementor_conditions'] = array();
 \ElementorPro\Modules\ThemeBuilder\Module::instance()->conditions->cache->regenerate();
 check( 'empty' === $code_of( $mcp( array( 'action' => 'conditions', 'template_id' => $hole, 'conditions' => array( 'include/general' ) ) ) ), 'T25: ni al ponerla en un lugar' );

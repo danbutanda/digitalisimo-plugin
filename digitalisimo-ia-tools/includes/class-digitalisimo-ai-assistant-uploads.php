@@ -166,7 +166,7 @@ final class Digitalisimo_AI_Assistant_Uploads {
 	}
 
 	/** Un archivo: comprobaciones propias, el flujo de WordPress y el WebP de Tools. Devuelve item() o un WP_Error. */
-	public static function one( array $file ) {
+	public static function one( array $file, $inside = false ) {
 		$error = (int) ( $file['error'] ?? 0 );
 		$max   = (int) wp_max_upload_size();
 		if ( in_array( $error, array( UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE ), true ) ) {
@@ -189,6 +189,10 @@ final class Digitalisimo_AI_Assistant_Uploads {
 		$quota = self::quota( $size );
 		if ( is_wp_error( $quota ) ) {
 			return $quota;
+		}
+		// Una fuente de verdad, de quien administra las del constructor (WordPress no las admite en la biblioteca).
+		if ( ! $inside && class_exists( 'Digitalisimo_AI_Builder_Assets' ) ) {
+			return Digitalisimo_AI_Builder_Assets::uploading( (string) $file['tmp_name'], $name, function () use ( $file ) { return self::one( $file, true ); } );
 		}
 		$check = wp_check_filetype_and_ext( (string) $file['tmp_name'], $name );
 		if ( empty( $check['ext'] ) || empty( $check['type'] ) || in_array( strtolower( (string) $check['ext'] ), self::DENY, true ) ) {

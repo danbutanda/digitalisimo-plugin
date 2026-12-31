@@ -1691,8 +1691,8 @@ poner ni configurar. Diseño (esta sección se escribió antes de programar; lo 
     Y si en la página hay una dirección con «&» en cualquier pieza, esa persona no puede cambiarla desde aquí.
   - El editor del constructor tampoco enseña lo confirmado si después cambió el título o la contraseña (ya era así): se
     publica con `publish-document` o desde el Asistente.
-  - `update-page-settings`, como el botón «Actualizar» del editor, guarda directo en la página, y el constructor
-    (`ajax_before_save_settings()`) borra al hacerlo un autoguardado de la página, con lo que tuviera sin publicar. Ya era así.
+  - (Corregido el 2026-12-30: guardar la página, desde el editor o con `update-page-settings`, ya no borra lo confirmado sin
+    publicar; ver «El diseño general».)
   - Un texto entre corchetes con un signo igual («[Promo 2x1 = gratis]») pide casilla de más, y uno sin registrar con
     guiones («[no-registrado]») no la pide.
   - Una clave quitada no vuelve al deshacer; una con otro nombre (`api_key_custom`) no se reconoce; y la dirección nueva de un
@@ -1700,9 +1700,9 @@ poner ni configurar. Diseño (esta sección se escribió antes de programar; lo 
 
 - **Sin tocar Elements**: todo está en IA Tools (`class-digitalisimo-ai-page-widgets.php` y
   `class-digitalisimo-ai-widget-schema.php`); el núcleo vendorizado se usa por sus funciones públicas.
-- **Fuera de esta tanda**: los 22 widgets atómicos siguen por las herramientas del constructor; contenedores y
-  secciones como piezas (se crean sólo como envoltorio de un widget); insertar un widget global existente en otra
-  página; el grupo `seo` a pedido (liberaría otros 21 000 caracteres en todos los sitios).
+- **Fuera de esta tanda**: los 22 widgets atómicos siguen por las herramientas del constructor; el grupo `seo` a pedido
+  (liberaría otros 21 000 caracteres en todos los sitios). Los contenedores, las secciones y los widgets globales llegaron el
+  2026-12-30 («El diseño general»).
 
 **Barrido real** (2026-12-29, y 55 repetidos el 30; WordPress 7.2, el constructor y WooCommerce 11.2.1, página con
 contenedores): de 554 widgets registrados, 23 son atómicos y 4 no son piezas; se probaron los 527 restantes, cada uno de punta a punta (esquema entero,
@@ -1716,8 +1716,8 @@ agregar, deshacer idéntico, un ajuste de cada tipo de control, duplicar, mover,
 | La herramienta hace todo bien, pero no se vieron en el ensayo, y lo avisa: tres piden encender un módulo de la Tienda; uno, un atributo de muestras; la galería de WordPress, sin aclarar | 5 |
 | Dejan un aviso de PHP con la depuración encendida | 2 |
 
-Lo que falta de esos dos: `author-box` y su heredado leen `author_avatar.id` sin comprobar que exista
-(`modules/theme-elements/widgets/author-box.php`, en Elements). Además, `digitalisimo-post-content` y
+Esos dos (`author-box` y su heredado leían `author_avatar.id` sin comprobar que existiera) se corrigieron el 2026-12-30 en
+`modules/theme-elements/widgets/author-box.php`. Además, `digitalisimo-post-content` y
 `digitalisimo-woo-product-content` en una página corriente salen vacíos y la herramienta no lo avisa. Los avisos de estilos
 repetidos de los heredados eran una sola causa y se corrigieron en DIGITALÍSIMO Migración (`Legacy_Adapter::all_names()`),
 también en la página pública. De los que el editor ofrece en su panel pasan 247 de 252. Los 527 se barrieron
@@ -1727,6 +1727,157 @@ el código final. No se barrió otra estructura (secciones y columnas) ni una re
 Pruebas: `tests/ia-assistant-widgets-pagina.php` (W1–W36, con un constructor simulado en
 `tests/ia-assistant-agent/elementor-widgets.php`; el nombre `ia-assistant-widgets.php` ya era de las barras laterales
 del tema) y, con WordPress, el constructor y WooCommerce de verdad, `tests/playground/ia-page-widgets.sh`.
+
+## El diseño general, el código propio, las fuentes y los contenedores (2026-12-30)
+
+Última parte del mandato del 2026-12-27 (el 100 % del constructor), mitad B. La mitad A (plantillas, condiciones y ventanas
+emergentes) va en su propia sección. Diseño escrito antes de programar; «Así quedó» va al final.
+
+**Inventario** (leído en el código, no de memoria):
+
+| Qué trae el constructor | Dónde vive | Qué podía el Asistente | Qué falta |
+|---|---|---|---|
+| Colores y tipografías globales | kit, `system_*` y `custom_*` (`_elementor_page_settings`) | escribirlos con `update-page-settings` sobre el kit, sin esquema, sin decir quién los usa ni deshacer | esquema, tarjeta con antes y después, cuántas páginas los usan, deshacer |
+| Botones, imágenes, campos, títulos y enlaces, fondo, ancho y espaciado, puntos de quiebre, lightbox, CSS del sitio | kit, 15 pestañas, unos 390 ajustes (630 con sus variantes por pantalla) | igual | igual |
+| Identidad (nombre, descripción, logo, ícono) | opciones de WordPress; el kit las copia | `site-settings` y `site-identity`, con tarjeta y deshacer | nada: aquí se manda a esas |
+| Página de mantenimiento o «próximamente» | opciones `elementor_maintenance_mode_*` | nada | verla, encenderla y apagarla |
+| Ajustes de una página (plantilla, fondo, relleno, ocultar título, CSS) | `_elementor_page_settings` de la entrada | `update-page-settings`, sin esquema ni deshacer | lo mismo que en el kit |
+| Variables, clases y estilos de fábrica (editor nuevo) | kit y entradas propias | `manage-global-variable`, `manage-classes`, `manage-default-styles`, con tarjeta | cuántas páginas los usan, y deshacer |
+| Código propio (`elementor_snippet`): cabeza, inicio o final del cuerpo; orden; condiciones | entradas propias | nada | todo |
+| Fuentes subidas (`elementor_font`) | entradas propias y archivos de la biblioteca | nada | todo |
+| Conjuntos de íconos (`elementor_icons`) | entradas propias y `uploads/elementor/custom-icons` | nada | todo |
+| Widgets globales | plantillas de tipo `widget`, y copias con `templateID` | nada (se explicaba) | guardar, insertar, separar y listar |
+| Revisiones de un documento | revisiones de WordPress con las metas del constructor | nada | verlas y recuperar una |
+| Contenedores, secciones y columnas | el árbol de la página | sólo su estilo, y sólo sin cambios pendientes | crearlos, configurarlos, moverlos y quitarlos |
+
+**Cómo se reparte.** Contenedores y widgets globales son piezas del árbol: van en `page-widgets`, con su plan, su
+diferencia, su candado y su deshacer. Lo demás, en tres herramientas nuevas (`Digitalisimo_AI_Sealed_Tool`), en un grupo a
+pedido, `estilo`, para que el texto fijo de cada petición no crezca:
+
+- **`digitalisimo-ia/builder-design`** (ajustes generales y de página). `get` da el resumen (colores y tipografías con cuántas
+  páginas los usan, pantallas, mantenimiento) o, con `tab`, `section` o `control`, el esquema real y los valores
+  (`Digitalisimo_AI_Widget_Schema`, que ya sabe leer y validar controles). `set` cambia ajustes del sitio o, con `post_id`, los
+  de esa página; las listas globales se cambian fila por fila, por su `_id`. `maintenance`; `revisions` y `restore`; `undo`.
+- **`digitalisimo-ia/builder-code`** (código propio): `list`, `get`, `create`, `update`, `switch`, `delete`, `undo`.
+- **`digitalisimo-ia/builder-assets`** (fuentes e íconos): `list`, `get`, `add_font`, `update_font`, `add_icons`, `remove`, `undo`.
+- Las tres del editor nuevo (variables, clases, estilos de fábrica) **no se duplican**: siguen siendo las del constructor,
+  envueltas para que su tarjeta diga a cuántas páginas afecta, se nieguen si algo cambió desde la tarjeta y se puedan
+  deshacer con `builder-design`.
+
+**Reglas**, las mismas que en los widgets, desde el principio:
+
+- La tarjeta sale de la diferencia real (antes → después, con el nombre del panel), dice que se ve en todo el sitio y cuántas
+  páginas usan ese color, esa clase o ese widget global. Lo que no se pidió y aparece en la diferencia aborta sin escribir.
+- Esquema cerrado; las claves y los valores desconocidos se rechazan en código; la huella (`seal`) va declarada y no se le
+  enseña al modelo.
+- **Código** (de la cabeza, CSS del sitio, CSS de una página): siempre casilla, con qué es, dónde corre y a qué otros sitios
+  llama; por el MCP externo, segundo paso; también al deshacer algo que lo regresa. Exige `unfiltered_html` y el permiso de esa
+  pantalla (`manage_options` para código, fuentes e íconos; `edit_theme_options` y poder editar el kit para el diseño). Nada
+  se ejecuta ni se pinta antes del sí. Una clave de un servicio dentro del código no se enseña ni se guarda en el registro.
+- **Archivos**: sólo de la biblioteca de medios de este sitio o del chat, nunca de una dirección que alguien escriba. Una fuente se
+  acepta por sus primeros bytes y su tabla de contenido, no por su nombre; un conjunto de íconos se revisa entrada por entrada
+  (sin rutas hacia arriba, sin enlaces, sin programas) y se copian sólo su ficha, su CSS y la fuente (nunca .svg ni .eot).
+- Al confirmar: candado por documento, caché limpia, relectura y comparación con el plan; la copia para deshacer se guarda antes y
+  no se borra; si algo falla se restaura; ningún 4xx después de escribir.
+- **Guardar los ajustes de una página o del sitio nunca borra lo que otra persona tenía pendiente** (`Digitalisimo_AI_Pending_Guard`).
+- En un sitio que ya existe no se cambian colores ni tipografías por gusto: sólo lo que la persona pida.
+
+**Así quedó** (lo que cambió respecto al diseño, y lo que conviene saber):
+
+- **`page-widgets`, pendientes y piezas nuevas.**
+  - *Dos guardados en el mismo instante*: el editor no usa nuestro candado. La huella del diseño se toma antes de leer el árbol, y
+    justo antes de escribir se vuelve a leer y se compara: si cambió, no se escribe (`stale`). En el autoguardado se anota esa
+    huella, nunca la de después de escribir (`mark_base()`).
+  - *Otro complemento que falla en cada guardado*: antes de escribir se aparta el diseño que se va a sobrescribir
+    (`_digitalisimo_ai_aside`, en el propio autoguardado) y, si volver a guardar tampoco puede, se devuelve directo a la base
+    (`put_back()`). Si ni así, lo apartado se queda ahí.
+  - *Contenedores, secciones y columnas* (`BOXES`): `widget_type` `container`, `section` o `column`, con los controles que
+    registra cada uno y por pantalla. Un contenedor va al nivel de la página o dentro de otro; una sección, al nivel de la página
+    o una sola vez dentro de una columna; una columna, sólo en una sección. Cuando una sección gana o pierde una columna todas
+    quedan del mismo ancho, como en el editor: la tarjeta lo dice y deshacer regresa los anchos de antes. La única columna de una
+    sección no se quita. De prueba se pinta sólo la caja, nunca lo de dentro.
+  - *Widgets globales*: `list` con `what: globals`, `add` con `global_id`, `save_global` y `unlink`. Una copia no se configura
+    sola: el error dice cómo cambiarla en todas las páginas o sólo ahí. Deshacer `save_global` manda su plantilla a la papelera
+    sólo si ninguna página la usa.
+  - *Versiones de una página*: `list` con `what: revisions` y `restore`. El diseño queda como cambio sin publicar; los ajustes de
+    la página no cambian; el autoguardado de otra persona no se recupera desde aquí.
+- **Lo confirmado sin publicar** (`Digitalisimo_AI_Pending_Guard`): al guardar una página, el constructor borraba su autoguardado
+  más nuevo, fuera de quien fuera. Ahora se decide por el diseño, ya guardado: si es el mismo, se borra; si la página sigue con el
+  diseño sobre el que se hizo, se queda pendiente (y se le pasan los ajustes nuevos, para que publicarlo no los regrese); si la
+  página quedó con otro, pasa al historial y se le avisa a su dueño, en su escritorio y al leer la página. `update-page-settings`
+  dice además que lo demás sigue sin publicar. Las fechas no se tocan.
+  - *Lo que dejan otras herramientas* (`dynamic-list`, `manage-elements`, `build-composition`) lleva la misma huella
+    (`before_draft()` y `after_draft()`): antes, sumarse a lo confirmado la invalidaba y «Actualizar» borraba todo. Si no
+    escribieron nada, o se sumaron a algo sin huella, no se marca. `dynamic-list` se suma mientras el constructor ve lo
+    pendiente; cuando ya no lo ve, se niega y dice por qué.
+  - *Lo que otra persona dejó en su editor*, sin huella nuestra, tampoco se borra: al historial, con aviso. El autoguardado
+    propio sin huella se borra como siempre, porque es el del editor desde el que se guarda.
+  - No se avisa cuando lo que quedó en la página ya trae todo lo que estaba pendiente (`brings()`); al historial va igual.
+- **`builder-design`** escribe con `Document::save()` y después deja la meta exactamente como el plan: el constructor recalcula lo
+  suyo (`viewport_md` y `viewport_lg`) y nada más puede cambiar. Los cuatro colores y letras del sistema se cambian, no se quitan.
+  Lo que alguien dejó a medias en los ajustes generales del editor pasa al historial, con casilla.
+- **Variables, clases y estilos de fábrica** (`Digitalisimo_AI_Builder_Globals`): sus herramientas guardan antes una copia. Quitar una
+  clase que alguna página usa no se puede deshacer, porque el constructor la quita también de esas páginas: se dice antes. Deshacer
+  una creación se niega si alguna página ya usa ese estilo.
+- **`builder-code`**: el código sale entero en «Ver detalles». Lo que no corre aquí se rechaza: PHP, un programa sin su etiqueta o una
+  etiqueta sin cerrar. La acción se llama `switch` y no `status`, porque la bitácora del MCP toma ese nombre por una lectura.
+- **`builder-assets`**: el conjunto de íconos se revisa y se copia archivo por archivo, sin la demostración ni los programas que trae el
+  .zip. Los de Fontastic se suben en su pantalla. Una .otf hay que convertirla: el constructor no la usa. Las fuentes de verdad
+  (`.woff2`, `.woff`, `.ttf`) ya se pueden soltar en el chat, sólo quien administra el sitio.
+- **Contexto**: las tres herramientas pesan 4 900 caracteres y viajan a pedido. Con ellas, las herramientas y las instrucciones solas
+  pasaban del tope del código y los mensajes ya no se achicaban lo suficiente. Ahora lo que se pasan se les descuenta a los
+  mensajes, y un resultado viejo que ya no lleva datos tampoco lleva el aviso de que lo es. C6, con todos los grupos: 6 300 tokens.
+
+**Lo que cerró la revisión** (2026-12-31):
+
+- *Quien administra sin `unfiltered_html`* (una red, `DISALLOW_UNFILTERED_HTML`). WordPress y Elements le limpian el código y el CSS
+  **al escribir la meta, aunque se escriba igual que estaba**. Por eso `builder-code` sólo escribe las metas que cambian (apagar y
+  quitar sí puede; crear, cambiar, encender o regresar código, no), y `builder-design` pregunta antes cómo quedaría TODO lo que va a
+  escribir y lo que tendría que poder regresar (`washed()`, `scrubbed()`): si algo que ya estaba cambiaría, se niega sin escribir.
+  Toda escritura se prueba también con esa persona.
+- *Descartar en el editor es descartar*: si quien guarda es la dueña de lo pendiente, con el diseño, y el editor se lo estaba
+  mostrando, lo que no quedó pasa al historial; antes seguía pendiente y la siguiente publicación lo revivía.
+- *Quién lo usa* lo cuenta una sola función, `Digitalisimo_AI_Design_Uses`: colores, tipografías, fuentes, íconos, variables, clases y
+  widgets globales se buscan en TODOS los lugares donde se pueden usar (piezas y su CSS, estilos propios del editor nuevo, piezas
+  HTML, ajustes y CSS de cada página, contenido de WordPress, CSS adicional del tema, código propio, diseño general y su CSS,
+  variables, clases y estilos de fábrica, también con su CSS en base64), por su referencia, por su `var(--…)` o por su nombre, y se
+  sigue la cadena letra → variable → clase → página. Un lugar nuevo se agrega ahí, una vez, para todo. La prueba es una tabla: cada
+  cosa por cada lugar, y en cada uno algo parecido que no debe contar (D16). Varias cosas se cuentan en una pasada (el resumen).
+  Nunca se afirma que nadie lo usa: «no encontré ninguna página que lo use»; y si se detuvo en el tope (`MAX`, filtro
+  `digitalisimo_ai_design_uses_max`), se dice. La tarjeta de una variable dice el valor nuevo.
+- *CSS que no parece CSS*: el nombre de una letra admite letras, números, espacios, comas, puntos y guiones; un texto que su control mete
+  en una regla, y los selectores del diseño general, no llevan llaves, punto y coma, «<» ni barras invertidas.
+- *Conjuntos de íconos*: el CSS se lee entero, regla por regla (`css_problem()`), y sólo puede declarar su propia fuente y pintar clases con
+  su prefijo; una barra invertida, sólo en `content`.
+- *La tarjeta no calla*: un código nuevo de más de 60 000 letras no se admite, y de uno que ya estaba se ven el principio, el final y cuánto
+  falta; dos páginas que se llaman igual llevan su número; quitar una caja lista sus piezas y nombra formularios, código y widgets
+  globales; un `onerror` se dice como programa; deshacer una fuente o un widget global avisa igual que quitarlos.
+- *La plantilla de un widget global es una sola pieza*: ahí sólo vale `configure`. Deshacer `save_global` no se lleva la plantilla si otra
+  página ya la tiene puesta, aunque no la haya publicado.
+- Un cambio de código que se cortó a la mitad conserva su copia y se puede deshacer; la tarjeta lo dice.
+
+**Pendientes para la siguiente versión** (de la segunda revisión; ninguno pierde datos):
+
+- Nombres de fuentes con «&», apóstrofo, paréntesis, «+», «/» o acentos combinados (hindi): hoy se rechazan.
+- `page_title_selector` con «>»: lo admite `IN_CSS` y lo rechaza después el esquema (`Widget_Schema::value()`); tampoco pasan `:not()` ni
+  `[class*=…]`.
+- Mensajes más claros para un conjunto de IcoMoon con selector `i`, y para uno de Fontello con sufijo o sin nombre.
+- Sin probar: una red multisitio de verdad (se simula la falta de `unfiltered_html`), MySQL y las tarjetas en un navegador.
+
+**Queda fuera, y por qué**:
+
+- Crear plantillas, sus condiciones y las ventanas emergentes: es la mitad A. En el código propio, `where` pone todo el sitio o
+  páginas por su número; una condición más fina se conserva y se dice, pero se cambia en su pantalla.
+- Fuentes de Adobe y las claves de otros servicios: son cuentas de la persona. Descargar archivos de una dirección: no hay forma de
+  garantizar que no apunte a la red de dentro del servidor.
+- Cambiar de kit, importarlo o exportarlo, y los ajustes técnicos del constructor (experimentos, cómo imprime el CSS): no son diseño y
+  pueden romper el sitio entero; van en su pantalla.
+- Los contenedores del editor nuevo (`e-flexbox`, `e-div-block`) siguen por `build-composition` y `manage-elements`.
+- Guardar un contenedor con lo suyo como plantilla (sólo un widget puede ser global): mitad A.
+
+Pruebas: `tests/ia-assistant-contenedores.php` (K1–K10) y `tests/ia-assistant-diseno.php` (D1–D18), sin WordPress y validando el
+esquema como WordPress; y, con WordPress y el constructor de verdad, por el chat completo, por el MCP y viendo la página pública,
+`tests/playground/ia-elements-diseno.sh`.
 
 ## Administración de WordPress (2026-12-27)
 
@@ -2102,19 +2253,27 @@ globales y contenedores, va aparte). Esta sección se escribió antes de program
   `archive/post_archive`; si ese tipo de plantilla no puede ir ahí, se dice cuál sí. Una puesta así desde el editor se dice
   como lo que es. `product_archive` cubre la tienda, su búsqueda y sus categorías.
 - **Una ventana sin forma de cerrarse** (sin su botón, sin cerrarse sola, sin una pieza que la cierre y sin cerrarse al
-  pulsar afuera) no se enciende, ni se deja así estando encendida. La tecla Esc no cuenta: en un celular no hay.
+  pulsar afuera) no se enciende, ni se deja así estando encendida. La tecla Esc no cuenta: en un celular no hay. Un botón que
+  tarda más de 30 segundos en salir, o un cierre solo que tarda más que eso, tampoco (`Popup_Rules::MAX_WAIT`). Una que ya
+  estaba así y encendida no se puede llevar a más lugares, ni ponerle otro disparador, ni quitarle un límite; apagarla, sí.
 - **Apagada no siempre es «deja de verse»** (`Digitalisimo_AI_Template_Uses`): los listados, el buscador, el carrito, Mi
   cuenta, el código corto y el widget de las barras laterales la pintan por su número sin mirar su estado, también desde la
   papelera. La tarjeta separa dónde deja de salir y dónde SIGUE saliendo. Y al apagarla se quita el dibujo guardado
   (`_elementor_element_cache`) de las páginas que la llevan: sin eso el widget de plantilla la seguía mostrando.
-- **Cambios sin publicar**: cuentan también los de los ajustes (`own_pending()`, compartido); un autoguardado propio sin nada
-  distinto se quita, porque al publicarlo regresaría el ajuste; los de otra persona se dicen, y con ellos no se deshace una
+- **Cambios sin publicar**: cuentan también los de los ajustes (`own_pending()`, compartido); al autoguardado propio se le pasa
+  el ajuste nuevo (`Pending_Guard::sync()`), porque al publicarlo regresaría el de antes; los de otra persona se dicen, y con ellos no se deshace una
   creación y la papelera lleva casilla.
 - **Puertas de atrás**: `manage-site-parts` guarda la lista ya resuelta (antes guardaba «Contacto», que no se cumple nunca), y
   en el chat `update-page-settings` no toca plantillas: encendía con `post_status` sin decir nada.
 - **Importar** nombra todos los servidores de donde baja fotos (recorriendo los controles de fotos, galerías, íconos y listas,
   también en los ajustes) y los que carga su CSS o su HTML; una pieza mal hecha se rechaza antes de crear nada.
 - **Vacío**: contenedores sin nada o sólo con espacios. **Logo**: una imagen con su foto; vacía o con la de relleno, no.
+
+**Unida con «El diseño general»**: lo que las dos mitades hacían igual quedó una sola vez. `Change_Tool` tiene `washed()` y
+`altered()` (qué se guardaría distinto sin HTML libre), `has_meta()`, `hosts()`, `data_print()` y `own_pending()` (diseño y
+ajustes). La cuenta de usos es `Digitalisimo_AI_Design_Uses`: las plantillas son una clase más (`template`), `each()` recorre
+los lugares y `Template_Uses` sólo dice qué pasa en cada uno. Los menús y las barras laterales, que sólo miraban las
+plantillas, ahora cuentan para colores, fuentes, íconos, clases y widgets globales.
 
 **Queda fuera**: mover una plantilla del tipo `section` a un gancho del tema (ningún tema propio los registra); los botones
 flotantes (tienen condiciones, pero otra pantalla y otro registro); los kits completos (los lleva «Kits»); el archivo `.zip` o
@@ -2130,7 +2289,15 @@ cuenta). La papelera no se vacía desde aquí.
   menús y las barras laterales. Qué ajuste lleva una plantilla lo dice el registro de referencias del importador
   (`Import\Kits\References`); un complemento ajeno que guarde el número y no esté ahí no sale.
 - El logo se reconoce por el widget del logo (si el sitio tiene uno) o por cualquier imagen o SVG con su foto en la cabecera.
-- Que una ventana se pueda cerrar se mira por sus ajustes y sus piezas; un CSS propio que esconda el botón no se detecta.
+- Que una ventana se pueda cerrar se mira por sus ajustes y sus piezas; un CSS propio que esconda el botón no se detecta. Y al
+  revés: una legítima que sólo se cierra con la pieza de un complemento ajeno, o con un código corto, se niega hasta que
+  tenga su botón o se cierre sola. Encenderla así se puede en el editor.
+- La búsqueda de productos se cuenta como lugar propio (`product_archive/product_search`): «los resultados de búsqueda»
+  (`archive/search`) también se cumple ahí en el constructor, y la tarjeta no lo dice.
+- Lo que abre una ventana con `open_selector` no se busca: al apagarla, la tarjeta no dice qué botones con esa clase dejan
+  de abrirla.
+- En un listado con plantillas alternas (`alternate_templates`) se dice que la usa, no en qué posición, ni si las alternas
+  están apagadas en ese listado.
 - El editor del constructor no usa nuestro candado: se vuelve a leer justo antes de escribir, pero no se bloquea.
 
 Pruebas: `tests/ia-assistant-plantillas.php` (T1–T26, con el Theme Builder simulado en

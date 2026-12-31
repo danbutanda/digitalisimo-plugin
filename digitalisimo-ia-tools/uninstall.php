@@ -51,6 +51,13 @@ function digitalisimo_ai_admin_uninstall_site() {
 	}
 }
 
+/** Los registros de cambios del diseño general del constructor llevan los ajustes y el código de antes: sin el plugin nadie los usa. */
+function digitalisimo_ai_builder_uninstall_site() {
+	foreach ( array( 'design', 'code', 'assets' ) as $tool ) {
+		delete_option( 'digitalisimo_ai_builder_' . $tool . '_changes' );
+	}
+}
+
 /** Una carpeta propia con todo lo suyo. Un enlace a otra carpeta se quita, pero no se entra en él. */
 function digitalisimo_ai_undo_uninstall_dir( $dir ) {
 	foreach ( (array) scandir( $dir ) as $name ) {
@@ -87,6 +94,7 @@ if ( is_multisite() ) {
 		digitalisimo_ai_usage_uninstall_site( $digitalisimo_ai_usage_network );
 		digitalisimo_ai_credits_uninstall_site();
 		digitalisimo_ai_admin_uninstall_site();
+		digitalisimo_ai_builder_uninstall_site();
 		digitalisimo_ai_undo_uninstall_site();
 		restore_current_blog();
 	}
@@ -99,5 +107,6 @@ if ( is_multisite() ) {
 	digitalisimo_ai_usage_uninstall_site( array() );
 	digitalisimo_ai_credits_uninstall_site();
 	digitalisimo_ai_admin_uninstall_site();
+	digitalisimo_ai_builder_uninstall_site();
 	digitalisimo_ai_undo_uninstall_site();
 }

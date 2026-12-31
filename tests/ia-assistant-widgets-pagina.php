@@ -308,7 +308,7 @@ $GLOBALS['pw_containers'] = true;
 $r = $run( array( 'action' => 'add', 'post_id' => $vacia, 'widget_type' => 'icon-list' ) );
 $l = w_find( w_tree( $vacia ), $r['element_id'] );
 check( 2 === count( $l['settings']['icon_list'] ) && ! empty( $l['settings']['icon_list'][0]['_id'] ) && $l['settings']['icon_list'][0]['_id'] !== $l['settings']['icon_list'][1]['_id'], 'W4: como el editor, la lista de fábrica se guarda con un id por elemento: ' . json_encode( $l['settings'] ) );
-check( 'digitalisimo_ia_page_widgets_atomic' === w_code( $raw( array( 'action' => 'add', 'post_id' => $inicio, 'widget_type' => 'e-heading' ) ) ) && 'digitalisimo_ia_page_widgets_not_widget' === w_code( $raw( array( 'action' => 'add', 'post_id' => $inicio, 'widget_type' => 'container' ) ) ), 'W4: un atómico o un contenedor no se agregan aquí: se dice por dónde' );
+check( 'digitalisimo_ia_page_widgets_atomic' === w_code( $raw( array( 'action' => 'add', 'post_id' => $inicio, 'widget_type' => 'e-heading' ) ) ) && 'digitalisimo_ia_page_widgets_not_widget' === w_code( $raw( array( 'action' => 'add', 'post_id' => $inicio, 'widget_type' => 'e-flexbox' ) ) ), 'W4: lo atómico, también sus contenedores, no se agrega aquí: se dice por dónde (los de siempre, sí: tests/ia-assistant-contenedores.php)' );
 
 /* ---------------- W5: configurar ---------------- */
 $base = w_page( 'Promos', array( $C( 'conp001', array( $W( 'titp001', 'heading', array( 'title' => 'Promos', 'header_size' => 'h2', 'title_color' => '#111111' ) ), $W( 'carp001', 'image-carousel', array( 'slides_to_show' => '2' ) ) ), 'container', array( 'flex_gap' => array( 'size' => 10, 'unit' => 'px' ) ) ), $C( 'conp002', array( $W( 'lisp001', 'icon-list', array( 'icon_list' => array( array( '_id' => 'b1', 'text' => 'Uno', 'link' => array( 'url' => '/uno/' ) ), array( '_id' => 'b2', 'text' => 'Dos' ) ) ) ) ) ) ) );
@@ -334,7 +334,7 @@ $r = $raw( array( 'action' => 'configure', 'post_id' => $base, 'element_id' => '
 check( 400 === w_status( $r ) && false !== strpos( w_msg( $r ), 'url' ), 'W5: una etiqueta dinámica de otra clase de dato, tampoco: ' . w_msg( $r ) );
 $r = $run( array( 'action' => 'configure', 'post_id' => $base, 'element_id' => 'carp001', 'settings' => array( 'autoplay' => '', 'autoplay_speed' => 3000 ) ) );
 check( ! is_wp_error( $r ) && false !== strpos( json_encode( $r['avisos'] ?? array(), JSON_UNESCAPED_UNICODE ), 'autoplay_speed' ), 'W5: un ajuste que su condición esconde se guarda y se avisa: ' . w_msg( $r ) );
-check( 'digitalisimo_ia_page_widgets_not_widget' === w_code( $raw( array( 'action' => 'configure', 'post_id' => $base, 'element_id' => 'conp001', 'settings' => array( 'x' => 1 ) ) ) ), 'W5: un contenedor no se configura aquí: se dice con qué' );
+check( 'digitalisimo_ia_page_widgets_invalid_settings' === w_code( $raw( array( 'action' => 'configure', 'post_id' => $base, 'element_id' => 'conp001', 'settings' => array( 'x' => 1 ) ) ) ), 'W5: un ajuste que el contenedor no tiene se rechaza igual que en un widget' );
 
 /* ---------------- W6: mover, duplicar y quitar ---------------- */
 $mv   = w_page( 'Mover', array( $C( 'cm00001', array( $W( 'wa00001', 'heading', array( 'title' => 'A' ) ), $W( 'wb00001', 'heading', array( 'title' => 'B' ) ), $W( 'wc00001', 'heading', array( 'title' => 'C' ) ) ) ), $C( 'cm00002', array( $W( 'wd00001', 'heading', array( 'title' => 'D' ) ) ) ) ), 'draft' );
@@ -594,7 +594,7 @@ $def = $T::definition();
 check( false !== strpos( $def['description'], 'antes de decir que algo no se puede, mira el catálogo' ) && false !== strpos( $def['description'], 'usa el widget' ), 'W12: la regla (usar el widget; mirar el catálogo antes de decir que no se puede) va en la descripción de la herramienta, no en las instrucciones fijas' );
 
 $r = $run( array( 'action' => 'add', 'post_id' => $inicio, 'widget_type' => 'inner-section' ) );
-check( 'digitalisimo_ia_page_widgets_not_widget' === w_code( $r ) && false !== strpos( w_msg( $r ), 'sección interior' ), 'W12: la sección interior y los ajustes comunes, que el constructor registra entre los widgets, no se ponen como pieza: ' . w_msg( $r ) );
+check( 'digitalisimo_ia_page_widgets_not_widget' === w_code( $r ) && false !== strpos( w_msg( $r ), 'widget_type section' ), 'W12: la sección interior y los ajustes comunes, que el constructor registra entre los widgets, no se ponen como pieza: ' . w_msg( $r ) );
 
 /* ---------------- W13: un widget que además tiene su herramienta propia ---------------- */
 // El listado de publicaciones (digitalisimo-posts) tiene su herramienta corta, digitalisimo-ia/dynamic-list: el catálogo
@@ -653,7 +653,7 @@ $GLOBALS['options']['active_plugins'] = array( 'contact-form-7/wp-contact-form-7
 check( ! isset( $run( array( 'action' => 'get', 'widget_type' => 'bdt-contact-form-7' ) )['necesita'] ), 'W15: con el complemento activo, no falta nada' );
 unset( $GLOBALS['options']['active_plugins'] );
 $r = $raw( array( 'action' => 'add', 'post_id' => $inicio, 'widget_type' => 'global' ) );
-check( 'digitalisimo_ia_page_widgets_not_widget' === w_code( $r ) && false !== strpos( w_msg( $r ), 'Widgets globales' ), 'W15: un widget global se explica: ' . w_msg( $r ) );
+check( 'digitalisimo_ia_page_widgets_not_widget' === w_code( $r ) && false !== strpos( w_msg( $r ), 'global_id' ), 'W15: un widget global se explica: ' . w_msg( $r ) );
 digi_pw_widget( 'resenas', 'Reseñas', $adv );
 $GLOBALS['pw_render']['resenas'] = function () { return get_current_user_id() ? '<p>Configura tu clave</p>' : ''; };
 $GLOBALS['product'] = 'el de antes';

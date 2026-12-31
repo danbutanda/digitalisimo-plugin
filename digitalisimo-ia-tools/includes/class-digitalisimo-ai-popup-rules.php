@@ -17,6 +17,8 @@ final class Digitalisimo_AI_Popup_Rules {
 	);
 	/** Campos sin los que ese grupo no hace nada. */
 	const NEEDED = array( 'scrolling_to' => 'selector', 'url' => 'url', 'devices' => 'devices', 'sources' => 'sources' );
+	/** Segundos que puede esperar quien visita para que aparezca cómo cerrarla, o para que se cierre sola. */
+	const MAX_WAIT = 30;
 	/** Y los que hacen falta sólo si ese grupo va «a elegir» (`custom`). */
 	const CHOSEN = array( 'browsers' => array( 'browsers', 'browsers_options' ), 'logged_in' => array( 'users', 'roles' ) );
 	/** Qué es cada grupo, para el modelo y para la tarjeta. */
@@ -260,10 +262,12 @@ final class Digitalisimo_AI_Popup_Rules {
 	 * @param array $tree     Sus piezas.
 	 */
 	public static function way_out( array $settings, array $tree ) {
-		if ( 'yes' === (string) ( $settings['close_button'] ?? 'yes' ) ) {
+		// Un botón que sale (o un cierre que llega) después de mucho rato es como si no estuviera.
+		$soon = function ( $key ) use ( $settings ) { return is_numeric( $settings[ $key ] ?? 0 ) && (float) ( $settings[ $key ] ?? 0 ) <= self::MAX_WAIT; };
+		if ( 'yes' === (string) ( $settings['close_button'] ?? 'yes' ) && ( empty( $settings['close_button_delay'] ) || $soon( 'close_button_delay' ) ) ) {
 			return 'botón';
 		}
-		if ( (float) ( $settings['close_automatically'] ?? 0 ) > 0 ) {
+		if ( (float) ( $settings['close_automatically'] ?? 0 ) > 0 && $soon( 'close_automatically' ) ) {
 			return 'sola';
 		}
 		if ( self::closes( $tree ) ) {

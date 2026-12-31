@@ -179,6 +179,13 @@ foreach ( array( 'content-peso-1', 'content-peso-2', 'content-peso-3', 'admin-se
 // Las plantillas y ventanas emergentes (grupo `plantillas`), con su definición de verdad.
 require_once dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai-site-templates.php';
 wp_register_ability( 'digitalisimo-ia/site-templates', Digitalisimo_AI_Site_Templates::definition() );
+// Las del diseño general del constructor (grupo `estilo`), las de verdad: 5 000 caracteres las tres (2026-12-30).
+foreach ( array( 'confirm', 'content-secrets', 'content-parts', 'builder-tool', 'builder-design', 'builder-globals', 'builder-code', 'builder-assets' ) as $part ) {
+	require_once dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digitalisimo-ai-' . $part . '.php';
+}
+foreach ( Digitalisimo_AI_Assistant_Ability::BUILDER_TOOLS as $class ) {
+	$class::register();
+}
 wp_register_ability( 'digitalisimo-seo/big', array( 'label' => 'Lectura grande', 'description' => 'Lee mucho.', 'category' => 'digitalisimo-seo', 'input_schema' => array( 'type' => 'object', 'properties' => array( 'n' => array( 'type' => 'integer' ) ) ), 'permission_callback' => function () { return true; }, 'execute_callback' => function ( $in ) { return array( 'n' => $in['n'] ?? 0, 'texto' => str_repeat( 'Texto "con comillas" y acentos: página, envío, señal. ', 400 ) ); }, 'meta' => $ab_meta( true ) ) );
 $limit   = Digitalisimo_AI_Assistant_History::context_chars( 'anthropic', 'claude-haiku-5-5' );
 $encoded = function ( $value ) { return strlen( (string) wp_json_encode( $value ) ); };
@@ -231,7 +238,8 @@ check( $marked( 1 ) && ! $marked( -1 ) && ! $marked( -3 ) && max( array_slice( $
 // solas ocupan cuatro quintos del tope del código; no cabe en él, pero no llega a la tarifa cara, con holgura.
 $run = $long_turn( array_keys( $T::GROUPS ), 'revisa todo mi sitio a fondo, de punta a punta' );
 check( in_array( 'digitalisimo-ia-site-templates', array_column( end( $GLOBALS['model_calls'] )['tools'], 'name' ), true ), 'C6: con las plantillas y ventanas emergentes dentro' );
-check( $run['tools'] >= 183000, sprintf( 'C6: con todos los grupos a pedido dentro, las herramientas pesan %d caracteres', $run['tools'] ) );
+check( false !== strpos( (string) wp_json_encode( end( $GLOBALS['model_calls'] )['tools'] ), 'builder-assets' ), 'C6: la medida incluye las del diseño general' );
+check( $run['tools'] >= 187000, sprintf( 'C6: con todos los grupos a pedido dentro, las herramientas pesan %d caracteres', $run['tools'] ) );
 check( $run['steps'] >= 15 && $run['worst'] / 2.5 <= $edge, sprintf( 'C6: y aun así la petición más grande de ese turno queda en %d caracteres: unos %d tokens a 2,5 (%d de holgura bajo 100 000; pasa del tope del código por %d caracteres; %s)', $run['worst'], (int) ( $run['worst'] / 2.5 ), 100000 - (int) ( $run['worst'] / 2.5 ), max( 0, $run['worst'] - $limit ), $run['parts'] ) );
 check( min( array_slice( $run['results'], -3 ) ) >= Digitalisimo_AI_Assistant_History::LAST_STEP_BYTES - 200 && $marked( -1 ), 'C6: con lo que el modelo está por leer recortado, nunca vacío (' . implode( ', ', array_slice( $run['results'], -3 ) ) . ' bytes)' );
 

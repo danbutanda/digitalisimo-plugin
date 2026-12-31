@@ -379,6 +379,15 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 	/* Permiso y lectura.                                                   */
 	/* ------------------------------------------------------------------ */
 
+	/**
+	 * Por el MCP, WordPress cambia cualquier negativa del permiso por un «sin permiso» sin motivo. Que la persona tenga
+	 * cambios confirmados sin publicar no es un permiso que falte: lo dice execute(), con su motivo (el plan se arma igual).
+	 */
+	public static function permission( $input = null ) {
+		$can = parent::permission( $input );
+		return is_wp_error( $can ) && self::ERR . 'pending' === $can->get_error_code() && ! ( class_exists( 'Digitalisimo_AI_Assistant_Context', false ) && Digitalisimo_AI_Assistant_Context::allows( self::NAME ) ) ? true : $can;
+	}
+
 	protected static function can( $action, array $input ) {
 		if ( ! current_user_can( 'edit_posts' ) ) {
 			return self::forbidden( 'Tu usuario no puede editar páginas.' );
@@ -3922,10 +3931,14 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 		if ( ! class_exists( $class ) || ! is_callable( array( $class, 'instance' ) ) ) {
 			return new WP_Error( self::ERR . 'needs_elements', 'Esta versión del constructor no puede guardar la sección sin publicarla. No cambié nada.', array( 'status' => 422, 'digitalisimo_setting' => true ) );
 		}
+		$post = is_object( $doc ) && method_exists( $doc, 'get_post' ) ? $doc->get_post() : null;
+		$main = $post ? (int) ( 'revision' === (string) ( $post->post_type ?? '' ) ? $post->post_parent : $post->ID ) : 0;
+		$was  = self::before_draft( $main );
 		$saved = call_user_func( array( $class, 'instance' ) )->save_as_draft( $doc, array_values( $tree ), true );
 		if ( is_wp_error( $saved ) || ! is_object( $saved ) ) {
 			return new WP_Error( self::ERR . 'save_failed', 'El constructor no pudo guardar la página' . ( is_wp_error( $saved ) ? ' (' . $saved->get_error_message() . ')' : '' ) . '. No pude confirmar si cambió algo: revísala antes de repetir.', array( 'status' => 500 ) );
 		}
+		self::after_draft( $main, $was );
 		return $saved;
 	}
 

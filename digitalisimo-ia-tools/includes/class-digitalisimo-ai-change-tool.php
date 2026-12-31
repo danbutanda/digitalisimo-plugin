@@ -328,13 +328,13 @@ abstract class Digitalisimo_AI_Change_Tool {
 	 * ¿Sobre qué diseño de la página se hizo ese autoguardado? '' si no se sabe: lo hizo otra herramienta, o ésta y después
 	 * otra lo volvió a escribir (WordPress reutiliza el mismo autoguardado de cada persona).
 	 */
-	protected static function base_of( $autosave_id ) {
+	public static function base_of( $autosave_id ) {
 		$mark = function_exists( 'get_metadata' ) ? get_metadata( 'post', (int) $autosave_id, self::BASE_META, true ) : '';
 		return is_array( $mark ) && (string) ( $mark['suyo'] ?? '' ) === self::design_of( $autosave_id ) ? (string) ( $mark['base'] ?? '' ) : '';
 	}
 
 	/** ¿Ese autoguardado es de un diseño que la página ya no tiene? */
-	protected static function is_outdated( $autosave_id, $post_id ) {
+	public static function is_outdated( $autosave_id, $post_id ) {
 		$base = self::base_of( $autosave_id );
 		return '' !== $base && self::design_of( $post_id ) !== $base;
 	}
@@ -345,7 +345,7 @@ abstract class Digitalisimo_AI_Change_Tool {
 	 * diseño que la página tiene ahora. Nunca se le cambia la fecha para que lo vea: con otra persona guardando a la vez, lo
 	 * viejo tapaba su rediseño.
 	 */
-	protected static function hidden_pending( $post_id ) {
+	public static function hidden_pending( $post_id ) {
 		$post_id = (int) $post_id;
 		$auto    = $post_id > 0 ? self::own_autosave( $post_id ) : null;
 		$page    = $auto ? get_post( $post_id ) : null;
@@ -354,6 +354,52 @@ abstract class Digitalisimo_AI_Change_Tool {
 		}
 		$base = self::base_of( $auto->ID );
 		return '' !== $base && self::design_of( $post_id ) === $base && self::design_of( $auto->ID ) !== $base ? (int) $auto->ID : 0;
+	}
+
+	/** El autoguardado de esta persona, si se hizo sobre otro diseño de la página, pasa a ser una revisión más. */
+	protected static function shelve_old_design( $post_id ) {
+		self::reread_post( $post_id );
+		$auto = self::own_autosave( $post_id );
+		if ( ! $auto || ! self::is_outdated( $auto->ID, $post_id ) || ! isset( $GLOBALS['wpdb'] ) ) {
+			return false;
+		}
+		$GLOBALS['wpdb']->update( $GLOBALS['wpdb']->posts, array( 'post_name' => (int) $post_id . '-revision-v1' ), array( 'ID' => (int) $auto->ID ) ); // phpcs:ignore WordPress.DB
+		self::reread_post( $post_id );
+		clean_post_cache( (int) $auto->ID );
+		return true;
+	}
+
+	/**
+	 * Antes de que otra herramienta guarde con el constructor en el autoguardado de esta persona: lo hecho sobre un diseño que
+	 * la página ya no tiene pasa al historial (WordPress reutiliza el mismo autoguardado y lo borraría). Devuelve, para
+	 * `after_draft()`, sobre qué diseño queda lo que se va a guardar ('' si no se sabe, porque se suma a algo sin huella, o si
+	 * la página no está publicada) y qué había antes en el autoguardado.
+	 *
+	 * @return array{0:string,1:string}
+	 */
+	public static function before_draft( $post_id ) {
+		$page = $post_id && function_exists( 'get_metadata' ) ? get_post( (int) $post_id ) : null;
+		if ( ! $page || ! in_array( (string) $page->post_status, array( 'publish', 'private' ), true ) ) {
+			return array( '', '' );
+		}
+		$auto = self::own_autosave( $post_id );
+		if ( $auto && (string) $auto->post_modified_gmt > (string) $page->post_modified_gmt ) {
+			return array( self::base_of( $auto->ID ), self::design_of( $auto->ID ) );
+		}
+		$had = $auto && ! self::shelve_old_design( $post_id ) ? self::design_of( $auto->ID ) : '';
+		return array( self::design_of( $post_id ), $had );
+	}
+
+	/**
+	 * Lo que esa herramienta acaba de dejar pendiente, con su huella: así se reconoce y no se pierde (Digitalisimo_AI_Pending_Guard).
+	 * Si no escribió nada (el autoguardado sigue igual), tampoco se marca: podría ser uno viejo hecho sobre otro diseño.
+	 */
+	public static function after_draft( $post_id, array $was ) {
+		$auto = '' !== $was[0] ? self::own_autosave( $post_id ) : null;
+		$mine = $auto && function_exists( 'update_metadata' ) ? self::design_of( $auto->ID ) : '';
+		if ( '' !== $mine && $mine !== $was[1] ) {
+			update_metadata( 'post', (int) $auto->ID, self::BASE_META, array( 'base' => $was[0], 'suyo' => $mine ) );
+		}
 	}
 
 	/**
@@ -373,7 +419,7 @@ abstract class Digitalisimo_AI_Change_Tool {
 				return true;
 			}
 			// O por sus ajustes (el ancho de una ventana, su CSS): publicarlos los pondría encima de los de la página.
-			if ( self::builder_settings_print( $id ) !== self::builder_settings_print( $post_id ) ) {
+			if ( self::data_print( self::page_settings( $id ) ) !== self::data_print( self::page_settings( $post_id ) ) ) {
 				return true;
 			}
 		}
@@ -403,22 +449,41 @@ abstract class Digitalisimo_AI_Change_Tool {
 		return md5( (string) wp_json_encode( $flat( $tree ) ) );
 	}
 
-	/** La huella de los ajustes de una página o de un autoguardado, sin importar su orden; '' si no tiene. */
-	protected static function builder_settings_print( $id ) {
-		$set = function_exists( 'get_metadata' ) ? get_metadata( 'post', (int) $id, '_elementor_page_settings', true ) : get_post_meta( (int) $id, '_elementor_page_settings', true );
-		if ( ! is_array( $set ) || ! $set ) {
-			return '';
-		}
-		$sort = function ( $value ) use ( &$sort ) {
-			if ( ! is_array( $value ) ) {
-				return $value;
+	/** La huella de un dato cualquiera, sin que cuente el orden de sus claves. */
+	protected static function data_print( $value ) {
+		$sort = function ( $v ) use ( &$sort ) {
+			if ( ! is_array( $v ) ) {
+				return is_int( $v ) || is_float( $v ) ? (string) $v : $v;
 			}
-			if ( array_filter( array_keys( $value ), 'is_string' ) ) {
-				ksort( $value );
+			$v = array_map( $sort, $v );
+			if ( $v && array_keys( $v ) !== range( 0, count( $v ) - 1 ) ) {
+				ksort( $v );
 			}
-			return array_map( $sort, $value );
+			return $v;
 		};
-		return md5( (string) wp_json_encode( $sort( $set ) ) );
+		return md5( (string) wp_json_encode( $sort( $value ) ) );
+	}
+
+	/** ¿Está guardada esa meta? Leyendo la lista entera: metadata_exists() se deja contestar por un filtro, y decía que sí de más. */
+	protected static function has_meta( $id, $key ) {
+		$all = get_metadata( 'post', (int) $id );
+		return is_array( $all ) && array_key_exists( $key, $all );
+	}
+
+	/** Los otros sitios de los que ese código trae algo o a los que manda algo. @return string[] */
+	protected static function hosts( $code ) {
+		$own = function_exists( 'home_url' ) ? strtolower( (string) wp_parse_url( home_url(), PHP_URL_HOST ) ) : '';
+		$out = array();
+		$raw = str_replace( '\\/', '/', html_entity_decode( (string) $code, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+		if ( preg_match_all( '#(?:https?:|wss?:)?//([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z]{2,24})(?![a-z0-9.-]*@)#i', $raw, $m ) ) {
+			foreach ( $m[1] as $host ) {
+				$host = strtolower( $host );
+				if ( $host !== $own && ! in_array( $host, array( 'www.w3.org', 'schema.org' ), true ) ) {
+					$out[ $host ] = true;
+				}
+			}
+		}
+		return array_keys( $out );
 	}
 
 	/**
@@ -432,6 +497,21 @@ abstract class Digitalisimo_AI_Change_Tool {
 		}
 		$value = map_deep( $value, function ( $v ) { return is_string( $v ) ? wp_kses_post( $v ) : $v; } );
 		return function_exists( 'sanitize_meta' ) ? sanitize_meta( $key, $value, 'post', $type ) : $value;
+	}
+
+	/** Los de esos ajustes que a esta persona se le guardarían distintos: [] si puede guardarlos todos tal cual. @return string[] */
+	protected static function altered( array $settings, $key, $type ) {
+		if ( current_user_can( 'unfiltered_html' ) ) {
+			return array();
+		}
+		$safe = self::washed( $settings, $key, $type );
+		return array_map( 'strval', array_keys( array_filter( $settings, function ( $value, $name ) use ( $safe ) { return ! is_array( $safe ) || ! array_key_exists( $name, $safe ) || self::data_print( $safe[ $name ] ) !== self::data_print( $value ); }, ARRAY_FILTER_USE_BOTH ) ) );
+	}
+
+	/** Los ajustes del constructor de una página o de un autoguardado. */
+	private static function page_settings( $id ) {
+		$set = function_exists( 'get_metadata' ) ? get_metadata( 'post', (int) $id, '_elementor_page_settings', true ) : get_post_meta( (int) $id, '_elementor_page_settings', true );
+		return is_array( $set ) ? $set : array();
 	}
 
 	/** Quién más tiene cambios suyos sin publicar en esa página, más nuevos que ella: sus nombres. @return string[] */
@@ -591,7 +671,7 @@ abstract class Digitalisimo_AI_Change_Tool {
 	}
 
 	/** «A», «A y B», «A, B y C» (o con otra última unión). */
-	protected static function join( array $parts, $last_glue = ' y ' ) {
+	public static function join( array $parts, $last_glue = ' y ' ) {
 		$parts = array_values( array_filter( array_map( 'strval', $parts ), 'strlen' ) );
 		if ( count( $parts ) < 2 ) {
 			return (string) ( $parts[0] ?? '' );
@@ -606,7 +686,7 @@ abstract class Digitalisimo_AI_Change_Tool {
 	}
 
 	/** «uno», «dos»… hasta doce en letra (la tarjeta no lleva números); de ahí en adelante, la cifra. */
-	protected static function count_words( $n, $one = '', $many = '' ) {
+	public static function count_words( $n, $one = '', $many = '' ) {
 		$words = array( 'ninguno', 'uno', 'dos', 'tres', 'cuatro', 'cinco', 'seis', 'siete', 'ocho', 'nueve', 'diez', 'once', 'doce' );
 		$n     = (int) $n;
 		if ( '' === $one ) {

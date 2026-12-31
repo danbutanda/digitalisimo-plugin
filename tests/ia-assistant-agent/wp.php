@@ -105,7 +105,7 @@ function do_action( $hook, ...$args ) { foreach ( $GLOBALS['hooks'][ $hook ] ?? 
 function is_wp_error( $v ) { return $v instanceof WP_Error; }
 function is_multisite() { return ! empty( $GLOBALS['multisite'] ); }
 function get_option( $k, $d = false ) { return array_key_exists( $k, $GLOBALS['options'] ) ? $GLOBALS['options'][ $k ] : $d; }
-function update_option( $k, $v, $autoload = null ) { if ( isset( $GLOBALS['fail_option'][ $k ] ) ) return false; $GLOBALS['options'][ $k ] = $v; $GLOBALS['autoload'][ $k ] = $autoload; return true; }
+function update_option( $k, $v, $autoload = null ) { $v = apply_filters( 'pre_update_option_' . $k, $v ); if ( isset( $GLOBALS['fail_option'][ $k ] ) ) return false; $GLOBALS['options'][ $k ] = $v; $GLOBALS['autoload'][ $k ] = $autoload; return true; }
 function get_site_option( $k, $d = false ) { return $d; }
 function wp_parse_args( $a, $d = array() ) { return array_merge( $d, (array) $a ); }
 function sanitize_key( $k ) { return preg_replace( '/[^a-z0-9_\-]/', '', strtolower( (string) $k ) ); }
@@ -171,7 +171,7 @@ function get_posts( $a ) {
 	$GLOBALS['get_posts_args'][] = $a;
 	$types    = isset( $a['post_type'] ) ? (array) $a['post_type'] : array( 'post' );
 	$statuses = isset( $a['post_status'] ) ? (array) $a['post_status'] : null;
-	$out      = array_values( array_filter( $GLOBALS['posts'], function ( $p ) use ( $a, $types, $statuses ) { return ( in_array( 'any', $types, true ) ? 'digitalisimo_ai_chat' !== $p->post_type : in_array( $p->post_type, $types, true ) ) && ( ! isset( $a['author'] ) || (int) $p->post_author === (int) $a['author'] ) && ( null === $statuses || in_array( 'any', $statuses, true ) || in_array( $p->post_status, $statuses, true ) ) && ( ! isset( $a['name'] ) || ( $p->post_name ?? '' ) === $a['name'] ); } ) );
+	$out      = array_values( array_filter( $GLOBALS['posts'], function ( $p ) use ( $a, $types, $statuses ) { return ( in_array( 'any', $types, true ) ? 'digitalisimo_ai_chat' !== $p->post_type : in_array( $p->post_type, $types, true ) ) && ( ! isset( $a['author'] ) || (int) $p->post_author === (int) $a['author'] ) && ( null === $statuses || in_array( 'any', $statuses, true ) || in_array( $p->post_status, $statuses, true ) ) && ( ! isset( $a['name'] ) || ( $p->post_name ?? '' ) === $a['name'] ) && ( empty( $a['title'] ) || mb_strtolower( $p->post_title ) === mb_strtolower( $a['title'] ) ); } ) );
 	// tax_query (sólo term_id, con $GLOBALS['rel'] de las pruebas de términos; con `operator` NOT IN) y author_name, como WP_Query.
 	foreach ( (array) ( $a['tax_query'] ?? array() ) as $q ) if ( is_array( $q ) && isset( $q['taxonomy'] ) ) $out = array_values( array_filter( $out, function ( $p ) use ( $q ) { return ( 'NOT IN' === ( $q['operator'] ?? 'IN' ) ) !== (bool) array_intersect( array_map( 'intval', (array) $q['terms'] ), $GLOBALS['rel'][ (int) $p->ID ][ $q['taxonomy'] ] ?? array() ); } ) );
 	// post__not_in, como WP_Query (lo que ya mostraron otros listados de la página).
@@ -260,3 +260,27 @@ $GLOBALS['http'] = array();
 function wp_remote_post( $url, $args ) { $GLOBALS['http'][] = array( 'url' => $url, 'args' => $args ); if ( isset( $GLOBALS['http_server'] ) ) { return $GLOBALS['http_server']( $url, $args ); } return ! empty( $GLOBALS['http_replies'] ) ? array_shift( $GLOBALS['http_replies'] ) : $GLOBALS['http_reply']; }
 function wp_remote_retrieve_response_code( $r ) { return $r['code']; }
 function wp_remote_retrieve_body( $r ) { return $r['body']; }
+/** La única consulta de «quién lo usa» (Digitalisimo_AI_Design_Uses::scan()), sobre las entradas y metas simuladas. */
+function t_uses_rows( $db, $q ) {
+	if ( ! is_array( $q ) || false === strpos( $q[0], 'AS texto' ) ) return null;
+	$a     = is_array( $q[1][0] ?? null ) ? $q[1][0] : $q[1];
+	$GLOBALS['t_uses_queries'] = 1 + ( $GLOBALS['t_uses_queries'] ?? 0 );
+	$metas = false !== strpos( $q[0], 'm.meta_value LIKE' );
+	$like  = array_map( function ( $n ) { return trim( $n, '%' ); }, preg_grep( '/^%.*%$/s', array_slice( $a, 2, -1 ) ) );
+	$not   = strpos( $q[0], 'AND NOT (' ) ? array_splice( $like, count( $like ) - substr_count( substr( $q[0], strpos( $q[0], 'AND NOT (' ) ), 'LIKE' ) ) : array();
+	$bare  = false !== strpos( $q[0], "'' AS texto" );
+	$rev   = false === strpos( $q[0], "'revision'" );
+	$out   = array();
+	$n     = 0;
+	foreach ( $GLOBALS['posts'] as $p ) {
+		foreach ( $metas ? array( '_elementor_data', '_elementor_page_settings', '_elementor_code', '_menu_item_url' ) : array( '' ) as $k ) {
+			++$n;
+			$text = $metas ? ( $GLOBALS['meta'][ $p->ID ][ $k ] ?? '' ) : (string) ( $p->post_content ?? '' );
+			$text = is_array( $text ) ? serialize( $text ) : (string) $text;
+			if ( $n <= $a[0] || (int) $p->ID === (int) $a[1] || in_array( $p->post_status, $rev ? array( 'trash', 'auto-draft' ) : array( 'trash', 'auto-draft', 'inherit' ), true ) || ( ! $rev && 'revision' === $p->post_type ) || in_array( $p->post_type, array( 'attachment', 'digitalisimo_ai_chat' ), true ) ) continue;
+			foreach ( $not as $one ) if ( false !== stripos( $text, $one ) ) continue 2;
+			foreach ( $like as $one ) if ( false !== stripos( $text, $one ) ) { $out[] = (object) array( 'fila' => $n, 'texto' => $bare ? '' : $text, 'ID' => $p->ID, 'post_title' => $p->post_title, 'post_type' => $p->post_type, 'post_name' => $p->post_name ?? '', 'post_parent' => $p->post_parent ?? 0, 'post_status' => $p->post_status ); break; }
+		}
+	}
+	return array_slice( $out, 0, (int) end( $a ) );
+}

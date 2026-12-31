@@ -347,6 +347,12 @@ final class Digitalisimo_AI_Assistant_History {
 		$length               = function_exists( 'mb_strlen' ) ? mb_strlen( $content, 'UTF-8' ) : strlen( $content );
 		$payload['recortado'] = sprintf( '[resultado anterior recortado: %d caracteres]', $length );
 		$room                 = max( 0, $bytes - strlen( (string) wp_json_encode( $payload, $flags ) ) - 32 );
+		if ( 0 === $room && ! isset( $payload['error'] ) ) {
+			// Su pura marca (BARE_BYTES): ya no lleva nada leído del sitio, así que tampoco el aviso de que es un dato. En un turno
+			// larguísimo son decenas, y el aviso pesaba más que todo lo demás.
+			unset( $payload['tipo'], $payload['aviso'] );
+			return (string) wp_json_encode( $payload, $flags );
+		}
 		// El tope es del JSON ya codificado: las comillas y barras de `datos` crecen al codificarse, así que se achica
 		// hasta que quepa de verdad.
 		for ( $try = 0; $try < 12; $try++ ) {
@@ -551,6 +557,9 @@ final class Digitalisimo_AI_Assistant_History {
 			$summary[] = self::summarize( self::as_stored( array_slice( $messages, 0, $first ) ) );
 			$messages  = array_slice( $messages, $first );
 		}
+		// Con todos los grupos dentro, las herramientas y las instrucciones solas pueden pasar del tope: lo que se pasan se le
+		// descuenta a los mensajes más abajo ($hard), para que la petición entera conserve su holgura.
+		$over   = null === $budget ? max( 0, max( 0, (int) $fixed ) + 2000 - self::context_chars( $target['provider'] ?? '', $target['model'] ?? '' ) ) : 0;
 		$budget = null === $budget ? max( 2000, self::context_chars( $target['provider'] ?? '', $target['model'] ?? '' ) - max( 0, (int) $fixed ) ) : (int) $budget;
 		$size   = function ( array $list ) {
 			$n = 0;
@@ -652,7 +661,7 @@ final class Digitalisimo_AI_Assistant_History {
 			// pasar del tope hasta LAST_STEP_MARGIN. Más allá (todos los grupos a pedido dentro y varias lecturas grandes en el
 			// mismo paso), los resultados del último paso se reparten lo que queda, recortados con su marca y nunca por
 			// debajo de LAST_STEP_BYTES.
-			$hard = $budget + (int) ( self::LAST_STEP_MARGIN * ( $budget + max( 0, (int) $fixed ) ) );
+			$hard = $budget + (int) ( self::LAST_STEP_MARGIN * ( $budget + max( 0, (int) $fixed ) ) ) - (int) ( ( 1 + self::LAST_STEP_MARGIN ) * $over );
 			foreach ( $order as $i ) {
 				$m = $messages[ $i ];
 				if ( $total <= $hard ) {
@@ -679,8 +688,17 @@ final class Digitalisimo_AI_Assistant_History {
 						$share = max( self::LAST_STEP_BYTES, (int) floor( $room / $left ) );
 						if ( $bytes > $share ) {
 							// El sobre del mensaje (rol, llamada, nombre y el escapado de su JSON) también cuenta.
-							$messages[ $i ]['content'] = self::compact( $messages[ $i ]['content'], max( self::LAST_STEP_BYTES, (int) ( ( $share - 200 ) * strlen( $messages[ $i ]['content'] ) / max( 1, $bytes ) ) ) );
-							$bytes                     = strlen( (string) wp_json_encode( $messages[ $i ] ) );
+							$whole = $messages[ $i ]['content'];
+							$want  = (int) ( ( $share - 200 ) * strlen( $whole ) / max( 1, $bytes ) );
+							for ( $try = 0; $try < 5; $try++ ) {
+								$messages[ $i ]['content'] = self::compact( $whole, max( self::LAST_STEP_BYTES, $want ) );
+								$bytes                     = strlen( (string) wp_json_encode( $messages[ $i ] ) );
+								if ( $bytes <= $share || $want <= self::LAST_STEP_BYTES ) {
+									break;
+								}
+								// Lo que queda puede llevar más comillas y barras que lo que se fue: al codificarse pesa más de lo calculado.
+								$want = (int) ( $want * $share / $bytes ) - 50;
+							}
 						}
 						$room -= $bytes;
 						$left--;

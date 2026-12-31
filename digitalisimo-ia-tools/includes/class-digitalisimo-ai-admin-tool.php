@@ -48,7 +48,7 @@ abstract class Digitalisimo_AI_Admin_Tool extends Digitalisimo_AI_Change_Tool {
 	 */
 	public static function purge() {
 		$left = 0;
-		foreach ( Digitalisimo_AI_Assistant_Ability::ADMIN_TOOLS as $class ) {
+		foreach ( array_merge( Digitalisimo_AI_Assistant_Ability::ADMIN_TOOLS, Digitalisimo_AI_Assistant_Ability::BUILDER_TOOLS ) as $class ) {
 			$left += class_exists( $class ) ? $class::prune() : 0;
 		}
 		if ( ! $left && function_exists( 'wp_clear_scheduled_hook' ) ) {

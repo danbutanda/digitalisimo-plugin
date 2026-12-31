@@ -695,7 +695,8 @@ final class Digitalisimo_AI_Assistant_Card {
 			case 'elementor/manage-global-variable':
 			case 'elementor/reorder-classes':
 			case 'elementor/manage-component':
-				return self::styles( $name, $input );
+				// Quién lo usa, su huella y si se puede deshacer: Digitalisimo_AI_Builder_Globals.
+				return apply_filters( 'digitalisimo_ai_assistant_style_card', self::styles( $name, $input ), $name, $input );
 		}
 		return null;
 	}

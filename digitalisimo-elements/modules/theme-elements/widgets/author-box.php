@@ -1484,7 +1484,8 @@ class Author_Box extends Base {
 			if ( ! empty( $settings['author_avatar']['url'] ) ) {
 				$avatar_src = $settings['author_avatar']['url'];
 
-				if ( $settings['author_avatar']['id'] ) {
+				// DIGITALÍSIMO: una foto puesta sólo por su dirección no trae `id`.
+				if ( ! empty( $settings['author_avatar']['id'] ) ) {
 					$attachment_image_src = wp_get_attachment_image_src( $settings['author_avatar']['id'], 'medium' );
 
 					if ( ! empty( $attachment_image_src[0] ) ) {
