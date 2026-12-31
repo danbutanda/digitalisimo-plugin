@@ -1,0 +1,276 @@
+<?php
+defined( 'ABSPATH' ) || exit;
+
+/**
+ * Cuándo sale una ventana emergente (docs/ASSISTANT.md, «Plantillas, condiciones y ventanas emergentes»): sus
+ * disparadores (`triggers`: al abrir, al bajar, al hacer clic, al salir…) y sus reglas (`rules`: cuántas veces, fechas,
+ * dispositivos…). El constructor los guarda juntos en `_elementor_popup_display_settings` (`triggers` y `timing`), cada
+ * grupo como `<grupo>: yes` más `<grupo>_<campo>`. Los grupos y campos salen de los controles reales, no de una lista de
+ * aquí; esta clase los lee, comprueba un cambio parcial y los dice en llano. No escribe nada.
+ */
+final class Digitalisimo_AI_Popup_Rules {
+	const META = '_elementor_popup_display_settings';
+	/** Cómo se llama aquí cada parte y su clase del constructor. */
+	const PARTS = array(
+		'triggers' => array( 'triggers', '\ElementorPro\Modules\Popup\DisplaySettings\Triggers' ),
+		'rules'    => array( 'timing', '\ElementorPro\Modules\Popup\DisplaySettings\Timing' ),
+	);
+	/** Campos sin los que ese grupo no hace nada. */
+	const NEEDED = array( 'scrolling_to' => 'selector', 'url' => 'url', 'devices' => 'devices', 'sources' => 'sources' );
+	/** Qué es cada grupo, para el modelo y para la tarjeta. */
+	const WHAT = array(
+		'page_load'         => 'al abrir la página',
+		'scrolling'         => 'al bajar o subir por la página',
+		'scrolling_to'      => 'al llegar a una parte de la página',
+		'click'             => 'al hacer clic en cualquier parte',
+		'inactivity'        => 'tras un rato sin actividad',
+		'exit_intent'       => 'cuando el visitante va a salir (mueve el cursor fuera de la página; en celular no aplica)',
+		'adblock_detection' => 'si el visitante bloquea anuncios',
+		'page_views'        => 'sólo desde cierto número de páginas vistas',
+		'sessions'          => 'sólo desde cierta visita',
+		'times'             => 'cuántas veces como máximo a cada visitante',
+		'url'               => 'según la página de donde viene',
+		'sources'           => 'según de dónde llega (buscadores, otros sitios, este sitio)',
+		'logged_in'         => 'no a quien inició sesión',
+		'devices'           => 'sólo en ciertos dispositivos',
+		'browsers'          => 'sólo en ciertos navegadores',
+		'schedule'          => 'sólo entre dos fechas',
+	);
+
+	/** @var array<string,array> */
+	private static $known = array();
+
+	/** Los grupos de una parte: grupo => campos (campo => control). Vacío si el constructor no tiene ventanas. */
+	public static function groups( $part ) {
+		if ( ! isset( self::$known[ $part ] ) ) {
+			$class = self::PARTS[ $part ][1];
+			$all   = class_exists( $class ) ? Digitalisimo_AI_Widget_Schema::controls( new $class( array( 'id' => 0, 'settings' => array() ) ) ) : array();
+			$out   = array();
+			foreach ( $all as $key => $control ) {
+				if ( 'switcher' === ( $control['type'] ?? '' ) && isset( $all[ $key . '_heading' ] ) ) {
+					$out[ $key ] = array();
+				}
+			}
+			// Del nombre más largo al más corto: «scrolling_to_selector» es de scrolling_to, no de scrolling.
+			$names = array_keys( $out );
+			usort( $names, function ( $a, $b ) { return strlen( $b ) <=> strlen( $a ); } );
+			foreach ( $all as $key => $control ) {
+				if ( isset( $out[ $key ] ) || Digitalisimo_AI_Widget_Schema::is_ui( $control ) || 'hidden' === ( $control['type'] ?? '' ) ) {
+					continue;
+				}
+				foreach ( $names as $name ) {
+					if ( 0 === strpos( $key, $name . '_' ) ) {
+						$out[ $name ][ substr( $key, strlen( $name ) + 1 ) ] = $control;
+						break;
+					}
+				}
+			}
+			self::$known[ $part ] = $out;
+		}
+		return self::$known[ $part ];
+	}
+
+	/** El catálogo, para el modelo: parte => grupo => qué hace y sus campos. */
+	public static function catalog() {
+		$out = array();
+		foreach ( array_keys( self::PARTS ) as $part ) {
+			foreach ( self::groups( $part ) as $group => $fields ) {
+				$row = array( 'que' => self::WHAT[ $group ] ?? $group );
+				foreach ( $fields as $name => $control ) {
+					$one                    = Digitalisimo_AI_Widget_Schema::describe( array( 'name' => $name ) + $control );
+					$row['campos'][ $name ] = array_intersect_key( $one, array_flip( array( 'type', 'label', 'default', 'options', 'min', 'max', 'multiple' ) ) );
+				}
+				$out[ $part ][ $group ] = $row;
+			}
+		}
+		return $out;
+	}
+
+	/** Lo guardado, con la forma de aquí: parte => grupo => campos con su valor (los que están encendidos). */
+	public static function read( $saved ) {
+		$out = array( 'triggers' => array(), 'rules' => array() );
+		foreach ( self::PARTS as $part => $where ) {
+			$data = is_array( $saved ) && is_array( $saved[ $where[0] ] ?? null ) ? $saved[ $where[0] ] : array();
+			foreach ( self::groups( $part ) as $group => $fields ) {
+				if ( 'yes' !== ( $data[ $group ] ?? '' ) ) {
+					continue;
+				}
+				$out[ $part ][ $group ] = array();
+				foreach ( $fields as $name => $control ) {
+					$out[ $part ][ $group ][ $name ] = $data[ $group . '_' . $name ] ?? ( $control['default'] ?? '' );
+				}
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * Lo guardado con un cambio parcial encima: grupo => false (se quita), true (con sus valores de fábrica) o sus campos.
+	 *
+	 * @param array $wanted `triggers` y/o `rules`.
+	 * @return array|string Lo que se guardaría, o el error en llano.
+	 */
+	public static function merge( $saved, array $wanted ) {
+		$out = is_array( $saved ) ? $saved : array();
+		foreach ( self::PARTS as $part => $where ) {
+			$out[ $where[0] ] = is_array( $out[ $where[0] ] ?? null ) ? $out[ $where[0] ] : array();
+			if ( ! isset( $wanted[ $part ] ) ) {
+				continue;
+			}
+			$groups = self::groups( $part );
+			if ( ! $groups ) {
+				return 'Este sitio no tiene las ventanas emergentes del constructor.';
+			}
+			if ( ! is_array( $wanted[ $part ] ) || ( $wanted[ $part ] && array_keys( $wanted[ $part ] ) === range( 0, count( $wanted[ $part ] ) - 1 ) ) ) {
+				return $part . ' va como un objeto, por ejemplo ' . ( 'triggers' === $part ? '{"page_load": {"delay": 3}, "exit_intent": true}' : '{"times": {"times": 1, "period": "day"}}' ) . '.';
+			}
+			foreach ( $wanted[ $part ] as $group => $value ) {
+				if ( ! isset( $groups[ $group ] ) ) {
+					return '«' . self::clip( $group ) . '» no va en ' . $part . ': van ' . implode( ', ', array_keys( $groups ) ) . '.';
+				}
+				$done = self::group( $out[ $where[0] ], (string) $group, $groups[ $group ], $value, $part );
+				if ( is_string( $done ) ) {
+					return $done;
+				}
+				$out[ $where[0] ] = $done;
+			}
+		}
+		return $out;
+	}
+
+	private static function group( array $data, $group, array $fields, $value, $part ) {
+		if ( null === $value || false === $value || 'no' === $value || '' === $value ) {
+			unset( $data[ $group ] );
+			foreach ( array_keys( $fields ) as $name ) {
+				unset( $data[ $group . '_' . $name ] );
+			}
+			return $data;
+		}
+		if ( true !== $value && 'yes' !== $value && ! is_array( $value ) ) {
+			return $part . '.' . $group . ' va como true, false o un objeto con ' . ( $fields ? implode( ', ', array_keys( $fields ) ) : 'nada dentro' ) . '.';
+		}
+		$data[ $group ] = 'yes';
+		foreach ( is_array( $value ) ? $value : array() as $name => $one ) {
+			$name = 0 === strpos( (string) $name, $group . '_' ) && ! isset( $fields[ $name ] ) ? substr( (string) $name, strlen( $group ) + 1 ) : (string) $name;
+			if ( ! isset( $fields[ $name ] ) ) {
+				return '«' . self::clip( $name ) . '» no va en ' . $part . '.' . $group . ( $fields ? ': van ' . implode( ', ', array_keys( $fields ) ) : ', que no lleva nada dentro' ) . '.';
+			}
+			$done = Digitalisimo_AI_Widget_Schema::value( $fields[ $name ], $one, null, $part . '.' . $group . '.' . $name );
+			if ( is_string( $done ) ) {
+				return $done;
+			}
+			$data[ $group . '_' . $name ] = $done['value'];
+		}
+		$now  = function ( $name ) use ( $data, $group, $fields ) { return $data[ $group . '_' . $name ] ?? ( $fields[ $name ]['default'] ?? '' ); };
+		$need = self::NEEDED[ $group ] ?? '';
+		if ( '' !== $need && in_array( $now( $need ), array( '', array(), null ), true ) ) {
+			return 'En ' . $part . '.' . $group . ' falta ' . $need . ': sin eso la ventana ' . ( 'triggers' === $part ? 'no saldría por ahí' : 'no saldría nunca' ) . '.';
+		}
+		if ( 'schedule' === $group ) {
+			$bad = self::dates( $data, $now );
+			if ( '' !== $bad ) {
+				return $bad;
+			}
+			foreach ( array( 'start_date', 'end_date' ) as $side ) {
+				if ( '' !== (string) $now( $side ) ) {
+					$data[ 'schedule_' . $side ] = self::date( $now( $side ) )->format( 'Y-m-d H:i' );
+				}
+			}
+		}
+		if ( 'url' === $group && 'regex' === $now( 'action' ) && false === @preg_match( '~' . str_replace( '~', '\~', (string) $now( 'url' ) ) . '~', '' ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+			return 'En rules.url, «' . self::clip( $now( 'url' ) ) . '» no es una expresión regular que se pueda leer.';
+		}
+		return $data;
+	}
+
+	/** Una fecha como la guarda el constructor (la hora del sitio), o null. */
+	private static function date( $text ) {
+		foreach ( array( 'Y-m-d H:i', 'Y-m-d H:i:s', '!Y-m-d' ) as $format ) {
+			$one = \DateTime::createFromFormat( $format, str_replace( 'T', ' ', trim( (string) $text ) ), wp_timezone() );
+			if ( $one && $one->format( ltrim( $format, '!' ) ) === str_replace( 'T', ' ', trim( (string) $text ) ) ) {
+				return $one;
+			}
+		}
+		return null;
+	}
+
+	private static function dates( array $data, callable $now ) {
+		$from = $now( 'start_date' );
+		$to   = $now( 'end_date' );
+		if ( '' === (string) $from && '' === (string) $to ) {
+			return 'En rules.schedule falta start_date o end_date, como "2027-01-31 18:00" (hora del sitio).';
+		}
+		foreach ( array( 'start_date' => $from, 'end_date' => $to ) as $side => $text ) {
+			if ( '' !== (string) $text && ! self::date( $text ) ) {
+				return 'En rules.schedule, ' . $side . ' «' . self::clip( $text ) . '» no es una fecha que exista: va como "2027-01-31 18:00" (hora del sitio).';
+			}
+		}
+		if ( '' !== (string) $to && self::date( $to )->getTimestamp() <= time() ) {
+			return 'La fecha de fin (' . self::clip( $to ) . ') ya pasó: la ventana no saldría nunca.';
+		}
+		return '' !== (string) $from && '' !== (string) $to && self::date( $from ) >= self::date( $to ) ? 'La ventana terminaría antes de empezar: end_date va después de start_date.' : '';
+	}
+
+	/* ------------------------------------------------------------------ */
+	/* En llano.                                                            */
+	/* ------------------------------------------------------------------ */
+
+	/** Frases de lo encendido: `triggers` (cuándo sale) y `rules` (con qué límites). @return array{triggers:string[],rules:string[]} */
+	public static function say( $saved ) {
+		$out = array( 'triggers' => array(), 'rules' => array() );
+		foreach ( self::read( $saved ) as $part => $groups ) {
+			foreach ( $groups as $group => $fields ) {
+				$out[ $part ][ $group ] = self::phrase( $group, $fields );
+			}
+		}
+		return $out;
+	}
+
+	private static function phrase( $group, array $f ) {
+		$n    = function ( $value ) { return rtrim( rtrim( number_format( (float) $value, 1, '.', '' ), '0' ), '.' ); };
+		$secs = function ( $value ) use ( $n ) { return $n( $value ) . ( 1.0 === (float) $value ? ' segundo' : ' segundos' ); };
+		$many = function ( $value, $one, $all ) { return (int) $value . ' ' . ( 1 === (int) $value ? $one : $all ); };
+		$list = function ( $values, array $words ) { return Digitalisimo_AI_Template_Places::some( array_map( function ( $v ) use ( $words ) { return $words[ $v ] ?? (string) $v; }, (array) $values ), 8 ); };
+		switch ( $group ) {
+			case 'page_load':
+				return (float) $f['delay'] > 0 ? 'a los ' . $secs( $f['delay'] ) . ' de abrir la página' : 'en cuanto se abre la página';
+			case 'scrolling':
+				return 'up' === $f['direction'] ? 'cuando el visitante sube por la página' : 'cuando ya bajó el ' . (int) $f['offset'] . ' % de la página';
+			case 'scrolling_to':
+				return 'cuando llega a la parte «' . self::clip( $f['selector'] ) . '» de la página';
+			case 'click':
+				return 'cuando hace ' . $many( $f['times'], 'clic', 'clics' ) . ' en cualquier parte de la página';
+			case 'inactivity':
+				return 'tras ' . $secs( $f['time'] ) . ' sin actividad';
+			case 'exit_intent':
+				return 'cuando va a salir de la página (en computadora)';
+			case 'adblock_detection':
+				return 'si el visitante bloquea anuncios';
+			case 'page_views':
+				return 'sólo a quien ya vio ' . $many( $f['views'], 'página', 'páginas' );
+			case 'sessions':
+				return 'sólo desde la visita número ' . (int) $f['sessions'];
+			case 'times':
+				$per = array( 'session' => ' por visita', 'day' => ' al día', 'week' => ' a la semana', 'month' => ' al mes' );
+				return 'como máximo ' . $many( $f['times'], 'vez', 'veces' ) . ( $per[ $f['period'] ?? '' ] ?? ' en total' ) . ' a cada visitante';
+			case 'url':
+				return ( 'hide' === $f['action'] ? 'no a quien viene de «' : 'sólo a quien viene de «' ) . self::clip( $f['url'] ) . '»' . ( 'regex' === $f['action'] ? ' (como patrón)' : '' );
+			case 'sources':
+				return 'sólo a quien llega desde ' . $list( $f['sources'], array( 'search' => 'buscadores', 'external' => 'otros sitios', 'internal' => 'otra página de tu sitio' ) );
+			case 'logged_in':
+				return 'custom' === $f['users'] ? 'no a quien inició sesión como ' . $list( $f['roles'], array( 'administrator' => 'administrador', 'editor' => 'editor', 'author' => 'autor', 'contributor' => 'colaborador', 'subscriber' => 'suscriptor', 'customer' => 'cliente', 'shop_manager' => 'gerente de la tienda' ) ) : 'no a quien inició sesión';
+			case 'devices':
+				return 'sólo en ' . $list( $f['devices'], array( 'desktop' => 'computadora', 'widescreen' => 'pantallas muy anchas', 'laptop' => 'laptop', 'tablet_extra' => 'tableta grande', 'tablet' => 'tableta', 'mobile_extra' => 'celular grande', 'mobile' => 'celular' ) );
+			case 'browsers':
+				return 'custom' === $f['browsers'] ? 'sólo en ' . $list( $f['browsers_options'], array( 'ie' => 'Internet Explorer', 'chrome' => 'Chrome', 'edge' => 'Edge', 'firefox' => 'Firefox', 'safari' => 'Safari' ) ) : 'en cualquier navegador';
+			case 'schedule':
+				$who = 'visitor' === $f['timezone'] ? ' (hora de cada visitante)' : ' (hora de tu sitio)';
+				return trim( ( '' !== (string) $f['start_date'] ? 'desde el ' . $f['start_date'] : '' ) . ( '' !== (string) $f['end_date'] ? ' hasta el ' . $f['end_date'] : '' ) ) . $who;
+		}
+		return self::WHAT[ $group ] ?? $group;
+	}
+
+	private static function clip( $text, $max = 80 ) {
+		return Digitalisimo_AI_Assistant_Tools::clip( Digitalisimo_AI_Assistant_Tools::visible_text( is_scalar( $text ) ? (string) $text : '' ), $max );
+	}
+}

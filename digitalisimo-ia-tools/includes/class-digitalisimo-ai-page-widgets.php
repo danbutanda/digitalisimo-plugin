@@ -3379,4 +3379,11 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		list( $user, $live ) = self::edit_lock( $post_id );
 		return $live && $user === (int) get_current_user_id();
 	}
+
+	/** Lo que `site-templates` usa de aquí para copiar una plantilla en una página: el mismo árbol, lugar y guardado. */
+	const SHARED = array( 'document', 'locked_by', 'tree', 'locate', 'place', 'insert', 'detach', 'confined', 'ids_of', 'hash', 'save', 'settle', 'scrubbed', 'unregistered', 'widget', 'is_atomic', 'controls_of', 'name_of', 'value_words' );
+
+	public static function shared( $what, ...$args ) {
+		return in_array( $what, self::SHARED, true ) ? call_user_func_array( array( __CLASS__, $what ), $args ) : null;
+	}
 }

@@ -1,0 +1,438 @@
+// Conductor del ensayo de plantillas (ia-site-templates.sh): node run.mjs <puerto> <host> <carpeta de resultados>
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+const [ , , port, host, out ] = process.argv;
+const token = fs.readFileSync( `${ out }/probe/token.txt`, 'utf8' ).trim();
+const base = `http://127.0.0.1:${ port }`;
+const only = process.env.ONLY ? new RegExp( process.env.ONLY ) : null;
+let checks = 0;
+const bad = [];
+function expect( ok, what, extra ) {
+	++checks;
+	if ( ! ok ) {
+		bad.push( what );
+		const said = extra && extra.herramientas && ! /herramienta entra/.test( what ) ? { ...extra, herramientas: undefined } : extra;
+		console.log( `  FALLA: ${ what }${ said === undefined ? '' : ' → ' + JSON.stringify( said ).slice( 0, 1500 ) }` );
+	}
+}
+async function step( paso, more = {} ) {
+	const res = await fetch( `${ base }/?rest_route=${ encodeURIComponent( '/digi-tpl/v1/paso' ) }`, { method: 'POST', headers: { Host: host, 'X-Digi-Tpl': token, 'Content-Type': 'application/json' }, body: JSON.stringify( { paso, ...more } ), signal: AbortSignal.timeout( 600000 ) } );
+	const text = await res.text();
+	let data;
+	try {
+		data = JSON.parse( text );
+	} catch ( e ) {
+		data = { roto: text.slice( 0, 1500 ), http: res.status };
+	}
+	expect( ! data.roto && ! data.code && ! ( data.php || [] ).length, `${ paso }: sin avisos ni errores de PHP`, data.roto || data.code ? data : data.php );
+	return data;
+}
+const visit = async ( query ) => ( await fetch( `${ base }/${ query }`, { headers: { Host: host }, signal: AbortSignal.timeout( 300000 ) } ) ).text();
+const photo = () => step( 'foto' );
+const same = ( a, b ) => JSON.stringify( [ a.plantillas, a.registro ] ) === JSON.stringify( [ b.plantillas, b.registro ] );
+const differ = ( a, b ) => Object.keys( { ...a.plantillas, ...b.plantillas } ).filter( ( id ) => JSON.stringify( a.plantillas[ id ] ) !== JSON.stringify( b.plantillas[ id ] ) ).map( ( id ) => {
+	const x = a.plantillas[ id ] || {}, y = b.plantillas[ id ] || {};
+	return [ id, Object.keys( { ...x, ...y } ).filter( ( k ) => JSON.stringify( x[ k ] ) !== JSON.stringify( y[ k ] ) ).map( ( k ) => ( 'meta' === k ? Object.keys( { ...x.meta, ...y.meta } ).filter( ( m ) => JSON.stringify( x.meta?.[ m ] ) !== JSON.stringify( y.meta?.[ m ] ) ).map( ( m ) => [ m, x.meta?.[ m ], y.meta?.[ m ] ] ) : [ k, x[ k ], y[ k ] ] ) ) ];
+} );
+const ask = ( input, more = {} ) => step( 'mensaje', { llamada: { input, ...( more.name ? { name: more.name } : {} ) }, ...more } );
+const yes = ( asked, more = {} ) => step( 'respuesta', { conversacion: asked.conversacion, accion: asked.tarjeta?.id, decision: 'approve', casilla: asked.tarjeta?.ack ? '1' : '', ...more } );
+const mcp = ( entrada, more = {} ) => step( 'mcp', { entrada, confirmar: 1, ...more } );
+const tech = /include\/|exclude\/|template_id|turn_on|settings|triggers|rules|conditions|digitalisimo|elementor|widget/i;
+
+/** El camino de la persona: proponer (nada cambia), sí, comprobar y deshacer (todo idéntico). */
+async function round( what, input, { card, ack, after, back = true, public: look } = {} ) {
+	const before = await photo();
+	const asked = await ask( input );
+	expect( asked.tarjeta, `${ what }: sale la tarjeta`, asked );
+	if ( ! asked.tarjeta ) {
+		return null;
+	}
+	if ( process.env.VER ) {
+		console.log( `  · ${ asked.tarjeta.text }${ asked.tarjeta.ack ? ' [casilla]' : '' }` );
+	}
+	expect( same( before, await photo() ), `${ what }: antes del sí no cambia nada` );
+	expect( ! tech.test( asked.tarjeta.text ), `${ what }: la tarjeta va en llano`, asked.tarjeta.text );
+	for ( const re of [].concat( card || [] ) ) {
+		expect( re.test( asked.tarjeta.text ), `${ what }: la tarjeta dice ${ re }`, asked.tarjeta.text );
+	}
+	expect( Boolean( asked.tarjeta.ack ) === Boolean( ack ), `${ what }: ${ ack ? 'pide' : 'no pide' } casilla`, asked.tarjeta );
+	const done = await yes( asked );
+	expect( done.resultado?.estado === 'ok', `${ what }: se hace`, done );
+	if ( look ) {
+		await look( 'hecho' );
+	}
+	if ( after ) {
+		await after( done.resultado?.datos || {} );
+	}
+	if ( back ) {
+		const undo = await ask( { action: 'undo', ...( done.resultado?.datos?.change_id ? { change_id: done.resultado.datos.change_id } : {} ) }, { conversacion: asked.conversacion, dice: 'Mejor no, deshazlo' } );
+		expect( undo.tarjeta, `${ what }: deshacer también sale en tarjeta`, undo );
+		const undone = await yes( undo );
+		expect( undone.resultado?.estado === 'ok', `${ what }: se deshace`, undone );
+		const end = await photo();
+		if ( back === true ) {
+			expect( same( before, end ), `${ what }: deshacer deja todo idéntico`, [ differ( before, end ), before.registro, end.registro ] );
+		}
+		if ( look ) {
+			await look( 'deshecho' );
+		}
+	}
+	return done;
+}
+
+const parts = [];
+const part = ( name, run ) => parts.push( [ name, run ] );
+const P = await step( 'preparar' );
+if ( ! P.principal ) {
+	process.exit( 1 );
+}
+const HOME = '', CONTACT = `?page_id=${ P.contacto }`, NEWS = `?p=${ P.noticia }`, OTHER = `?p=${ P.otra }`, LOST = '?p=999999', FIND = '?s=noticia', CAT = `?cat=${ P.cat }`;
+const shows = async ( where, text, yes, what ) => { const html = await visit( where ); expect( html.includes( text ) === yes, `${ what }: «${ text }» ${ yes ? 'sale' : 'no sale' } en ${ where || 'la portada' }`, html.length ); };
+
+part( 'leer', async () => {
+	const peso = await step( 'peso' );
+	console.log( `  peso (caracteres): site-templates ${ peso.todas[ 'digitalisimo-ia-site-templates' ] }; las dos que sustituye en el chat, ${ ( peso.todas[ 'digitalisimo-manage-site-parts' ] || 0 ) + ( peso.todas[ 'digitalisimo-list-site-parts' ] || 0 ) }; todo lo del chat, ${ peso.chat }` );
+	const list = ( await mcp( { action: 'list' } ) ).ok;
+	const row = ( id ) => list.plantillas.find( ( r ) => r.template_id === id );
+	expect( list.total === 5 && row( P.principal ).se_ve === 'en todo el sitio' && row( P.principal ).estado === 'encendida' && row( P.campana ).estado === 'apagada', 'list: cada plantilla con su estado y su lugar', list );
+	for ( const [ type, want ] of [ [ 'header', 'singular/in_category' ], [ 'single-post', 'singular/post' ], [ 'archive', 'archive/category' ], [ 'error-404', 'singular/not_found404' ] ] ) {
+		const all = ( await mcp( { action: 'list', what: 'conditions', type } ) ).ok;
+		expect( all?.condiciones?.some( ( c ) => c.condicion === want ), `list conditions ${ type }: trae ${ want }`, all );
+		expect( ! all?.condiciones?.some( ( c ) => /^«|ya no reconoce/.test( c.donde ) ), `list conditions ${ type }: todas se dicen en llano`, all?.condiciones?.filter( ( c ) => /^«|ya no reconoce/.test( c.donde ) ) );
+	}
+	const pop = ( await mcp( { action: 'list', what: 'popup' } ) ).ok;
+	expect( Object.keys( pop.triggers ).length === 7 && Object.keys( pop.rules ).length === 9, 'list popup: los siete disparadores y las nueve reglas del constructor', [ Object.keys( pop.triggers ), Object.keys( pop.rules ) ] );
+	expect( JSON.stringify( pop ).length < 11000, 'list popup: cabe', JSON.stringify( pop ).length );
+	const one = ( await mcp( { action: 'get', template: 'Principal' } ) ).ok;
+	expect( one.condiciones?.[ 0 ] === 'include/general' && one.piezas === 3 && ! JSON.stringify( one ).includes( '_nonce' ), 'get: la plantilla por su nombre, sin permisos de un solo uso', one );
+	const chat = await ask( { action: 'list' }, { dice: '¿qué plantillas tengo?' } );
+	expect( chat.resultado?.estado === 'ok' && ! chat.tarjeta && chat.herramientas.includes( 'digitalisimo-ia-site-templates' ) && ! chat.herramientas.includes( 'digitalisimo-manage-site-parts' ), 'chat: al hablar de plantillas la herramienta entra sola, y no la que borra para siempre', chat.herramientas );
+} );
+
+part( 'encender', async () => {
+	await round( 'condiciones de una apagada', { action: 'conditions', template_id: P.campana, conditions: [ 'include/singular/page/Contacto' ] }, { card: [ /la cabecera «Campaña»/, /la página «Contacto»/, /apagada/ ] } );
+	const set = await yes( await ask( { action: 'conditions', template_id: P.campana, conditions: [ 'include/singular/page/Contacto' ] } ) );
+	expect( set.resultado?.estado === 'ok', 'condiciones puestas', set );
+	await round( 'encender en una página', { action: 'turn_on', template: 'Campaña' }, {
+		card: [ /Voy a encender/, /En la página «Contacto» deja de verse la cabecera «Principal»/ ],
+		public: async ( when ) => {
+			await shows( CONTACT, 'CABECERA CAMPANA', when === 'hecho', `encender, ${ when }` );
+			await shows( CONTACT, 'CABECERA PRINCIPAL', when !== 'hecho', `encender, ${ when }` );
+			await shows( HOME, 'CABECERA PRINCIPAL', true, `encender, ${ when }` );
+			await shows( HOME, 'CABECERA CAMPANA', false, `encender, ${ when }` );
+		},
+	} );
+	await yes( await ask( { action: 'conditions', template_id: P.campana, conditions: [ 'include/general', 'exclude/singular/post' ] } ) );
+	await round( 'encender en todo el sitio, menos las entradas', { action: 'turn_on', template_id: P.campana }, {
+		card: [ /En todo el sitio deja de verse la cabecera «Principal»/, /menos en todas las entradas/, /todo tu sitio/ ],
+		public: async ( when ) => {
+			for ( const where of [ HOME, CONTACT, LOST, FIND, CAT ] ) {
+				await shows( where, 'CABECERA CAMPANA', when === 'hecho', `todo el sitio, ${ when }` );
+			}
+			await shows( NEWS, 'CABECERA PRINCIPAL', true, `todo el sitio, ${ when }` );
+			await shows( NEWS, 'CABECERA CAMPANA', false, `todo el sitio, ${ when }` );
+		},
+	} );
+	await yes( await ask( { action: 'conditions', template_id: P.campana, conditions: [] } ) );
+	expect( ! ( await photo() ).plantillas[ P.campana ].meta._elementor_conditions, 'una lista vacía es en ningún lado, no en todo el sitio' );
+} );
+
+part( 'lugares', async () => {
+	// Quién se ve en cada tipo de página, dicho por la herramienta y comprobado como visitante.
+	const cases = [
+		[ [ 'include/singular/post' ], { [ NEWS ]: 1, [ OTHER ]: 1, [ HOME ]: 0, [ CAT ]: 0 } ],
+		[ [ 'include/singular/in_category/Noticias' ], { [ NEWS ]: 1, [ OTHER ]: 0, [ CAT ]: 0 } ],
+		[ [ 'include/archive/category/Noticias' ], { [ CAT ]: 1, [ NEWS ]: 0, [ FIND ]: 0 } ],
+		[ [ 'include/front_page' ], { [ HOME ]: 1, [ CONTACT ]: 0 } ],
+		[ [ 'include/not_found404' ], { [ LOST ]: 1, [ HOME ]: 0 } ],
+		[ [ 'include/archive/search' ], { [ FIND ]: 1, [ CAT ]: 0 } ],
+		[ [ 'include/singular', 'exclude/singular/front_page' ], { [ HOME ]: 0, [ CONTACT ]: 1, [ NEWS ]: 1, [ CAT ]: 0 } ],
+		[ [ 'include/by_author/admin' ], { [ NEWS ]: 1, [ CONTACT ]: 1, [ CAT ]: 0 } ],
+	];
+	await yes( await ask( { action: 'conditions', template_id: P.campana, conditions: [ 'include/singular/post' ] } ) );
+	const on = await yes( await ask( { action: 'turn_on', template_id: P.campana } ) );
+	expect( on.resultado?.estado === 'ok', 'lugares: encendida', on );
+	for ( const [ conditions, want ] of cases ) {
+		const asked = await ask( { action: 'conditions', template_id: P.campana, conditions } );
+		if ( asked.tarjeta ) {
+			const done = await yes( asked );
+			expect( done.resultado?.estado === 'ok', `lugares ${ conditions }: se hace`, done );
+		} else {
+			expect( asked.resultado?.datos?.sin_cambios, `lugares ${ conditions }: propone o ya está`, asked );
+		}
+		for ( const [ where, sees ] of Object.entries( want ) ) {
+			await shows( where, 'CABECERA CAMPANA', Boolean( sees ), `lugares ${ conditions }` );
+		}
+	}
+	const off = await ask( { action: 'turn_off', template_id: P.campana } );
+	expect( off.tarjeta?.text.includes( 'Principal' ) && ! off.tarjeta.ack, 'apagar dice cuál se verá', off.tarjeta );
+	await yes( off );
+	await yes( await ask( { action: 'conditions', template_id: P.campana, conditions: [] } ) );
+	for ( const [ conditions, re ] of [ [ [ 'include/singular/page/No existe' ], /No encontré/ ], [ [ 'include/marte' ], /no vale/ ], [ [ 'general' ], /empieza con include/ ], [ [ 'exclude/singular/post' ], /al menos un include/ ], [ [ 'include/general', 'exclude/general' ], /se vea y que no se vea/ ], [ [ 'include/singular/by_author' ], /falta de cuál/ ], [ [ 'include/singular/front_page/3' ], /sobra/ ], [ [ 'include/singular/page/999999' ], /No encontré/ ] ] ) {
+		const before = await photo();
+		const no = await ask( { action: 'conditions', template_id: P.campana, conditions } );
+		expect( ! no.tarjeta && re.test( no.resultado?.detalle || '' ) && same( before, await photo() ), `lugares: ${ conditions } se rechaza sin tarjeta y diciendo por qué`, no.resultado );
+	}
+} );
+
+part( 'cabecera', async () => {
+	const pelona = await ask( { action: 'turn_on', template_id: P.pelona } );
+	expect( ! pelona.tarjeta && /no lleva el logo/.test( pelona.resultado?.detalle || '' ), 'una cabecera sin logo no quita la que lo lleva', pelona.resultado );
+	const sin = await mcp( { action: 'turn_on', template_id: P.pelona } );
+	expect( /no lleva el logo/.test( sin.error || '' ), 'tampoco por el MCP, y dice por qué', sin );
+	await round( 'apagar la única cabecera', { action: 'turn_off', template_id: P.principal }, {
+		ack: true, card: [ /no quedará ninguna cabecera/, /logo/, /todo tu sitio/ ],
+		public: async ( when ) => { await shows( HOME, 'CABECERA PRINCIPAL', when !== 'hecho', `sin cabecera, ${ when }` ); },
+	} );
+	await round( 'papelera del único pie', { action: 'trash', template_id: P.pie }, {
+		ack: true, card: [ /papelera/, /ningún pie/ ],
+		after: async () => { const p = await photo(); expect( p.plantillas[ P.pie ].post_status === 'trash', 'el pie está en la papelera, no borrado' ); },
+		public: async ( when ) => { await shows( HOME, 'PIE GENERAL', when !== 'hecho', `papelera, ${ when }` ); },
+	} );
+	const two = await mcp( { action: 'turn_off', template_id: P.principal }, { confirmar: 0 } );
+	expect( two.primera && ( await photo() ).plantillas[ P.principal ].post_status === 'publish', 'por el MCP, quedarse sin cabecera pide el segundo paso y la primera llamada no hace nada', two );
+	const old = await mcp( { operations: [ { action: 'delete', post_id: P.principal } ] }, { herramienta: 'elementor/manage-site-parts' } );
+	expect( /papelera/.test( old.error || '' ) && ( await photo() ).plantillas[ P.principal ], 'manage-site-parts ya no borra para siempre', old );
+	const odd = await mcp( { operations: [ { action: 'update', post_id: P.principal, conditions: [] } ] }, { herramienta: 'elementor/manage-site-parts' } );
+	expect( /TODO el sitio/.test( odd.error || '' ), 'ni pone en todo el sitio una lista vacía', odd );
+	const chat = await ask( { post_id: P.campana }, { name: 'digitalisimo-publish-document' } );
+	expect( ! chat.tarjeta && /turn_on/.test( chat.resultado?.detalle || '' ), 'en el chat, una plantilla se enciende por aquí, que dice cuál deja de verse', chat.resultado );
+} );
+
+part( 'codigo', async () => {
+	await round( 'encender un pie con código', { action: 'turn_on', template_id: P.guion }, {
+		ack: true, card: [ /código/, /pie de página «Pie general»/ ],
+		after: async () => { expect( ( await visit( CONTACT ) ).includes( 'window.medir=1' ), 'el código corre sólo después del sí' ); },
+		public: async ( when ) => { await shows( CONTACT, 'PIE CON GUION', when === 'hecho', `código, ${ when }` ); await shows( NEWS, 'PIE CON GUION', false, `código, ${ when }` ); },
+		back: 'aparte',
+	} );
+	const mudo = await mcp( { action: 'turn_on', template_id: P.guion }, { confirmar: 0 } );
+	expect( mudo.primera, 'por el MCP, el código pide el segundo paso', mudo );
+	const firme = await mcp( { action: 'turn_on', template_id: P.guion } );
+	expect( firme.ok?.ok, 'y con el código de confirmación se hace', firme );
+	const quita = await mcp( { action: 'undo' }, { confirmar: 0 } );
+	expect( quita.primera && /código/.test( quita.primera.text ), 'al deshacer, lo que deja de correr también se dice', quita );
+	await mcp( { action: 'undo' } );
+} );
+
+part( 'nombre', async () => {
+	await round( 'renombrar', { action: 'rename', template_id: P.principal, title: 'Principal & «nueva»' }, { card: [ /se llamará/ ], after: async () => { const p = await photo(); expect( p.plantillas[ P.principal ].post_title === 'Principal & nueva' || /Principal/.test( p.plantillas[ P.principal ].post_title ), 'el nombre queda' ); } } );
+	// Lo pendiente de una persona sigue a la vista después de cambiar el nombre: la fecha no se mueve.
+	await step( 'hacer', { que: 'pendiente', id: P.principal } );
+	await yes( await ask( { action: 'rename', template_id: P.principal, title: 'Otro nombre' } ) );
+	expect( ( await step( 'hacer', { que: 've_pendiente', id: P.principal } ) ).ve, 'renombrar no esconde los cambios sin publicar' );
+	await yes( await ask( { action: 'rename', template_id: P.principal, title: 'Principal' } ) );
+	const set = await ask( { action: 'settings', template_id: P.principal, settings: { content_wrapper_html_tag: 'nav' } } );
+	expect( ! set.tarjeta && /sin publicar/.test( set.resultado?.detalle || '' ), 'los ajustes no se cambian encima de cambios sin publicar', set.resultado );
+	await shows( HOME, 'CABECERA PENDIENTE', false, 'lo pendiente no se publica solo' );
+	const race = await ask( { action: 'rename', template_id: P.pie, title: 'Pie dos' } );
+	await step( 'hacer', { que: 'renombrar', id: P.pie, valor: 'Pie de otra persona' } );
+	const late = await yes( race );
+	expect( late.resultado?.estado !== 'ok' && ( await photo() ).plantillas[ P.pie ].post_title === 'Pie de otra persona', 'si alguien la cambió entre la tarjeta y el sí, no se escribe', late.resultado );
+	await step( 'hacer', { que: 'renombrar', id: P.pie, valor: 'Pie general' } );
+	const con = await ask( { action: 'turn_off', template_id: P.campana } );
+	expect( ! con.tarjeta && con.resultado?.datos?.sin_cambios, 'apagar una apagada: ya está así', con );
+	await step( 'hacer', { que: 'abrir', id: P.campana } );
+	const busy = await ask( { action: 'rename', template_id: P.campana, title: 'X' } );
+	expect( ! busy.tarjeta && /Editora tiene/.test( busy.resultado?.detalle || '' ), 'si otra persona la tiene abierta en el editor, espera', busy.resultado );
+	await step( 'hacer', { que: 'cerrar', id: P.campana } );
+	const done = await yes( await ask( { action: 'rename', template_id: P.campana, title: 'Mía' } ) );
+	await step( 'hacer', { que: 'renombrar', id: P.campana, valor: 'De otra' } );
+	const no = await ask( { action: 'undo', change_id: done.resultado.datos.change_id }, { conversacion: 0 } );
+	expect( ! no.tarjeta && /no lo deshago/.test( no.resultado?.detalle || '' ), 'no deshace encima de lo que cambió otra persona', no.resultado );
+	await step( 'hacer', { que: 'renombrar', id: P.campana, valor: 'Campaña' } );
+} );
+
+part( 'copias', async () => {
+	const w = ( id, type, settings ) => ( { id, elType: 'widget', widgetType: type, settings, elements: [] } );
+	const box = ( id, elements ) => ( { id, elType: 'container', settings: {}, elements, isInner: false } );
+	const from = ( await step( 'hacer', { que: 'pagina', valor: 'Origen', arbol: [ box( 'aaa0001', [ w( 'aaa0002', 'heading', { title: 'OFERTA GUARDADA' } ), box( 'aaa0003', [ w( 'aaa0004', 'button', { text: 'Comprar' } ) ] ) ] ), box( 'aaa0005', [ w( 'aaa0006', 'heading', { title: 'OTRA PARTE' } ) ] ) ] } ) ).id;
+	await round( 'duplicar', { action: 'duplicate', template_id: P.principal }, { card: [ /copia/, /apagada/ ], back: 'aparte', after: async ( d ) => { const p = await photo(); const c = p.plantillas[ d.post_id ]; expect( c.post_status === 'draft' && ! c.meta._elementor_conditions && c.meta._elementor_data[ 0 ].includes( 'CABECERA PRINCIPAL' ) && c.post_title === 'Principal (copia)', 'la copia lleva lo mismo, apagada y sin su lugar', c ); } } );
+	await round( 'guardar una sección', { action: 'save_section', post_id: from, element_id: 'aaa0001', title: 'Oferta' }, { card: [ /biblioteca/, /La página no cambia/ ], back: 'aparte' } );
+	const saved = await yes( await ask( { action: 'save_section', post_id: from, element_id: 'aaa0001', title: 'Oferta' } ) );
+	const oferta = saved.resultado.datos.post_id;
+	const kept = ( await photo() ).plantillas[ oferta ];
+	expect( kept.meta._elementor_data[ 0 ].includes( 'OFERTA GUARDADA' ) && ! kept.meta._elementor_data[ 0 ].includes( 'OTRA PARTE' ) && ! kept.meta._elementor_data[ 0 ].includes( 'aaa0002' ), 'la plantilla lleva sólo esa sección, con ids propios', kept.meta._elementor_data );
+	expect( ! ( await visit( HOME ) ).includes( 'OFERTA GUARDADA' ), 'guardada en la biblioteca no se ve en el sitio' );
+	const tree = async ( id ) => ( await step( 'hacer', { que: 'arbol', id } ) ).arbol;
+	const was = await tree( P.contacto );
+	const put = await ask( { action: 'insert', template: 'Oferta', post_id: P.contacto, place: { at: 'start' } } );
+	expect( /al principio/.test( put.tarjeta?.text || '' ) && /copia/.test( put.tarjeta.text ) && ! put.tarjeta.ack, 'insertar dice dónde y que es una copia', put );
+	const did = await yes( put );
+	const now = await tree( P.contacto );
+	expect( did.resultado?.estado === 'ok' && now.length === was.length + 1 && JSON.stringify( now[ 0 ] ).includes( 'OFERTA GUARDADA' ) && JSON.stringify( now.slice( 1 ) ) === JSON.stringify( was ), 'insertar pone la copia y deja lo demás igual', did.resultado );
+	await shows( CONTACT, 'OFERTA GUARDADA', false, 'insertar no publica' );
+	const pub = await yes( await ask( { post_id: P.contacto }, { name: 'digitalisimo-publish-document' } ) );
+	expect( pub.resultado?.estado === 'ok', 'se publica la página', pub );
+	await shows( CONTACT, 'OFERTA GUARDADA', true, 'insertar, ya publicado' );
+	const undo = await yes( await ask( { action: 'undo', change_id: did.resultado.datos.change_id }, { conversacion: 0 } ) );
+	expect( undo.resultado?.estado === 'ok' && JSON.stringify( await tree( P.contacto ) ) === JSON.stringify( was ), 'deshacer quita justo la copia', undo );
+	await yes( await ask( { post_id: P.contacto }, { name: 'digitalisimo-publish-document' } ) );
+	const code = await ask( { action: 'insert', template_id: P.guion, post_id: P.contacto } );
+	expect( code.tarjeta?.ack && /código/.test( code.tarjeta.text ), 'insertar algo con código pide casilla', code );
+	expect( ( await photo() ).rastro === R0, 'y nada corrió antes del sí' );
+	const json = ( await step( 'hacer', { que: 'exportar', id: P.principal } ) ).json;
+	await round( 'importar', { action: 'import', json }, { card: [ /Voy a traer la cabecera «Principal»/, /apagada/ ], ack: false, back: 'aparte', after: async ( d ) => { const c = ( await photo() ).plantillas[ d.post_id ]; expect( c.post_status === 'draft' && c.meta._elementor_template_type[ 0 ] === 'header' && c.meta._elementor_data[ 0 ].includes( 'CABECERA PRINCIPAL' ) && ! c.meta._elementor_conditions, 'lo importado queda apagado y sin lugar', c ); } } );
+	const mal = await ask( { action: 'import', json: '{"content":[{"elType":"widget","widgetType":"no-existe","settings":{},"elements":[]}],"type":"header","title":"x"}' } );
+	expect( ! mal.tarjeta && /no tiene/.test( mal.resultado?.detalle || '' ), 'importar piezas que el sitio no tiene se dice antes', mal.resultado );
+	const guion = await ask( { action: 'import', json: ( await step( 'hacer', { que: 'exportar', id: P.guion } ) ).json } );
+	expect( guion.tarjeta?.ack && /código/.test( guion.tarjeta.text ), 'importar código pide casilla', guion );
+	const usada = await yes( await ask( { action: 'trash', template_id: oferta } ) );
+	expect( usada.resultado?.estado === 'ok', 'a la papelera', usada );
+	await round( 'restaurar', { action: 'restore', template_id: oferta }, { card: [ /apagada/ ] } );
+} );
+
+part( 'permisos', async () => {
+	const as = ( como ) => async ( entrada ) => step( 'mcp', { entrada, confirmar: 1, como } );
+	const autora = as( 'autora' ), editora = as( 'editora' );
+	const before = await photo();
+	for ( const input of [ { action: 'turn_off', template_id: P.principal }, { action: 'conditions', template_id: P.principal, conditions: [] }, { action: 'trash', template_id: P.principal }, { action: 'rename', template_id: P.principal, title: 'x' }, { action: 'get', template_id: P.principal } ] ) {
+		const no = await autora( input );
+		expect( no.error && ! no.ok, `una autora no puede ${ input.action } la de otra persona`, no );
+	}
+	expect( same( before, await photo() ), 'y nada cambió' );
+	const mine = await autora( { action: 'create', type: 'popup', title: 'De la autora' } );
+	expect( mine.ok?.ok, 'sí crea la suya, como en el constructor', mine );
+	await mcp( { action: 'trash', template_id: mine.ok.post_id } );
+	expect( ( await editora( { action: 'get', template_id: P.principal } ) ).ok, 'una editora sí ve las del sitio' );
+	const secret = JSON.stringify( await mcp( { action: 'get', template_id: P.principal } ) );
+	expect( ! /@ejemplo\.test/.test( secret ), 'sin correos hacia el modelo' );
+} );
+
+const chrome = process.env.CHROME_PATH;
+const profiles = [];
+/** La página como la ve un visitante con navegador, tras unos segundos. */
+function browse( query, { gesture = '', width = 1280, profile = null, wait = 9000 } = {} ) {
+	const dir = profile || fs.mkdtempSync( path.join( os.tmpdir(), 'digi-tpl-chrome-' ) );
+	profiles.push( dir );
+	const url = `http://${ host }/${ query }${ gesture ? ( query ? '&' : '?' ) + 'digi_gesto=' + gesture : '' }`;
+	return execFileSync( chrome, [ '--headless=new', '--no-sandbox', '--disable-gpu', '--hide-scrollbars', `--user-data-dir=${ dir }`, `--window-size=${ width },900`, `--virtual-time-budget=${ wait }`, '--dump-dom', url ], { encoding: 'utf8', stdio: [ 'ignore', 'pipe', 'ignore' ], timeout: 240000, maxBuffer: 1 << 26 } );
+}
+const opened = ( html ) => /elementor-popup-modal[^>]*style="[^"]*display:\s*(flex|block)/.test( html ) || /id="elementor-popup-modal-\d+"/.test( html.replace( /<style[\s\S]*?<\/style>/g, '' ).replace( /<script[\s\S]*?<\/script>/g, '' ) );
+
+part( 'ventana', async () => {
+	const pop = await ask( { action: 'create', type: 'popup', title: 'Aviso', conditions: [ 'include/singular/page/Contacto' ], triggers: { page_load: { delay: 2 } } }, { dice: 'hazme una ventana emergente de aviso' } );
+	expect( ! pop.tarjeta && pop.resultado?.estado === 'ok' && pop.resultado.clase === 'draft', 'crear una ventana no pide tarjeta: nace vacía y apagada', pop );
+	const id = pop.resultado.datos.post_id;
+	const empty = await ask( { action: 'turn_on', template_id: id }, { dice: 'enciéndela' } );
+	expect( ! empty.tarjeta && /vacía/.test( empty.resultado?.detalle || '' ), 'vacía no se enciende', empty.resultado );
+	const fill = await ask( { action: 'add', post_id: id, widget_type: 'heading', settings: { title: 'VENTANA DE AVISO' } }, { name: 'digitalisimo-ia-page-widgets', conversacion: pop.conversacion, dice: 'ponle el texto' } );
+	expect( ! fill.tarjeta && fill.resultado?.estado === 'ok', 'llenarla tampoco: es un borrador suyo', fill );
+	const twist = await ask( { action: 'settings', template_id: id, settings: { width: 420, close_button: true, horizontal_position: 'right' }, rules: { times: { times: 1 } } }, { conversacion: pop.conversacion, dice: 'más chica y una sola vez' } );
+	expect( ! twist.tarjeta && twist.resultado?.estado === 'ok', 'ajustarla mientras está apagada, tampoco', twist );
+	const saved = ( await photo() ).plantillas[ id ];
+	expect( /"?width"?.*420/.test( saved.meta._elementor_page_settings?.[ 0 ] || '' ) && /page_load_delay/.test( saved.meta._elementor_popup_display_settings[ 0 ] ), 'queda guardado como lo guarda el editor', saved.meta );
+	await shows( CONTACT, 'VENTANA DE AVISO', false, 'ventana apagada' );
+	await round( 'encender la ventana', { action: 'turn_on', template_id: id }, {
+		card: [ /la ventana emergente «Aviso»/, /la página «Contacto»/, /2 segundos/, /1 vez/ ],
+		public: async ( when ) => { await shows( CONTACT, 'VENTANA DE AVISO', when === 'hecho', `ventana, ${ when }` ); await shows( HOME, 'VENTANA DE AVISO', false, `ventana, ${ when }` ); },
+	} );
+	await yes( await ask( { action: 'turn_on', template_id: id } ) );
+	const wrong = [ [ { triggers: { al_volar: true } }, /no va en triggers/ ], [ { triggers: { page_load: { delay: 'mucho' } } }, /número/ ], [ { triggers: { scrolling_to: true } }, /falta selector/ ], [ { rules: { schedule: { end_date: '2020-01-01 10:00' } } }, /ya pasó/ ], [ { rules: { schedule: { start_date: '2031-02-30' } } }, /no es una fecha/ ], [ { rules: { devices: { devices: [ 'reloj' ] } } }, /opciones/ ], [ { settings: { anchura: 3 } }, /no existe/ ], [ { settings: { post_status: 'publish' } }, /no existe/ ] ];
+	for ( const [ more, re ] of wrong ) {
+		const no = await ask( { action: 'settings', template_id: id, ...more } );
+		expect( ! no.tarjeta && re.test( no.resultado?.detalle || '' ), `ventana: ${ JSON.stringify( more ) } se rechaza diciendo por qué`, no.resultado );
+	}
+	await round( 'cambiar cuándo sale', { action: 'settings', template_id: id, triggers: { page_load: false, exit_intent: true }, rules: { schedule: { start_date: '2026-01-01 08:00', end_date: '2036-01-01 08:00' } } }, { card: [ /va a salir/, /2036-01-01/, /Se nota en tu sitio/ ] } );
+	if ( ! chrome ) {
+		console.log( '  sin Chrome (CHROME_PATH): no se abrió la ventana en un navegador' );
+		return;
+	}
+	const set = async ( triggers, rules, settings ) => {
+		const done = await yes( await ask( { action: 'settings', template_id: id, triggers: { page_load: false, scrolling: false, click: false, inactivity: false, exit_intent: false, ...triggers }, rules: { times: false, devices: false, schedule: false, logged_in: false, sources: false, page_views: false, ...rules }, ...( settings ? { settings } : {} ) } ) );
+		expect( done.resultado?.estado === 'ok', `ventana: queda ${ JSON.stringify( [ triggers, rules ] ) }`, done );
+	};
+	const seen = ( query, want, what, more ) => { const html = browse( query, more ); expect( opened( html ) === want, `navegador: ${ what }`, html.length ); };
+	const me = fs.mkdtempSync( path.join( os.tmpdir(), 'digi-tpl-chrome-' ) );
+	await set( { page_load: { delay: 1 } }, { times: { times: 1 } } );
+	seen( CONTACT, true, 'sale al abrir la página donde va', { profile: me } );
+	seen( CONTACT, false, 'a la misma persona, una sola vez', { profile: me } );
+	seen( HOME, false, 'no sale en otra página' );
+	await set( { page_load: { delay: 60 } }, {} );
+	seen( CONTACT, false, 'a los 9 segundos no sale la de 60' );
+	await set( { scrolling: { offset: 30 } }, {} );
+	seen( CONTACT, false, 'sin bajar no sale' );
+	seen( CONTACT, true, 'sale al bajar', { gesture: 'bajar' } );
+	await set( { click: { times: 1 } }, {} );
+	seen( CONTACT, false, 'sin clic no sale' );
+	seen( CONTACT, true, 'sale al hacer clic', { gesture: 'clic' } );
+	await set( { exit_intent: true }, {} );
+	seen( CONTACT, false, 'sin irse no sale' );
+	seen( CONTACT, true, 'sale cuando va a salir', { gesture: 'salir' } );
+	await set( { inactivity: { time: 3 } }, {} );
+	seen( CONTACT, true, 'sale tras un rato sin actividad' );
+	await set( { page_load: { delay: 0 } }, { devices: { devices: [ 'mobile' ] } } );
+	seen( CONTACT, false, 'sólo en celular: en computadora no', { width: 1280 } );
+	seen( CONTACT, true, 'sólo en celular: en celular sí', { width: 500 } );
+	await set( { page_load: true }, { schedule: { start_date: '2035-01-01 08:00' } } );
+	seen( CONTACT, false, 'antes de su fecha no sale' );
+	await set( { page_load: true }, { schedule: { start_date: '2026-01-01 08:00', end_date: '2036-01-01 08:00' } } );
+	seen( CONTACT, true, 'dentro de sus fechas sí' );
+	await set( {}, { schedule: false }, { open_selector: '.abre' } );
+	seen( CONTACT, false, 'sin disparador no sale sola' );
+	const btn = await yes( await ask( { action: 'add', post_id: P.contacto, widget_type: 'button', settings: { text: 'Ver aviso', _css_classes: 'abre' }, place: { at: 'end' } }, { name: 'digitalisimo-ia-page-widgets' } ) );
+	await yes( await ask( { post_id: P.contacto }, { name: 'digitalisimo-publish-document' } ) );
+	expect( btn.resultado?.estado === 'ok', 'botón puesto', btn );
+	seen( CONTACT, true, 'sale con el botón que la abre', { gesture: 'boton' } );
+	const link = await yes( await ask( { action: 'add', post_id: P.inicio, widget_type: 'button', settings: { text: 'Aviso', _element_id: 'abre', __dynamic__: { link: { name: 'popup', settings: { action: 'open', popup: String( id ) } } } }, place: { at: 'end' } }, { name: 'digitalisimo-ia-page-widgets' } ) );
+	await yes( await ask( { post_id: P.inicio }, { name: 'digitalisimo-publish-document' } ) );
+	expect( link.resultado?.estado === 'ok', 'enlace puesto', link );
+	seen( HOME, true, 'y desde un enlace en una página donde no sale sola', { gesture: 'boton' } );
+	const uses = ( await mcp( { action: 'get', template_id: id } ) ).ok;
+	expect( uses.se_usa_en?.some( ( u ) => u.includes( 'Inicio' ) ), 'get dice desde dónde se abre', uses );
+	const off = await ask( { action: 'turn_off', template_id: id } );
+	expect( /Inicio/.test( off.tarjeta?.text || '' ), 'al apagarla se dice qué botón dejaría de abrirla', off.tarjeta );
+} );
+
+part( 'contenido', async () => {
+	const made = await ask( { action: 'create', type: 'single-post', title: 'Entradas', conditions: [ 'include/singular/post' ] } );
+	const id = made.resultado.datos.post_id;
+	const conv = made.conversacion;
+	await ask( { action: 'add', post_id: id, widget_type: 'heading', settings: { title: 'PLANTILLA DE ENTRADA' } }, { name: 'digitalisimo-ia-page-widgets', conversacion: conv } );
+	const bare = await ask( { action: 'turn_on', template_id: id } );
+	expect( bare.tarjeta?.ack && /lo escrito/.test( bare.tarjeta.text ), 'una plantilla de entradas sin el contenido lo avisa y pide casilla', bare );
+	const add = await ask( { action: 'add', post_id: id, widget_type: 'theme-post-content', place: { at: 'end' } }, { name: 'digitalisimo-ia-page-widgets', conversacion: conv } );
+	expect( add.resultado?.estado === 'ok', 'el contenido se agrega', add );
+	await round( 'encender la de entradas', { action: 'turn_on', template_id: id }, {
+		public: async ( when ) => { await shows( NEWS, 'PLANTILLA DE ENTRADA', when === 'hecho', `entradas, ${ when }` ); await shows( NEWS, 'TEXTO DE LA NOTICIA', true, `entradas, ${ when }` ); await shows( CONTACT, 'PLANTILLA DE ENTRADA', false, `entradas, ${ when }` ); },
+	} );
+	const four = await ask( { action: 'create', type: 'error-404', title: 'No está', conditions: [ 'include/not_found404' ] } );
+	await ask( { action: 'add', post_id: four.resultado.datos.post_id, widget_type: 'heading', settings: { title: 'AQUI NO HAY NADA' } }, { name: 'digitalisimo-ia-page-widgets', conversacion: four.conversacion } );
+	await round( 'encender la de error', { action: 'turn_on', template_id: four.resultado.datos.post_id }, { public: async ( when ) => { await shows( LOST, 'AQUI NO HAY NADA', when === 'hecho', `error, ${ when }` ); await shows( NEWS, 'AQUI NO HAY NADA', false, `error, ${ when }` ); } } );
+	const loop = await ask( { action: 'create', type: 'loop-item', title: 'Tarjeta', source: 'post' } );
+	expect( loop.resultado?.estado === 'ok', 'una pieza de listados', loop );
+	// Dos cabeceras para todo el sitio: gana la de prioridad manual menor, y la tarjeta lo dice.
+	await yes( await ask( { action: 'conditions', template_id: P.campana, conditions: [ 'include/general' ] } ) );
+	await yes( await ask( { action: 'turn_on', template_id: P.campana } ) );
+	await shows( HOME, 'CABECERA CAMPANA', true, 'empate: gana la más nueva' );
+	const row = ( await mcp( { action: 'list', type: 'header' } ) ).ok.plantillas.find( ( r ) => r.template_id === P.principal );
+	expect( /Campaña/.test( ( row.tapada || [] ).join() ), 'list dice cuál tapa a cuál', row );
+	await step( 'hacer', { que: 'cerrar', id: P.principal } );
+	const pub = await yes( await ask( { action: 'undo' } ) );
+	expect( pub.resultado?.estado === 'ok', 'se apaga otra vez', pub );
+} );
+
+const R0 = ( await photo() ).rastro;
+for ( const [ name, run ] of parts ) {
+	if ( only && ! only.test( name ) ) {
+		continue;
+	}
+	const had = bad.length;
+	const start = Date.now();
+	console.log( `${ name }…` );
+	try {
+		await run();
+	} catch ( e ) {
+		expect( false, `${ name }: se cortó`, String( e.stack || e ) );
+	}
+	console.log( `${ name }: ${ bad.length === had ? 'bien' : bad.length - had + ' fallan' } (${ Math.round( ( Date.now() - start ) / 1000 ) } s)` );
+}
+for ( const dir of profiles ) {
+	fs.rmSync( dir, { recursive: true, force: true } );
+}
+const last = await photo();
+expect( ! last.fuera, 'nada salió a internet', last.fuera );
+console.log( `Plantillas: ${ checks } comprobaciones, ${ bad.length ? bad.length + ' fallan' : 'todo bien' }` );
+process.exit( bad.length ? 1 : 0 );

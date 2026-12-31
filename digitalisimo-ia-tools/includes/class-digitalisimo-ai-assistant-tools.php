@@ -164,7 +164,7 @@ final class Digitalisimo_AI_Assistant_Tools {
 	 * Y la administración de WordPress (`digitalisimo_ia_admin_`: Digitalisimo_AI_Admin_Tool; lo que falla después de
 	 * empezar a escribir es siempre 500).
 	 */
-	const NOT_APPLIED_PREFIXES = array( 'digitalisimo_sales_', 'digitalisimo_ia_post_terms_', 'digitalisimo_ia_site_settings_', 'digitalisimo_ia_comments_', 'digitalisimo_ia_post_manage_', 'digitalisimo_ia_post_create_', 'digitalisimo_ia_users_', 'digitalisimo_ia_plugins_', 'digitalisimo_ia_menus_', 'digitalisimo_ia_widgets_', 'digitalisimo_ia_site_identity_', 'digitalisimo_ia_contact_forms_', 'digitalisimo_ia_page_widgets_', 'digitalisimo_ia_dynamic_list_', 'digitalisimo_ia_admin_', 'digitalisimo_ia_content_', 'digitalisimo_ia_confirm_', 'digitalisimo_mcp_confirm_', 'digitalisimo_woo_mcp_customer_', 'digitalisimo_woo_skydropx_guia_', 'digitalisimo_site_' );
+	const NOT_APPLIED_PREFIXES = array( 'digitalisimo_sales_', 'digitalisimo_ia_post_terms_', 'digitalisimo_ia_site_settings_', 'digitalisimo_ia_comments_', 'digitalisimo_ia_post_manage_', 'digitalisimo_ia_post_create_', 'digitalisimo_ia_users_', 'digitalisimo_ia_plugins_', 'digitalisimo_ia_menus_', 'digitalisimo_ia_widgets_', 'digitalisimo_ia_site_identity_', 'digitalisimo_ia_contact_forms_', 'digitalisimo_ia_page_widgets_', 'digitalisimo_ia_dynamic_list_', 'digitalisimo_ia_admin_', 'digitalisimo_ia_content_', 'digitalisimo_ia_site_templates_', 'digitalisimo_ia_confirm_', 'digitalisimo_mcp_confirm_', 'digitalisimo_woo_mcp_customer_', 'digitalisimo_woo_skydropx_guia_', 'digitalisimo_site_' );
 	/** La huella del contenido que dejó la última generación o edición del Asistente (para saber si alguien lo tocó). */
 	const STAMP_META     = '_digitalisimo_ai_assistant_stamp';
 
@@ -421,7 +421,7 @@ final class Digitalisimo_AI_Assistant_Tools {
 	const GROUPS = array(
 		'diseno'        => array(
 			'label'    => 'el diseño de tus páginas',
-			'what'     => 'clases, colores y tipografías globales, estilos de fábrica, componentes, cabecera, pie y demás partes del sitio, recursos y esquemas de widgets',
+			'what'     => 'clases, colores y tipografías globales, estilos de fábrica, componentes, recursos y esquemas de widgets',
 			'prefixes' => array( 'elementor/' ),
 			'ask'      => '',
 		),
@@ -479,6 +479,12 @@ final class Digitalisimo_AI_Assistant_Tools {
 			'what'     => 'sitios, usuarios, complementos, temas y ajustes de la red de sitios',
 			'prefixes' => array( 'digitalisimo-ia/admin-network' ),
 			'ask'      => '/(?<![\p{L}])(?:multisitio|red de sitios|subsitios?(?![\p{L}])|superadministrador)/iu',
+		),
+		'plantillas'    => array(
+			'label'    => 'las plantillas y ventanas emergentes de tu sitio',
+			'what'     => 'cabecera, pie, plantillas de entradas, listados, 404 y tienda, y ventanas emergentes: crear, encender, dónde y cuándo se ven; secciones guardadas',
+			'prefixes' => array( 'digitalisimo-ia/site-templates' ),
+			'ask'      => '/(?<![\p{L}])(?:plantillas?(?![\p{L}])(?! del tema)|cabecera|encabezado|header|footer|pie de p[aá]gina|ventanas? emergentes?|pop-?ups?(?![\p{L}])|404|p[aá]gina de error|secci[oó]n guardada)/iu',
 		),
 		'contenido'     => array(
 			'label'    => 'el contenido de tu sitio',

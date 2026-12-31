@@ -31,8 +31,8 @@ final class Digitalisimo_AI_Assistant_Ability {
 	 * Van en grupos a pedido (Digitalisimo_AI_Assistant_Tools::GROUPS).
 	 */
 	const ADMIN_TOOLS = array( 'Digitalisimo_AI_Admin_Settings', 'Digitalisimo_AI_Admin_Profile', 'Digitalisimo_AI_Admin_System', 'Digitalisimo_AI_Admin_Site_Tools', 'Digitalisimo_AI_Admin_Theme', 'Digitalisimo_AI_Admin_Network' );
-	/** Las de contenido, a pedido en el grupo `contenido` (Digitalisimo_AI_Content_Tool): mismas reglas que las de arriba. */
-	const CONTENT_TOOLS = array( 'Digitalisimo_AI_Content_Edit', 'Digitalisimo_AI_Content_Blocks', 'Digitalisimo_AI_Content_Media' );
+	/** Las de contenido y las plantillas, a pedido en sus grupos (Digitalisimo_AI_Content_Tool): mismas reglas que las de arriba. */
+	const CONTENT_TOOLS = array( 'Digitalisimo_AI_Content_Edit', 'Digitalisimo_AI_Content_Blocks', 'Digitalisimo_AI_Content_Media', 'Digitalisimo_AI_Site_Templates' );
 
 	/** Todas las herramientas de cambio con tarjeta y deshacer. */
 	public static function change_tools() {

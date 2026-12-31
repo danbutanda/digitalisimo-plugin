@@ -40,6 +40,8 @@ abstract class Digitalisimo_AI_Sealed_Tool extends Digitalisimo_AI_Change_Tool {
 			if ( 'post' === $kind && function_exists( 'wp_cache_delete' ) ) {
 				wp_cache_delete( (int) $id, 'posts' );
 				wp_cache_delete( (int) $id, 'post_meta' );
+			} elseif ( 'doc' === $kind ) {
+				self::reread_post( $id );
 			} elseif ( 'option' === $kind ) {
 				self::reread( $id );
 			}
@@ -76,7 +78,8 @@ abstract class Digitalisimo_AI_Sealed_Tool extends Digitalisimo_AI_Change_Tool {
 		$held = array();
 		try {
 			foreach ( array_unique( static::locks( $plan ) ) as $name ) {
-				$key = self::take_lock( 'obj_' . substr( md5( $name ), 0, 16 ), static::HOLD );
+				// `doc|12`: una página del constructor. Su candado es el de page-widgets, classic-content y dynamic-list.
+				$key = self::take_lock( 0 === strpos( $name, 'doc|' ) ? 'cc_' . (int) substr( $name, 4 ) : 'obj_' . substr( md5( $name ), 0, 16 ), static::HOLD );
 				if ( false === $key ) {
 					return self::error( 'busy', self::BUSY, 423 );
 				}

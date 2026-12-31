@@ -216,7 +216,7 @@ abstract class Digitalisimo_AI_Content_Tool extends Digitalisimo_AI_Sealed_Tool 
 	/* ------------------------------------------------------------------ */
 
 	/** Lo que cambia solo, sin que nadie trabaje en el contenido: candados del editor, copias calculadas, contadores. */
-	const VOLATILE = '/^(_edit_lock|_edit_last|_encloseme|_pingme|_oembed_.*|_elementor_(css|page_assets|element_cache|controls_usage|version|pro_version|inline_svg|screenshot.*)|_wp_old_(slug|date)|_wp_trash_meta_.*|_wp_desired_post_slug|.*(views?|visitas|hits)(_count)?)$/i';
+	const VOLATILE = '/^(_edit_lock|_edit_last|_encloseme|_pingme|_oembed_.*|_elementor_(css|page_assets|element_cache|controls_usage|version|pro_version|inline_svg|screenshot.*|migrations_state.*)|_wp_old_(slug|date)|_wp_trash_meta_.*|_wp_desired_post_slug|.*(views?|visitas|hits)(_count)?)$/i';
 
 	/**
 	 * La huella COMPLETA de un contenido: sus columnas, sus campos (imagen destacada, diseño del constructor, SEO…) y sus
