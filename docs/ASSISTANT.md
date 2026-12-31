@@ -2058,6 +2058,49 @@ globales y contenedores, va aparte). Esta sección se escribió antes de program
 - **`manage-site-parts`** ya no se le ofrece al chat; por el MCP externo sigue, menos borrar para siempre y las
   condiciones que no existen, que mandan aquí.
 
+**Así quedó** (lo que cambió respecto al diseño, y lo medido):
+
+- **Tres clases**: `Digitalisimo_AI_Site_Templates` (la herramienta), `Digitalisimo_AI_Template_Places` (las condiciones que
+  hay, si valen, cómo se dicen y quién gana) y `Digitalisimo_AI_Popup_Rules` (disparadores y reglas). Las dos últimas sólo
+  leen. Grupos, campos y condiciones salen de lo registrado en el sitio, no de una lista de aquí.
+- **Crear corre como borrador**, sin tarjeta: nace vacía y apagada. Mientras siga apagada y sea de esa persona, llenarla
+  (`page-widgets`) y ajustarla tampoco la piden, salvo lo que lleva código. Encenderla, siempre.
+- **Los cinco cambios en su lugar** (nombre, condiciones, ajustes, encender, apagar) escriben sólo sus campos (`FIELDS`),
+  comprueban lo que quedó y, si no es lo pedido, regresan a la copia. Deshacer usa el mismo camino al revés: devuelve
+  también la fecha, la dirección y si el campo existía.
+- **Lo que entra en la huella**: los campos de antes y los nuevos, el diseño de la plantilla y las DEMÁS plantillas
+  encendidas de su ubicación: si otra cambió entre la tarjeta y el sí, la tarjeta ya no decía la verdad y no se escribe.
+- **Vacía no se enciende**, y una plantilla de entradas, páginas o productos sin la pieza que muestra el contenido pide
+  casilla: lo escrito en cada página dejaría de verse.
+- **Guardar una sección** la deja publicada en la biblioteca, como hace el constructor (así se puede enlazar); no se ve en
+  ningún lado hasta que se pone. **Insertar** es una copia con ids nuevos; una copia enlazada es el widget de plantilla.
+- **Exportar** da la pantalla donde se descarga, no el enlace: ese enlace lleva un permiso de la sesión y pasaría por el
+  modelo. **Importar** lee el JSON con el importador del constructor; las piezas que el sitio no tiene se dicen antes, y la
+  tarjeta nombra de dónde bajará fotos. Nada se baja antes del sí.
+- **Compartido**: `Sealed_Tool` admite `doc|<id>` como candado (es `cc_<id>`), `page-widgets` presta sus funciones de árbol
+  por `shared()`, y `Content_Tool::VOLATILE` no cuenta la marca de migración que el constructor pone al abrir la página.
+- **Presupuesto**: la herramienta pesa 3 334 caracteres y viaja sólo con su grupo; las dos que sustituye en el chat pesaban
+  3 279. Con todos los grupos dentro, C6 deja 6 100 tokens libres.
+
+**Queda fuera**: mover una plantilla del tipo `section` a un gancho del tema (ningún tema propio los registra); los botones
+flotantes (tienen condiciones, pero otra pantalla y otro registro); los kits completos (los lleva «Kits»); el archivo `.zip` o
+`.json` subido por el chat (se sube en su pantalla); la biblioteca en la nube y las plantillas remotas del constructor (piden
+cuenta). La papelera no se vacía desde aquí.
+
+**Límites que hay que conocer**:
+
+- Quién gana se calcula por lugares (los que nombra alguna condición, todo el sitio y la portada), no página por página:
+  una página con la disposición en blanco no lleva cabecera aunque aquí se diga que sí, y un complemento que cambie las
+  condiciones por filtro no se ve.
+- «Se usa en» busca el widget de plantilla, los listados, el código corto, la etiqueta dinámica y las acciones que abren una
+  ventana; un complemento ajeno que guarde el número con otro nombre no sale.
+- El logo se reconoce por el widget del logo o por cualquier imagen o SVG de la cabecera.
+- El editor del constructor no usa nuestro candado: se vuelve a leer justo antes de escribir, pero no se bloquea.
+
+Pruebas: `tests/ia-assistant-plantillas.php` (T1–T14, con el Theme Builder simulado en
+`tests/ia-assistant-agent/elementor-plantillas.php`) y, con WordPress, el constructor y el tema de verdad, por el chat
+completo y mirando la página pública, `tests/playground/ia-site-templates.sh`; las ventanas emergentes, en Chrome.
+
 ## Pendiente
 
 - «Crear mi sitio»: instalar WooCommerce desde la propia pantalla cuando se elige tienda (hoy se avisa y la tienda queda lista para cuando se active); deshacer la publicación con la copia guardada (`previous`); una página de ubicación con mapa (sin servicios de mapas externos); si PHP se corta justo después de que responde la IA de los textos, el reintento la vuelve a llamar (una consulta más); las tipografías del kit las carga el constructor como siempre (de Google Fonts, salvo que el sitio las tenga locales).

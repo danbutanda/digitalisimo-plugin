@@ -641,9 +641,11 @@ final class Digitalisimo_AI_Site_Templates extends Digitalisimo_AI_Content_Tool 
 		$forms = array( '"template_id":"' . $id . '"', '"template_id":' . $id, 'elementor-template id=\\"' . $id . '\\"', '%22popup%22%3A%22' . $id . '%22', '%22popup%22%3A' . $id, 'popup_id":"' . $id . '"' );
 		$likes = array_map( function ( $form ) use ( $wpdb ) { return $wpdb->prepare( 'm.meta_value LIKE %s', '%' . $wpdb->esc_like( $form ) . '%' ); }, $forms );
 		$rows  = (array) $wpdb->get_results( $wpdb->prepare( "SELECT p.ID, m.meta_value FROM {$wpdb->postmeta} m INNER JOIN {$wpdb->posts} p ON p.ID = m.post_id WHERE m.meta_key = %s AND p.post_type <> 'revision' AND p.post_status IN ('publish','private','draft','future','pending') AND p.ID <> %d AND (", self::DATA, $id ) . implode( ' OR ', $likes ) . ') LIMIT 60' ); // phpcs:ignore WordPress.DB
+		// Y el código corto en una entrada o página sin el constructor.
+		$rows  = array_merge( $rows, (array) $wpdb->get_results( $wpdb->prepare( "SELECT ID, post_content AS meta_value FROM {$wpdb->posts} WHERE post_type <> 'revision' AND post_status IN ('publish','private','draft','future','pending') AND post_content LIKE %s LIMIT 60", '%' . $wpdb->esc_like( '[elementor-template ' ) . '%' ) ) ); // phpcs:ignore WordPress.DB
 		$out   = array();
 		foreach ( $rows as $row ) {
-			if ( ! preg_match( '/("template_id":"?|elementor-template id=\\\\"|%22popup%22%3A(?:%22)?|popup_id":")' . $id . '(?!\d)/', (string) $row->meta_value ) ) {
+			if ( ! preg_match( '/("template_id":"?|elementor-template [^\]]*?id=\\\\?["\']?|%22popup%22%3A(?:%22)?|popup_id":")' . $id . '(?!\d)/', (string) $row->meta_value ) ) {
 				continue;
 			}
 			$post  = get_post( (int) $row->ID );
@@ -976,7 +978,7 @@ final class Digitalisimo_AI_Site_Templates extends Digitalisimo_AI_Content_Tool 
 			};
 			foreach ( $said['gana'] ?? array() as $id => $spots ) {
 				if ( $id ) {
-					$more[] = self::ucfirst( $where( $spots, (int) $post->ID ) ) . ' deja de verse ' . self::named( $id ) . ', porque ésta queda en su lugar.';
+					$more[] = self::ucfirst( $where( $spots, (int) $post->ID ) ) . ' deja de verse ' . self::named( $id ) . ', porque ' . ( 'o' === self::end( $post ) ? 'éste' : 'ésta' ) . ' queda en su lugar.';
 				}
 			}
 			$left = $said['cede'] ?? array();
@@ -1699,6 +1701,9 @@ final class Digitalisimo_AI_Site_Templates extends Digitalisimo_AI_Content_Tool 
 			}
 			$card = self::throw_card( self::named( $post ) . ', que creó ese cambio.', self::used_words( $post ) );
 			return array( 'post' => $post, 'text' => $card['text'], 'ack' => $card['ack_label'] ?? '', 'final' => $card['final'] ?? '', 'print' => self::whole( $post ) );
+		}
+		if ( 'publish' === ( $entry['before']['status']['post_status'] ?? '' ) && ! current_user_can( self::type_cap( get_post_type_object( self::CPT ), 'publish_posts' ) ) ) {
+			return self::forbidden( 'Tu usuario no puede publicar, así que no puede volver a encenderla.' );
 		}
 		$names = array_keys( (array) $entry['before'] );
 		if ( empty( $entry['pending'] ) && self::state_print( $post->ID, $names ) !== (string) ( $entry['after'] ?? '' ) ) {

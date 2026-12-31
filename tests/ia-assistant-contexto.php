@@ -156,13 +156,16 @@ require_once dirname( __DIR__ ) . '/digitalisimo-ia-tools/includes/class-digital
 Digitalisimo_AI_Dynamic_List::init();
 Digitalisimo_AI_Dynamic_List::register();
 add_filter( 'digitalisimo_ai_assistant_context', function ( $text ) { return rtrim( (string) $text ) . "\n" . Digitalisimo_AI_Dynamic_List::RULE; } );
-$weight = function ( $prefix, $count ) use ( $ab_meta ) {
+$weight = function ( $prefix, $count, $times = 21 ) use ( $ab_meta ) {
 	for ( $i = 0; $i < $count; $i++ ) {
-		wp_register_ability( sprintf( '%s/peso-%02d', $prefix, $i ), array( 'label' => 'Peso ' . $i, 'description' => str_repeat( 'Descripción larga de una herramienta real, con sus acciones y sus reglas, y lo que devuelve. ', 21 ), 'category' => $prefix, 'input_schema' => array( 'type' => 'object', 'properties' => array( 'action' => array( 'type' => 'string', 'enum' => array( 'list', 'get' ) ) ) ), 'permission_callback' => function () { return true; }, 'execute_callback' => function () { return array( 'ok' => true ); }, 'meta' => $ab_meta( true ) ) );
+		wp_register_ability( sprintf( '%s/peso-%02d-%d', $prefix, $i, $times ), array( 'label' => 'Peso ' . $i, 'description' => str_repeat( 'Descripción larga de una herramienta real, con sus acciones y sus reglas, y lo que devuelve. ', $times ), 'category' => $prefix, 'input_schema' => array( 'type' => 'object', 'properties' => array( 'action' => array( 'type' => 'string', 'enum' => array( 'list', 'get' ) ) ) ), 'permission_callback' => function () { return true; }, 'execute_callback' => function () { return array( 'ok' => true ); }, 'meta' => $ab_meta( true ) ) );
 	}
 };
 $weight( 'digitalisimo-seo', 47 );
-$weight( 'elementor', 8 );
+// Eran 8: manage-site-parts y list-site-parts ya no se le ofrecen al chat (3 279 caracteres, medidos el 2026-12-30 con
+// tests/playground/ia-site-templates.sh); en su lugar va site-templates, con su definición de verdad.
+$weight( 'elementor', 6 );
+$weight( 'elementor', 1, 10 );
 $weight( 'digitalisimo-woo', 12 );
 $weight( 'digitalisimo-hosting', 5 );
 // Los grupos de administración y de contenido (IA Tools 1.0.115 y 1.0.116), medidos igual el 2026-12-29 con todo unido:
@@ -215,7 +218,7 @@ $marked = function ( $n ) { $list = array_values( array_filter( end( $GLOBALS['m
 $run = $long_turn( array(), 'revisa todo mi sitio a fondo', 6, 2 );
 $with_list = false !== strpos( (string) wp_json_encode( end( $GLOBALS['model_calls'] )['tools'] ), 'dynamic-list' ) && false !== strpos( (string) wp_json_encode( end( $GLOBALS['model_calls'] )['system'] ), 'SIEMPRE digitalisimo-ia' );
 check( $with_list, 'C6: la medida incluye la sección que se actualiza sola (su herramienta y su regla)' );
-check( $run['first'] >= 108000 && $run['tools'] >= 126000, sprintf( 'C6: las herramientas de la prueba pesan lo que las reales (%d caracteres las de siempre; %d con las de diseño)', $run['first'], $run['tools'] ) );
+check( $run['first'] >= 108000 && $run['tools'] >= 125000, sprintf( 'C6: las herramientas de la prueba pesan lo que las reales (%d caracteres las de siempre; %d con las de diseño)', $run['first'], $run['tools'] ) );
 check( $run['steps'] >= 7 && $run['worst'] <= $limit, sprintf( 'C6: con Haiku 5.5, la petición más grande de un turno de %d pasos queda en %d caracteres (unos %d tokens a 2,5; tope %d caracteres)', $run['steps'], $run['worst'], (int) ( $run['worst'] / 2.5 ), $limit ) );
 check( $marked( 1 ) && ! $marked( -1 ) && ! $marked( -2 ), 'C6: si el turno en curso no cabe, se recortan sus resultados más viejos; los del último paso van enteros (' . implode( ', ', array_slice( $run['results'], -4 ) ) . ' bytes los cuatro últimos)' );
 // Un turno larguísimo (14 pasos de tres lecturas grandes): los resultados más viejos quedan en su marca y los del último
@@ -228,7 +231,7 @@ check( $marked( 1 ) && ! $marked( -1 ) && ! $marked( -3 ) && max( array_slice( $
 // solas ocupan cuatro quintos del tope del código; no cabe en él, pero no llega a la tarifa cara, con holgura.
 $run = $long_turn( array_keys( $T::GROUPS ), 'revisa todo mi sitio a fondo, de punta a punta' );
 check( in_array( 'digitalisimo-ia-site-templates', array_column( end( $GLOBALS['model_calls'] )['tools'], 'name' ), true ), 'C6: con las plantillas y ventanas emergentes dentro' );
-check( $run['tools'] >= 186000, sprintf( 'C6: con todos los grupos a pedido dentro, las herramientas pesan %d caracteres', $run['tools'] ) );
+check( $run['tools'] >= 183000, sprintf( 'C6: con todos los grupos a pedido dentro, las herramientas pesan %d caracteres', $run['tools'] ) );
 check( $run['steps'] >= 15 && $run['worst'] / 2.5 <= $edge, sprintf( 'C6: y aun así la petición más grande de ese turno queda en %d caracteres: unos %d tokens a 2,5 (%d de holgura bajo 100 000; pasa del tope del código por %d caracteres; %s)', $run['worst'], (int) ( $run['worst'] / 2.5 ), 100000 - (int) ( $run['worst'] / 2.5 ), max( 0, $run['worst'] - $limit ), $run['parts'] ) );
 check( min( array_slice( $run['results'], -3 ) ) >= Digitalisimo_AI_Assistant_History::LAST_STEP_BYTES - 200 && $marked( -1 ), 'C6: con lo que el modelo está por leer recortado, nunca vacío (' . implode( ', ', array_slice( $run['results'], -3 ) ) . ' bytes)' );
 

@@ -269,6 +269,14 @@ check( is_wp_error( $T::permission( array( 'action' => 'rename', 'template_id' =
 unset( $GLOBALS['pw_content_only'] );
 $GLOBALS['user'] = 2;
 check( is_wp_error( $T::permission( array( 'action' => 'turn_on', 'template_id' => $new ) ) ), 'T14: quien no puede publicar no enciende' );
+$GLOBALS['user'] = 1;
+$off = $mcp( array( 'action' => 'turn_off', 'template_id' => $main ) );
+$off = $mcp( array( 'action' => 'turn_off', 'template_id' => $main, 'confirm_code' => $off['confirm_code'] ) );
+$GLOBALS['user'] = 2;
+check( 'forbidden' === $code_of( $T::undo_plan( array( 'action' => 'undo', 'change_id' => $off['change_id'] ) ) ), 'T14: ni la enciende deshaciendo el apagado de otra persona' );
+$GLOBALS['user'] = 1;
+$on = $mcp( array( 'action' => 'undo', 'change_id' => $off['change_id'] ) );
+check( ! empty( $on['ok'] ) && 'publish' === get_post_status( $main ), 'T14: quien puede, sí' );
 $GLOBALS['user'] = 3;
 check( is_wp_error( $T::permission( array( 'action' => 'list' ) ) ), 'T14: una suscriptora, nada' );
 $GLOBALS['user'] = 1;
