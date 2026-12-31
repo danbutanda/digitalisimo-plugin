@@ -40,7 +40,8 @@
  *   W24 sin permiso de HTML libre no se borra el código de otra pieza; W25 con el candado se relee de la base;
  *   W26 listas y textos largos: se leen enteros, se comparan elemento por elemento, y lo recortado no se guarda;
  *   W27 cada contenido con su pestaña; W28 sin claves vivas en el registro; W29 quitar el destino de un formulario;
- *   W30 los ajustes de versiones anteriores y lo que otra persona cambió, dichos.
+ *   W30 los ajustes de versiones anteriores y lo que otra persona cambió, dichos;
+ *   W31 las listas guardadas sin _id, y un error con qué lograrlo a la segunda.
  * Falla con el código de main 3ea26843 (IA Tools 1.0.113): la herramienta no existe. Uso: php tests/ia-assistant-widgets-pagina.php
  */
 $tool = 'page-widgets';
@@ -1077,5 +1078,25 @@ $r  = $raw( $conf( $pe, 'te00001', array( 'title' => 'Uno' ) ) );
 $raw( array( 'action' => 'add', 'post_id' => $pe, 'widget_type' => 'heading' ) );
 $z  = $raw( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) );
 check( ! is_wp_error( $z ) && false === strpos( w_msg( $z ), 'La página quedó como estaba' ) && false !== strpos( w_msg( $z ), 'ya había cambiado' ), 'W30: si lo demás cambió después, no dice que la página quedó como estaba: ' . w_msg( $z ) );
+
+/* ---------------- W31: listas guardadas sin _id, y que el modelo lo logre a la segunda ---------------- */
+// Los widgets heredados guardan sus listas sin _id (o vacío): se le pedía al modelo un dato que no existía (43 en el barrido).
+$px   = w_page( 'Lista heredada', array( $C( 'cz00001', array( $W( 'lz00001', 'icon-list', array( 'icon_list' => array( array( 'text' => 'Uno', 'link' => array( 'url' => '/uno' ) ), array( '_id' => '', 'text' => 'Dos' ), array( 'text' => 'Tres' ) ) ) ) ) ) ) );
+$old  = w_raw( $px );
+$g    = $run( array( 'action' => 'get', 'post_id' => $px, 'element_id' => 'lz00001', 'control' => 'icon_list' ) );
+$ids  = array_map( function ( $row ) { return strtok( $row, ' ' ); }, $g['elementos'] ?? array_map( function ( $i ) { return ( $i['_id'] ?? '' ) . ' '; }, $g['controles'][0]['value'] ) );
+check( 3 === count( array_unique( array_filter( $ids, function ( $id ) { return preg_match( '/^[a-f0-9]{7}$/', $id ); } ) ) ) && $old === w_raw( $px ), 'W31: al leerla, cada elemento trae un _id con qué nombrarlo, sin escribir nada: ' . json_encode( $ids ) );
+$no   = $raw( $conf( $px, 'lz00001', array( 'icon_list' => array( array( 'text' => 'Algo' ) ) ) ) );
+check( 400 === w_status( $no ) && false !== strpos( w_msg( $no ), $ids[0] . ' · Uno' ) && false !== strpos( w_msg( $no ), $ids[2] . ' · Tres' ) && false !== strpos( w_msg( $no ), 'sin preguntarle a la persona' ), 'W31: el error trae los _id que hay, para mandarla bien a la segunda: ' . w_msg( $no ) );
+$in   = $conf( $px, 'lz00001', array( 'icon_list' => array( array( '_id' => $ids[0], 'text' => 'Uno nuevo' ), array( '_id' => $ids[1] ), array( '_id' => $ids[2] ) ) ) );
+$card = $T::card( $in );
+check( $card && empty( $card['ack'] ) && false !== strpos( $card['text'], 'cambia un elemento («Uno»' ) && false === strpos( $card['text'], 'se quita' ), 'W31: y la tarjeta dice sólo lo que cambia: ' . t_json( $card ) );
+$r    = $raw( $in );
+$now  = w_find( w_tree( $px ), 'lz00001' )['settings']['icon_list'];
+check( ! is_wp_error( $r ) && 'Uno nuevo' === $now[0]['text'] && '/uno' === $now[0]['link']['url'] && 'Dos' === $now[1]['text'] && $ids === array_column( $now, '_id' ), 'W31: se guarda con esos mismos _id: ' . json_encode( $now ) );
+$raw( array( 'action' => 'undo', 'change_id' => $r['change_id'] ) );
+check( $old === w_raw( $px ), 'W31: y deshacer la deja idéntica' );
+$g    = $T::definition()['description'];
+check( false !== strpos( $g, '_id' ), 'W31: la descripción de la herramienta ya dice que cada elemento va con su _id' );
 
 echo "OK: $checks comprobaciones\n";

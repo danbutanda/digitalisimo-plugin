@@ -540,7 +540,23 @@ final class Digitalisimo_AI_Widget_Schema {
 		return self::NEEDS_ID;
 	}
 
-	const NEEDS_ID = 'no se sabe cuál elemento es cuál: pon a cada uno el _id que ya tiene (action get con ese control los da en elementos); a los nuevos, un _id distinto.';
+	const NEEDS_ID = 'no se sabe cuál elemento es cuál. Mándala otra vez, sin preguntarle a la persona: completa y en su orden, cada elemento que se queda con el _id que ya tiene (de uno que no cambia basta {"_id": "…"}) y los nuevos con un _id distinto; el que falte, se quita.';
+
+	/** « Los que hay: a1b2c3 · Envíos; d4e5f6 · Pagos.»: con qué corregir la lista sin volver a leerla. */
+	public static function known_items( array $list ) {
+		$out  = array();
+		$used = 0;
+		foreach ( array_values( $list ) as $i => $item ) {
+			$row   = is_array( $item ) ? (string) ( $item['_id'] ?? '' ) . ' · ' . self::cut( self::item_name( $item ), 30 ) : '';
+			$used += strlen( $row );
+			if ( $used > 1500 ) {
+				$out[] = '… y ' . ( count( $list ) - $i ) . ' más (action get con ese control)';
+				break;
+			}
+			$out[] = $row;
+		}
+		return ' Los que hay: ' . implode( '; ', $out ) . '.';
+	}
 
 	/** Los campos de un repetidor: clave => control. */
 	public static function fields( array $control ) {
@@ -1119,7 +1135,7 @@ final class Digitalisimo_AI_Widget_Schema {
 					$list[]         = $done;
 				}
 				if ( '' !== $lost ) {
-					return $bad( $lost );
+					return $bad( $lost . self::known_items( $had ) );
 				}
 				return array( 'value' => $list ) + ( $unknown ? array( 'unknown' => true ) : array() );
 			case 'wp_widget':

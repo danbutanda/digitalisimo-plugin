@@ -693,6 +693,25 @@ function digi_pw_sweep_one( $name, $kind ) {
 	$row['tipos']     = array_keys( $by );
 	$row['sin_valor'] = $skipped;
 	$wanted           = array();
+	if ( isset( $by['repeater'] ) ) {
+		// Como lo hace el modelo: lee la lista que hay (get con control), cambia el primer elemento y de los demás manda su _id.
+		$key  = $by['repeater']['key'];
+		$read = digi_pw_call( array( 'action' => 'get', 'post_id' => $post, 'element_id' => $el, 'control' => $key ) );
+		$ids  = array();
+		foreach ( is_array( $read ) ? (array) ( $read['elementos'] ?? array() ) : array() as $line ) {
+			$ids[] = array( '_id' => (string) strtok( $line, ' ' ) );
+		}
+		if ( ! $ids && is_array( $read ) && is_array( $read['controles'][0]['value'] ?? null ) ) {
+			foreach ( $read['controles'][0]['value'] as $item ) {
+				$ids[] = array( '_id' => (string) ( $item['_id'] ?? '' ) );
+			}
+		}
+		if ( $ids ) {
+			$ids[0]                 += array_diff_key( $by['repeater']['value'][0], array( '_id' => 1 ) );
+			$by['repeater']['value'] = $ids;
+			$row['lista_leida']      = count( $ids );
+		}
+	}
 	foreach ( $by as $type => $pick ) {
 		$wanted[ $pick['key'] ] = $pick['value'];
 	}

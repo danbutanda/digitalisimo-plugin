@@ -241,7 +241,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 	public static function definition() {
 		return array(
 			'label'               => 'Widgets del constructor en las páginas',
-			'description'         => 'Pone, configura, mueve, duplica y quita CUALQUIER widget del constructor en una página, entrada o plantilla: carruseles, sliders, formularios, listados de entradas, tablas de precios, cuenta regresiva, mapas, reseñas, tienda… Si lo que piden ya existe como widget, usa el widget; y antes de decir que algo no se puede, mira el catálogo. list (sólo lee): los widgets de este sitio (category, search; what dynamic_tags). get (sólo lee): los ajustes de uno con widget_type, por partes (tab content|style|advanced, section, control, desde); con post_id y element_id, además sus valores. add: widget_type, settings y place {after|before: id} | {inside: id, at: start|end} | {at: start|end}; ids con elementor/get-page-structure. configure: element_id y settings parciales (null quita; una lista va completa). move, duplicate, remove. Valida contra los ajustes reales: un error dice lo válido. Dice si falta algo (tienda, menú, plantilla, clave). En una página publicada queda sin publicar hasta elementor/publish-document. Los atómicos (e-…) van por build-composition y manage-elements. Se confirma en pantalla y se deshace con undo.',
+			'description'         => 'Pone, configura, mueve, duplica y quita CUALQUIER widget del constructor en una página, entrada o plantilla: carruseles, sliders, formularios, listados de entradas, tablas de precios, cuenta regresiva, mapas, reseñas, tienda… Si lo que piden ya existe como widget, usa el widget; y antes de decir que algo no se puede, mira el catálogo. list (sólo lee): los widgets de este sitio (category, search; what dynamic_tags). get (sólo lee): los ajustes de uno con widget_type, por partes (tab content|style|advanced, section, control, desde); con post_id y element_id, además sus valores. add: widget_type, settings y place {after|before: id} | {inside: id, at: start|end} | {at: start|end}; ids con elementor/get-page-structure. configure: element_id y settings parciales (null quita; una lista va completa, cada elemento con su _id: get los da). move, duplicate, remove. Valida contra los ajustes reales: un error dice lo válido. Dice si falta algo (tienda, menú, plantilla, clave). En una página publicada queda sin publicar hasta elementor/publish-document. Los atómicos (e-…) van por build-composition y manage-elements. Se confirma en pantalla y se deshace con undo.',
 			'category'            => Digitalisimo_AI_Assistant_Ability::CATEGORY,
 			'input_schema'        => array(
 				'type'                 => 'object',
@@ -1133,6 +1133,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			return $controls;
 		}
 		$controls = self::page_options( $controls, isset( $tree ) ? $tree : array() );
+		$values   = null !== $values ? self::with_list_ids( $values, $controls, $at['node'] ) : null;
 		$page = Digitalisimo_AI_Widget_Schema::page( $controls, array_intersect_key( $input, array( 'tab' => 1, 'section' => 1, 'control' => 1, 'desde' => 1 ) ), $values );
 		if ( is_wp_error( $page ) ) {
 			return self::error( $page->get_error_code(), $page->get_error_message() );
@@ -2018,14 +2019,23 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			$wanted['wp'] = array_merge( $current['wp'], $asked_wp );
 		}
 		$fonts   = self::own_fonts( $wanted, $controls, $current );
-		$nested  = self::nested_key( $controls );
-		$known   = '' !== $nested && isset( $wanted[ $nested ] ) ? self::with_nested_list( $current, $controls, $plan['node'] ) : $current;
+		$known   = self::with_list_ids( $current, $controls, $plan['node'], array_map( 'strval', array_keys( $wanted ) ) );
 		$checked = Digitalisimo_AI_Widget_Schema::validate( self::with_fonts( $wanted, $fonts ), $controls, $known ) + array( 'fonts' => $fonts );
 		if ( $checked['errors'] ) {
 			return self::error( 'invalid_settings', self::errors_text( $checked['errors'], $plan['widget'] ) );
 		}
 		if ( is_array( $asked_wp ) && '' !== self::wp_check( $widget, array( 'wp' => $asked_wp ) ) ) {
 			return self::error( 'invalid_settings', self::wp_check( $widget, array( 'wp' => $asked_wp ) ) );
+		}
+		foreach ( array_diff( array_keys( $wanted ), $checked['changed'] ) as $key ) {
+			// Una lista que se mandó igual se queda como estaba guardada.
+			if ( 'repeater' === (string) ( $controls[ $key ]['type'] ?? '' ) && array_key_exists( $key, $checked['settings'] ) ) {
+				if ( array_key_exists( $key, $current ) ) {
+					$checked['settings'][ $key ] = $current[ $key ];
+				} else {
+					unset( $checked['settings'][ $key ] );
+				}
+			}
 		}
 		if ( ! $checked['changed'] ) {
 			return self::error( 'nothing', 'Esa pieza ya tiene esos ajustes: no hay nada que cambiar.' );
@@ -2097,7 +2107,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		if ( $checked['unknown'] ) {
 			$notes[] = 'Hay ajustes de un tipo propio de su complemento (' . implode( ', ', $checked['unknown'] ) . '): se guardaron tal cual, sin poder validarlos.';
 		}
-		$plan['before']    = ! empty( $plan['at'] ) && is_array( $plan['node']['settings'] ?? null ) ? $plan['node']['settings'] : array();
+		$plan['before']    = ! empty( $plan['at'] ) && is_array( $plan['node']['settings'] ?? null ) ? self::with_list_ids( $plan['node']['settings'], $controls, $plan['node'], $checked['changed'] ) : array();
 		$plan['controls']  = array_intersect_key( $controls, array_flip( $checked['changed'] ) );
 		$plan['names']     = array_map( function ( $one ) { return trim( wp_strip_all_tags( (string) ( $one['label'] ?? '' ) ) ); }, array_intersect_key( $controls, (array) ( $checked['settings']['__dynamic__'] ?? array() ) + (array) ( $checked['settings']['__globals__'] ?? array() ) + (array) ( $plan['before']['__dynamic__'] ?? array() ) + (array) ( $plan['before']['__globals__'] ?? array() ) ) );
 		$plan['sensitive'] = Digitalisimo_AI_Widget_Schema::sensitive( $checked['changed'], $checked['settings'], $controls, (string) $plan['widget'], $plan['before'] );
@@ -2324,19 +2334,43 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 	}
 
 	/**
-	 * La lista de un widget anidado, con los `_id` de los elementos de fábrica si aún no la tenía guardada: sin ellos no se
-	 * sabría de cuál es cada contenedor. (Cuál es cuál lo resuelve Widget_Schema::pair().)
+	 * Unos ajustes con un `_id` en cada elemento de sus listas. Los widgets heredados las guardan sin él, y un widget anidado
+	 * recién hecho ni siquiera guarda la suya (la de fábrica): sin un nombre para cada elemento no se podría decir cuál se
+	 * cambia ni de cuál es cada contenedor. Siempre salen los mismos: los que da `get` valen al cambiarla, y se guardan
+	 * entonces. (Cuál es cuál lo resuelve Widget_Schema::pair().)
+	 *
+	 * @param string[]|null $keys Sólo estas listas; null, todas.
 	 */
-	private static function with_nested_list( array $current, array $controls, array $node ) {
-		$key = self::nested_key( $controls );
-		if ( '' === $key || isset( $current[ $key ] ) || ! is_array( $controls[ $key ]['default'] ?? null ) || count( (array) ( $node['elements'] ?? array() ) ) !== count( $controls[ $key ]['default'] ) ) {
-			return $current;
+	private static function with_list_ids( array $settings, array $controls, array $node, $keys = null ) {
+		$nested = self::nested_key( $controls );
+		foreach ( null === $keys ? array_keys( $controls ) : $keys as $key ) {
+			if ( 'repeater' !== (string) ( $controls[ $key ]['type'] ?? '' ) ) {
+				continue;
+			}
+			$list = $settings[ $key ] ?? null;
+			if ( null === $list && $key === $nested && is_array( $controls[ $key ]['default'] ?? null ) && count( (array) ( $node['elements'] ?? array() ) ) === count( $controls[ $key ]['default'] ) ) {
+				$list = array_values( $controls[ $key ]['default'] );
+			}
+			if ( ! is_array( $list ) ) {
+				continue;
+			}
+			$seen = array();
+			foreach ( array_values( $list ) as $i => $item ) {
+				if ( ! is_array( $item ) ) {
+					continue;
+				}
+				$id = is_scalar( $item['_id'] ?? null ) ? (string) $item['_id'] : '';
+				if ( '' === $id || isset( $seen[ $id ] ) ) {
+					$id   = substr( md5( (string) ( $node['id'] ?? '' ) . $key . $i ), 0, 7 );
+					$item = array( '_id' => $id ) + $item;
+					$item['_id'] = $id;
+				}
+				$seen[ $id ] = true;
+				$list[ $i ]  = $item;
+			}
+			$settings[ $key ] = $list;
 		}
-		$current[ $key ] = array();
-		foreach ( array_values( $controls[ $key ]['default'] ) as $i => $item ) {
-			$current[ $key ][] = array( '_id' => substr( md5( (string) ( $node['id'] ?? '' ) . $key . $i ), 0, 7 ) ) + (array) $item;
-		}
-		return $current;
+		return $settings;
 	}
 
 	/**
@@ -2354,7 +2388,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		}
 		$kids    = array_values( array_filter( (array) ( $before['elements'] ?? array() ), 'is_array' ) );
 		$default = is_array( $controls[ $key ]['default'] ?? null ) ? $controls[ $key ]['default'] : array();
-		$had     = self::with_nested_list( is_array( $before['settings'] ?? null ) ? $before['settings'] : array(), $controls, $before );
+		$had     = self::with_list_ids( is_array( $before['settings'] ?? null ) ? $before['settings'] : array(), $controls, $before, array( $key ) );
 		$old     = is_array( $had[ $key ] ?? null ) ? $had[ $key ] : $default;
 		$new     = is_array( $settings[ $key ] ?? null ) ? $settings[ $key ] : $default;
 		$old_ids = self::item_ids( $old );
@@ -2370,7 +2404,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		}
 		$pair = Digitalisimo_AI_Widget_Schema::pair( $new, $old );
 		if ( is_string( $pair ) ) {
-			return self::error( 'nested', 'En la lista de esa pieza ' . $pair . ' No cambié nada.', 400 );
+			return self::error( 'nested', 'En la lista de esa pieza ' . $pair . Digitalisimo_AI_Widget_Schema::known_items( $old ) . ' No cambié nada.', 400 );
 		}
 		$out   = array();
 		$used  = array();
