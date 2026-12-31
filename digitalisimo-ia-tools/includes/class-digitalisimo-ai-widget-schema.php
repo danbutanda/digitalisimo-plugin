@@ -470,7 +470,7 @@ final class Digitalisimo_AI_Widget_Schema {
 	}
 
 	private static function is_webhook( $key, $control = null ) {
-		return self::is_typed( $control ) && 1 === preg_match( '/(^|_)webhooks?(_url)?$/i', (string) $key );
+		return self::is_typed( $control ) && 1 === preg_match( '/(^|_)webhooks?(_(url|endpoint))?(_\d+)?$/i', (string) $key );
 	}
 
 	/**
@@ -479,7 +479,35 @@ final class Digitalisimo_AI_Widget_Schema {
 	 * Tomar por clave una condición de visibilidad la vaciaba al deshacer, y lo que era sólo para socios quedaba a la vista.
 	 */
 	public static function is_secret( $key, $control = null ) {
-		return self::is_typed( $control ) && 1 === preg_match( '/(^|_)(api_?(key|token|secret)|(access|auth|sdk|bearer|refresh)_?token|((app|client)_)?secret(_?key)?|(private|license)_?key|password|passwd|passphrase)$/i', (string) $key );
+		return self::is_typed( $control ) && 1 === preg_match( '/(^|_)(api_?(key|token|secret)|(access|auth|sdk|bearer|refresh)token|token|((app|client|consumer)_)?secret(_?key)?|(private|license|consumer)_?key|password|passwd|passphrase)(_\d+)?$/i', (string) $key );
+	}
+
+	/**
+	 * Los textos que un widget pinta como HTML: ahí un «<» o un «&» escritos con su entidad se ven igual. Es la lista de lo
+	 * PERMITIDO, por tipo de control (editor de texto, o texto con uno de estos nombres exactos); todo lo demás (direcciones,
+	 * webhooks, correos, asuntos, mapas, campos ocultos…) sólo es igual byte por byte. El ensayo real pinta cada uno.
+	 */
+	const PAINTED = '/^(title|heading|sub_title|sub_heading|text|description|content|title_text(_[ab])?|description_text(_[ab])?|sub_title_text|tab_title|tab_content|tab_sub_title|item_title|item_description|item_text|slide_title|button_text|link_text|readmore_text|caption|before_text|highlighted_text|after_text|ribbon_title|footer_additional_info|bio_heading|bio_title|bio_description|bio_about|announcement_text|alert_title|alert_description|testimonial_content|testimonial_name|testimonial_job|inner_text)$/';
+
+	/** Los ajustes de un widget que pintan HTML: clave => true, o los campos de una lista. */
+	public static function painted( array $controls, $widget = '' ) {
+		$out = array();
+		// Un código QR lleva su texto como dato.
+		if ( preg_match( '/qr-?code/i', (string) $widget ) ) {
+			return $out;
+		}
+		foreach ( $controls as $key => $control ) {
+			$type = is_array( $control ) ? (string) ( $control['type'] ?? '' ) : '';
+			if ( 'wysiwyg' === $type || ( in_array( $type, array( 'text', 'textarea' ), true ) && preg_match( self::PAINTED, (string) $key ) ) ) {
+				$out[ $key ] = true;
+			} elseif ( 'repeater' === $type ) {
+				$fields = self::painted( self::fields( $control ) );
+				if ( $fields ) {
+					$out[ $key ] = $fields;
+				}
+			}
+		}
+		return $out;
 	}
 
 	/** Cómo se llama un elemento de una lista, para nombrarlo: su título, o el primer texto que traiga. */

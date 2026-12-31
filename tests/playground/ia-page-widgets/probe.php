@@ -46,6 +46,7 @@ add_action( 'rest_api_init', function () {
 	register_rest_route( 'digi-pw/v1', '/call', array( 'methods' => 'POST', 'permission_callback' => $auth, 'callback' => 'digi_pw_one_call' ) );
 	register_rest_route( 'digi-pw/v1', '/encabezado', array( 'methods' => 'POST', 'permission_callback' => $auth, 'callback' => 'digi_pw_header' ) );
 	register_rest_route( 'digi-pw/v1', '/claves', array( 'methods' => 'GET', 'permission_callback' => $auth, 'callback' => 'digi_pw_secrets' ) );
+	register_rest_route( 'digi-pw/v1', '/pinta', array( 'methods' => 'GET', 'permission_callback' => $auth, 'callback' => 'digi_pw_painted' ) );
 	register_rest_route( 'digi-pw/v1', '/chat', array( 'methods' => 'POST', 'permission_callback' => $auth, 'callback' => 'digi_pw_chat' ) );
 	register_rest_route( 'digi-pw/v1', '/log', array( 'methods' => 'GET', 'permission_callback' => $auth, 'callback' => 'digi_pw_log' ) );
 } );
@@ -1031,6 +1032,53 @@ function digi_pw_header() {
 	return array( 'post' => (int) $id, 'el' => 'pwe0003', 'page' => $page );
 }
 
+/**
+ * Dos personas en la misma página: A tiene un cambio confirmado sin publicar, B rediseña y publica en el editor (con su
+ * propio autoguardado) y A abre la página después y pulsa «Actualizar». Lo de B no se puede perder. `mismo`: la página de B
+ * queda con la fecha del autoguardado de A; `cruce`: entre que B guarda la entrada y guarda el diseño cambia el segundo.
+ */
+function digi_pw_race( $mode ) {
+	$b = get_user_by( 'login', 'otra_admin' );
+	$b = $b ? $b->ID : wp_insert_user( array( 'user_login' => 'otra_admin', 'user_pass' => wp_generate_password(), 'role' => 'administrator', 'display_name' => 'Otra' ) );
+	$docs = \Elementor\Plugin::$instance->documents;
+	$say  = function ( $tree ) { return digi_pw_find( $tree, 'pwh0001' )['settings']['title'] . ' | ' . digi_pw_find( $tree, 'pwh0002' )['settings']['title']; };
+	$p    = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Cruce', 'post_author' => 1 ) );
+	update_post_meta( $p, '_elementor_edit_mode', 'builder' );
+	update_post_meta( $p, '_elementor_template_type', 'wp-page' );
+	$one = function ( $id, $title ) { return array( 'id' => $id, 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => array( 'title' => $title ), 'elements' => array() ); };
+	$docs->get( $p, false )->save( array( 'elements' => array( array( 'id' => 'pwc0001', 'elType' => 'container', 'settings' => array(), 'isInner' => false, 'elements' => array( $one( 'pwh0001', 'Uno' ), $one( 'pwh0002', 'Dos' ) ) ) ) ) );
+	sleep( 1 );
+	$a = wp_get_ability( 'digitalisimo-ia/page-widgets' )->execute( array( 'action' => 'configure', 'post_id' => $p, 'element_id' => 'pwh0001', 'settings' => array( 'title' => 'PENDIENTE DE A' ) ) );
+	$auto = wp_get_post_autosave( $p, 1 );
+	wp_set_current_user( $b );
+	$tree = $docs->get( $p, false )->get_elements_data();
+	$tree[0]['elements'][1]['settings']['title'] = 'DISEÑO DE B';
+	$docs->get( $p, false )->get_autosave( 0, true )->save( array( 'elements' => $tree ) );
+	$date = function ( $data, $post ) use ( $p, $auto ) {
+		return (int) ( $post['ID'] ?? 0 ) === (int) $p && $auto ? array( 'post_modified' => $auto->post_modified, 'post_modified_gmt' => $auto->post_modified_gmt ) + $data : $data;
+	};
+	$slow = function ( $id ) use ( $p ) {
+		if ( (int) $id === (int) $p ) {
+			$now = time();
+			while ( time() === $now ) {
+				usleep( 20000 );
+			}
+			usleep( 50000 );
+		}
+	};
+	'mismo' === $mode ? add_filter( 'wp_insert_post_data', $date, 99, 2 ) : add_action( 'post_updated', $slow, 100 );
+	$docs->get( $p, false )->save( array( 'elements' => $tree, 'settings' => array( 'post_title' => 'Cruce', 'post_status' => 'publish' ) ) );
+	remove_filter( 'wp_insert_post_data', $date, 99 );
+	remove_action( 'post_updated', $slow, 100 );
+	wp_set_current_user( 1 );
+	Digitalisimo_AI_Change_Tool::reread_post( $p );
+	$page = get_post( $p )->post_modified_gmt;
+	$auto = wp_get_post_autosave( $p, 1 );
+	$tree = $docs->get_doc_or_auto_save( $p, 1 )->get_elements_data();
+	$docs->get( $p, false )->save( array( 'elements' => $tree, 'settings' => array( 'post_title' => 'Cruce', 'post_status' => 'publish' ) ) );
+	return array( 'puso' => ! is_wp_error( $a ), 'fechas' => array( 'pagina' => $page, 'auto' => $auto ? $auto->post_modified_gmt : '' ), 've' => $say( $tree ), 'final' => $say( json_decode( (string) get_post_meta( $p, '_elementor_data', true ), true ) ) );
+}
+
 /** Con ?digi_pw_medir=1, la página se mide sola: en cuántas filas quedan los enlaces del menú y con qué letra. */
 add_action(
 	'wp_footer',
@@ -1103,6 +1151,23 @@ function digi_pw_chat( WP_REST_Request $r ) {
 			$tree = json_decode( str_replace( '"Dos"', '"Del constructor"', wp_json_encode( $doc->get_elements_data() ) ), true );
 			\Elementor\Core\Utils\Document\Document_Mutator::instance()->save_as_draft( $doc, $tree, true );
 		}
+	} elseif ( 'cruce' === $step ) {
+		$out = digi_pw_race( (string) $r->get_param( 'modo' ) );
+	} elseif ( 'vecina' === $step ) {
+		// Una pieza de quien administra, junto a la que cambia alguien sin HTML libre.
+		$who = get_current_user_id();
+		wp_set_current_user( 1 );
+		$post = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Con vecina', 'post_author' => 1 ) );
+		update_post_meta( $post, '_elementor_edit_mode', 'builder' );
+		update_post_meta( $post, '_elementor_template_type', 'wp-page' );
+		$pieza = array( 'id' => 'chv0001', 'elType' => 'widget', 'widgetType' => (string) $r->get_param( 'tipo' ), 'settings' => (array) $r->get_param( 'ajustes' ), 'elements' => array() );
+		\Elementor\Plugin::$instance->documents->get( $post, false )->save( array( 'elements' => array( array( 'id' => 'chc0001', 'elType' => 'container', 'settings' => array(), 'isInner' => false, 'elements' => array( array( 'id' => 'cha0001', 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => array( 'title' => 'Uno' ), 'elements' => array() ), $pieza ) ) ) ) );
+		$was = digi_pw_find( json_decode( (string) get_post_meta( $post, '_elementor_data', true ), true ), 'chv0001' )['settings'];
+		wp_set_current_user( $who );
+		sleep( 1 );
+		$res = wp_get_ability( 'digitalisimo-ia/page-widgets' )->execute( array( 'action' => 'configure', 'post_id' => $post, 'element_id' => 'cha0001', 'settings' => array( 'title' => 'Otro' ) ) );
+		$doc = \Elementor\Plugin::$instance->documents->get_doc_or_auto_save( $post, $who );
+		$out = array( 'hecho' => ! is_wp_error( $res ), 'dice' => is_wp_error( $res ) ? $res->get_error_message() : implode( ' ', (array) ( $res['avisos'] ?? array() ) ), 'identica' => digi_pw_find( $doc->get_elements_data(), 'chv0001' )['settings'] === $was );
 	} elseif ( 'mensaje' === $step || 'respuesta' === $step ) {
 		$call = (array) $r->get_param( 'llamada' );
 		$GLOBALS['digi_pw_guion'] = 'mensaje' === $step ? array( array( 'text' => 'Va.', 'calls' => array( array( 'id' => 'toolu_' . wp_generate_password( 8, false ), 'name' => (string) $call['name'], 'input' => (array) $call['input'] ) ) ), 'Listo.' ) : array( 'Listo.' );
@@ -1169,4 +1234,61 @@ function digi_pw_secrets() {
 		}
 	}
 	return array( 'widgets' => $n, 'claves' => array_map( 'count', $out['claves'] ), 'opciones_tapadas' => array_keys( $out['opciones_tapadas'] ) );
+}
+
+/**
+ * Cada texto que Widget_Schema::painted() da por «pinta HTML», pintado con «<» y «&» tal cual y como los deja la limpieza de
+ * WordPress: tiene que salir lo mismo. Si un widget lo usa como dato (un código QR), aquí se nota.
+ */
+function digi_pw_painted( WP_REST_Request $r ) {
+	$S    = 'Digitalisimo_AI_Widget_Schema';
+	$raw  = 'Zqx <b>uno</b> & dos < tres';
+	$out  = array( 'casos' => 0, 'claves' => array(), 'distintos' => array(), 'no_salen' => array() );
+	$draw = function ( $type, $settings ) {
+		ob_start();
+		try {
+			\Elementor\Plugin::$instance->elements_manager->create_element_instance( array( 'id' => 'pwp0001', 'elType' => 'widget', 'widgetType' => $type, 'settings' => $settings, 'elements' => array() ) )->print_element();
+		} catch ( \Throwable $e ) {
+			echo 'reventó';
+		}
+		$html = html_entity_decode( html_entity_decode( (string) ob_get_clean(), ENT_QUOTES | ENT_HTML5 ), ENT_QUOTES | ENT_HTML5 );
+		return preg_replace( '/[a-f0-9]{7,}|\d{3,}/', '#', $html );
+	};
+	add_filter( 'pre_http_request', function () { return new WP_Error( 'x', 'sin red' ); } );
+	$types = array_slice( \Elementor\Plugin::$instance->widgets_manager->get_widget_types(), (int) $r->get_param( 'desde' ), (int) $r->get_param( 'cuantos' ), true );
+	foreach ( $types as $type => $widget ) {
+		if ( method_exists( $widget, 'get_atomic_controls' ) || in_array( $type, array( 'shortcode', 'wp-widget-rss' ), true ) ) {
+			continue;
+		}
+		try {
+			$controls = $S::controls( $widget );
+		} catch ( \Throwable $e ) {
+			continue;
+		}
+		$cases = array();
+		foreach ( $S::painted( $controls, $type ) as $key => $what ) {
+			foreach ( true === $what ? array( '' => true ) : $what as $field => $x ) {
+				$cases[ $key . ( '' === $field ? '' : '.' . $field ) ] = function ( $value ) use ( $key, $field, $controls ) {
+					if ( '' === $field ) {
+						return array( $key => $value );
+					}
+					$items = is_array( $controls[ $key ]['default'] ?? null ) && $controls[ $key ]['default'] ? array_values( $controls[ $key ]['default'] ) : array( array() );
+					$items[0] = array( '_id' => 'pwi0001', $field => $value ) + $items[0];
+					return array( $key => $items );
+				};
+			}
+		}
+		foreach ( $cases as $name => $make ) {
+			$one  = $draw( $type, $make( $raw ) );
+			$name = preg_replace( '/^.*\./', '', $name );
+			++$out['casos'];
+			$out['claves'][ $name ] = ( $out['claves'][ $name ] ?? 0 ) + 1;
+			if ( false === strpos( $one, 'Zqx' ) ) {
+				$out['no_salen'][ $name ][] = $type;
+			} elseif ( $one !== $draw( $type, $make( wp_kses_post( $raw ) ) ) && $one === $draw( $type, $make( $raw ) ) ) {
+				$out['distintos'][] = $type . ': ' . $name;
+			}
+		}
+	}
+	return $out + array( 'vistos' => count( $types ) );
 }

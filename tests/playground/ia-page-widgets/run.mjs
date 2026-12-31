@@ -318,9 +318,16 @@ if ( modes.includes( 'chat' ) ) {
 	await sleep( 1500 );
 	const pass = await mcp( flow.post, 'digitalisimo-ia/post-manage', { action: 'password', post: String( flow.post ), password: 'abc' } );
 	const named = await api( '/chat', { paso: 'editar', post: flow.post, titulo: 'Otro título' } );
-	expect( find( named.arbol, 'cha0001' ).settings.title === 'CONFIRMADO', 'tras cambiar la contraseña y el título, lo confirmado sigue pendiente y se ve', [ pass.error, find( named.arbol, 'cha0001' ).settings ] );
+	// El constructor ya no lo ve (la página quedó más nueva): esta herramienta sí, se dice, y nadie escribe encima.
+	const look = await mcp( flow.post, 'digitalisimo-ia/page-widgets', { action: 'get', post_id: flow.post, element_id: 'cha0001', control: 'title' } );
+	expect( ! pass.error && ! named.error && /CONFIRMADO/.test( JSON.stringify( look.ok ) ), 'tras cambiar la contraseña y el título, lo confirmado sigue pendiente y la herramienta lo ve', [ pass.error, look ] );
+	const shape = await mcp( flow.post, 'elementor/get-page-structure', { post_id: flow.post } );
+	const over = await mcp( flow.post, 'elementor/manage-elements', { post_id: flow.post, operations: [ { operation: 'delete', element_id: 'chb0001' } ] } );
+	expect( /siguen sin publicar/.test( shape.ok?.pending_note || '' ) && /siguen sin publicar/.test( over.error || '' ), 'y las herramientas del constructor lo dicen y no escriben encima', [ shape.error || shape.ok?.pending_note, over ] );
+	const plus = await mcp( flow.post, 'digitalisimo-ia/page-widgets', { action: 'configure', post_id: flow.post, element_id: 'chb0001', settings: { title: 'Y ESTO' } } );
+	expect( plus.ok?.ok && find( plus.arbol, 'cha0001' ).settings.title === 'CONFIRMADO' && find( plus.arbol, 'chb0001' ).settings.title === 'Y ESTO', 'otro cambio se suma a lo confirmado', plus.error || plus.ok );
 	let out1 = await mcp( flow.post, 'elementor/publish-document', { post_id: flow.post } );
-	expect( find( out1.publica, 'cha0001' ).settings.title === 'CONFIRMADO' && ! out1.ok?.old_changes, 'y publicar lo publica', out1.ok || out1.error );
+	expect( find( out1.publica, 'cha0001' ).settings.title === 'CONFIRMADO' && find( out1.publica, 'chb0001' ).settings.title === 'Y ESTO' && ! out1.ok?.old_changes, 'y publicar lo publica', out1.ok || out1.error );
 	// Lo que dejó otra herramienta, sin huella: como la versión publicada.
 	const plain = await api( '/chat', { paso: 'pagina' } );
 	await sleep( 1500 );
@@ -337,6 +344,44 @@ if ( modes.includes( 'chat' ) ) {
 	expect( okay.ok?.ok, 'deshecho lo pendiente, classic-content escribe, y unos corchetes no son un código corto', okay.error || okay.ok );
 	const code = await direct( 'Hola [digi_pw_rastro]' );
 	expect( code.ok?.needs_confirmation && code.rastro === 0, 'y un código corto pide segundo paso', code.error || code.ok );
+	// B publica por el editor, con autoguardado propio, y A abre la página después: el rediseño de B nunca se pierde.
+	for ( const modo of [ 'mismo', 'cruce' ] ) {
+		const runs = [];
+		for ( let i = 0; i < 10; i++ ) {
+			runs.push( await api( '/chat', { paso: 'cruce', modo } ) );
+		}
+		const lost = runs.filter( ( x ) => ! x.puso || ! /DISEÑO DE B/.test( x.final || '' ) );
+		console.log( `  ${ modo === 'mismo' ? 'mismo segundo' : 'cruce de segundo' }: ${ runs.length - lost.length } de ${ runs.length } conservan lo de B` );
+		expect( ! lost.length, `dos personas a la vez (${ modo }): lo que publicó la otra no se pierde`, lost[ 0 ] );
+	}
+	// Alguien sin HTML libre cambia un título: lo de al lado se ve igual o queda byte por byte; si no, no se guarda.
+	const next = {
+		'un título con «<» y «&»': [ 'heading', { title: 'Precio < 100 & más' }, true ],
+		'un texto con enlace': [ 'text-editor', { editor: '<p>Mira <a target="_blank" href="https://a.test/?a=1&b=2">aquí</a> & más</p>' }, true ],
+		'un webhook con «&»': [ 'form', { form_name: 'C', webhooks: 'https://h.example.com/?a=1&b=2' }, false ],
+		'una redirección con «&»': [ 'form', { form_name: 'C', redirect_to: 'https://a.test/?x=1&y=2' }, false ],
+		'un asunto y un remitente con «&»': [ 'form', { form_name: 'C', email_subject: 'Ventas & Servicio', email_from_name: 'A & B' }, false ],
+		'un campo oculto con «&»': [ 'form', { form_name: 'C', form_fields: [ { _id: 'h1', custom_id: 'origen', field_type: 'hidden', field_value: 'a&b' } ] }, false ],
+		'un mapa con «&»': [ 'google_maps', { address: 'Juárez & Hidalgo' }, false ],
+		'un video con «&t=»': [ 'video', { youtube_url: 'https://www.youtube.com/watch?v=abc&t=3' }, false ],
+		'un código corto dentro de un texto': [ 'text-editor', { editor: '<p>[digi_pw_rastro a="b&c"]</p>' }, false ],
+	};
+	for ( const [ what, [ tipo, ajustes, does ] ] of Object.entries( next ) ) {
+		const got = await api( '/chat', { paso: 'vecina', como: 1, tipo, ajustes } );
+		expect( got.hecho === does && ( does || ( got.identica && /HTML libre/.test( got.dice ) ) ), `sin HTML libre, junto a ${ what }: ${ does ? 'se hace' : 'no se guarda, y se dice' }`, got );
+	}
+	const drawn = { casos: 0, claves: {}, distintos: [], no_salen: 0 };
+	for ( let desde = 0, part = { vistos: 1 }; part.vistos; desde += 40 ) {
+		part = await api( `/pinta?desde=${ desde }&cuantos=40` );
+		drawn.casos += part.casos || 0;
+		drawn.distintos.push( ...( part.distintos || [ `la petición desde ${ desde } no llegó` ] ) );
+		drawn.no_salen += Object.values( part.no_salen || {} ).flat().length;
+		for ( const [ k, n ] of Object.entries( part.claves || {} ) ) {
+			drawn.claves[ k ] = ( drawn.claves[ k ] || 0 ) + n;
+		}
+	}
+	console.log( `  textos que pintan HTML (${ drawn.casos } casos, ${ drawn.no_salen } no salen solos): ${ Object.entries( drawn.claves || {} ).map( ( [ k, n ] ) => `${ k }×${ n }` ).join( ', ' ) }` );
+	expect( drawn.casos > 300 && ! drawn.distintos.length, 'cada texto que se da por «se ve igual» se pinta igual con y sin entidades, en todos los widgets', drawn.distintos || drawn );
 	const keys = await api( '/claves' );
 	console.log( `  claves (${ keys.widgets } widgets): ${ Object.entries( keys.claves || {} ).map( ( [ k, n ] ) => `${ k }×${ n }` ).join( ', ' ) }` );
 	expect( keys.widgets > 500 && keys.opciones_tapadas.length === 0 && ! Object.keys( keys.claves ).some( ( k ) => ! /\((text|textarea|password|hidden|url)\)$/.test( k ) || /label|placeholder|css|rule|condition|source/.test( k ) ), 'sólo cuentan como clave campos de texto de servicios; ninguna opción ni valor de fábrica', keys );

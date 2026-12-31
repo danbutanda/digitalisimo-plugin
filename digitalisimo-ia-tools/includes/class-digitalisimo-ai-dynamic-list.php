@@ -3904,6 +3904,9 @@ final class Digitalisimo_AI_Dynamic_List extends Digitalisimo_AI_Change_Tool {
 
 	/** El documento que editan las herramientas del constructor: el autoguardado de la persona si es más nuevo. */
 	private static function load( $post_id ) {
+		if ( self::hidden_pending( $post_id ) ) {
+			return self::error( 'pending', 'Tus cambios confirmados en esa página siguen sin publicar y el constructor ya no los muestra (después cambió su título, su contraseña u otra cosa). Para no perderlos no cambié nada: publícalos primero (elementor/publish-document).', 422 );
+		}
 		$builder = self::builder();
 		$doc     = $builder && isset( $builder->documents ) && is_object( $builder->documents ) ? $builder->documents->get_doc_or_auto_save( (int) $post_id, (int) get_current_user_id() ) : null;
 		if ( ! is_object( $doc ) ) {

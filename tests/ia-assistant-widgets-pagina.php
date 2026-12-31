@@ -42,7 +42,7 @@
  *   W27 cada contenido con su pestaña; W28 sin claves vivas en el registro; W29 quitar el destino de un formulario;
  *   W30 los ajustes de versiones anteriores y lo que otra persona cambió, dichos;
  *   W31 las listas guardadas sin _id, y un error con qué lograrlo a la segunda;
- *   W32 qué cuenta como la clave de un servicio (una condición de visibilidad, no); W33 publicar lo confirmado.
+ *   W32 qué cuenta como la clave de un servicio (una condición de visibilidad, no); W33 publicar lo confirmado; W34 lo confirmado que el constructor no ve; W35 «se ve igual» por tipo de control; W36 más claves.
  * Falla con el código de main 3ea26843 (IA Tools 1.0.113): la herramienta no existe. Uso: php tests/ia-assistant-widgets-pagina.php
  */
 $tool = 'page-widgets';
@@ -1163,5 +1163,47 @@ check( false === $r['publico'] && ! empty( $r['old_changes'] ), 'W33: si el dise
 $set( 'otro-diseno' );
 $GLOBALS['meta'][ $auto ]['_elementor_data'] = str_replace( 'CONFIRMADO', 'De otra herramienta', $GLOBALS['meta'][ $auto ]['_elementor_data'] );
 check( array( 'publico' => true ) === $pub( array( 'post_id' => $page ) ), 'W33: si otra herramienta volvió a escribir ese autoguardado, la huella ya no vale' );
+
+// Lo confirmado que el constructor ya no ve (la página quedó más nueva): no se le cambia la fecha; nadie escribe encima y se dice.
+$set( $own::design_of( $page ) );
+$ran   = 0;
+$build = function ( $name ) use ( $T, &$ran ) { return $T::publish_args( array( 'execute_callback' => function ( $in ) use ( &$ran ) { ++$ran; return array( 'elements' => array() ); } ), $name )['execute_callback']; };
+foreach ( array( 'elementor/manage-elements', 'elementor/build-composition' ) as $name ) {
+	$r = $build( $name )( array( 'post_id' => $page ) );
+	check( is_wp_error( $r ) && 409 === w_status( $r ) && 0 === $ran && false !== strpos( w_msg( $r ), 'siguen sin publicar' ), "W34: $name no escribe encima de lo confirmado que no ve: " . w_msg( $r ) );
+}
+$r = $build( 'elementor/get-page-structure' )( array( 'post_id' => $page ) );
+check( false !== strpos( $r['pending_note'] ?? '', 'siguen sin publicar' ), 'W34: y al leer la estructura se dice' );
+check( '2026-01-01 00:00:00' === $GLOBALS['posts'][ $auto ]->post_modified_gmt, 'W34: la fecha del autoguardado no se toca: con otra persona guardando a la vez, tapaba su rediseño' );
+foreach ( array( 'más nuevo que la página: el constructor sí lo ve' => function () use ( $auto ) { $GLOBALS['posts'][ $auto ]->post_modified_gmt = '2026-01-03 00:00:00'; }, 'sin huella: de otra herramienta' => function () use ( $set ) { $set( null ); }, 'de otro diseño' => function () use ( $set ) { $set( 'otro-diseno' ); } ) as $why => $do ) {
+	$set( $own::design_of( $page ) );
+	$do();
+	$ran = 0;
+	$r   = $build( 'elementor/manage-elements' )( array( 'post_id' => $page ) );
+	check( 1 === $ran && ! is_wp_error( $r ), "W34: $why, las herramientas del constructor siguen igual" );
+}
+$set( 'otro-diseno' );
+$GLOBALS['meta'][ $auto ][ $T::BASE_META ]['base'] = $own::design_of( $auto );
+check( array( 'publico' => false ) === $pub( array( 'post_id' => $page ) ), 'W34: lo que se deshizo entero no es un cambio pendiente: no se avisa de nada' );
+
+/* ---------------- W35: «se ve igual» sólo en lo que pinta HTML ---------------- */
+$ctl  = array( 'title' => array( 'type' => 'text' ), 'editor' => array( 'type' => 'wysiwyg' ), 'webhooks' => array( 'type' => 'text' ), 'redirect_to' => array( 'type' => 'text' ), 'email_subject' => array( 'type' => 'text' ), 'email_from_name' => array( 'type' => 'text' ), 'address' => array( 'type' => 'text' ), 'youtube_url' => array( 'type' => 'text' ), 'link' => array( 'type' => 'url' ), 'html' => array( 'type' => 'code' ), 'nuevo' => array( 'type' => 'text' ), 'form_fields' => array( 'type' => 'repeater', 'fields' => array( 'item_text' => array( 'type' => 'text' ), 'field_value' => array( 'type' => 'text' ) ) ) );
+$keep = function ( array $set ) use ( $S, $ctl ) {
+	$wash = function ( $v ) use ( &$wash ) { return is_array( $v ) ? array_map( $wash, $v ) : ( is_string( $v ) ? str_replace( array( '&', '< ' ), array( '&amp;', '&lt; ' ), $v ) : $v ); };
+	$el   = array( array( 'id' => 'x1', 'elType' => 'widget', 'widgetType' => 'cosa', 'settings' => $set, 'elements' => array() ) );
+	$lost = Digitalisimo_AI_Classic_Content::lost( $el, $wash( $el ), array(), function () use ( $S, $ctl ) { return $S::painted( $ctl, 'cosa' ); } );
+	return ! $lost['other'] && ! $lost['code'];
+};
+foreach ( array( array( 'title' => 'A & B < C' ), array( 'editor' => '<p>A & B</p>' ), array( 'form_fields' => array( array( '_id' => 'a', 'item_text' => 'A & B' ) ) ), array( 'webhooks' => 'https://h.test/x' ) ) as $ok ) check( $keep( $ok ), 'W35: se ve igual: ' . json_encode( $ok ) );
+foreach ( array( array( 'webhooks' => 'https://h.test/?a=1&b=2' ), array( 'redirect_to' => 'https://a.test/?a=1&b=2' ), array( 'email_subject' => 'Ventas & Servicio' ), array( 'email_from_name' => 'A & B' ), array( 'address' => 'Juárez & Hidalgo' ), array( 'youtube_url' => 'https://y.test/?v=a&t=3' ), array( 'link' => array( 'url' => 'https://a.test/?a=1&b=2' ) ), array( 'html' => '<p>a & b</p>' ), array( 'nuevo' => 'a & b' ), array( 'no_declarado' => 'a & b' ), array( 'form_fields' => array( array( '_id' => 'a', 'field_value' => 'a&b' ) ) ), array( 'editor' => '<p>[efecto_x a="b&c"]</p>' ) ) as $no ) check( ! $keep( $no ), 'W35: byte por byte, o no se guarda: ' . json_encode( $no ) );
+check( array() === $S::painted( array( 'text' => array( 'type' => 'textarea' ) ), 'digitalisimo-qr-code' ), 'W35: el texto de un código QR es un dato' );
+
+/* ---------------- W36: más claves, y las de un widget de WordPress ---------------- */
+foreach ( array( 'token', 'telegram_bot_token', 'page_token', 'consumer_key', 'consumer_secret', 'hubspot_token', 'webhook_endpoint', 'webhook_url_2', 'x_api_key_2' ) as $k ) check( $S::live_secret( $k, 'https://h.test/clave-viva-123', array( 'type' => 'text' ) ) && ! $S::live_secret( $k, 'https://h.test/clave-viva-123', array( 'type' => 'select' ) ), "W36: $k en un campo de texto es una clave" );
+$hide  = new ReflectionMethod( $T, 'hide_secrets' );
+$hide->setAccessible( true );
+$names = array();
+$got   = $hide->invokeArgs( null, array( array( 'wp' => array( 'title' => 'Hola', 'api_key' => 'clave-wp-555555' ) ), array( 'wp' => array( 'type' => 'wp_widget' ) ), &$names ) );
+check( 'Hola' === $got['wp']['title'] && $T::GONE === $got['wp']['api_key'] && array( '«api key»' ) === $names, 'W36: la clave de un widget de WordPress no va al registro de deshacer, y se nombra: ' . json_encode( array( $got, $names ) ) );
 
 echo "OK: $checks comprobaciones\n";

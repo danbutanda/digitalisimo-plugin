@@ -1673,9 +1673,31 @@ poner ni configurar. Diseño (esta sección se escribió antes de programar; lo 
     condición de visibilidad se nombra en la tarjeta y, si esconde la pieza, se dice eso y no que «sale vacía».
   - **Una heredada se pone con su lista**: la de fábrica ya venía cargada y la pedida se comparaba contra ésa (lo encontró el
     barrido con `bdt-hover-video`).
-  - **Sin corregir**: sin permiso de HTML libre, guardar puede reescribir otra pieza de una forma que se ve igual (`&` por
-    `&amp;`, el orden de los atributos) y sólo se avisa; un texto entre corchetes con un signo igual («[Promo 2x1 = gratis]»)
-    pide casilla de más; y una clave quitada no vuelve nunca al deshacer.
+- **Cuarta revisión** (2026-12-30), dos fallas nacidas de la tercera:
+  - **La fecha de un autoguardado no se toca.** Para que el constructor siguiera viendo lo confirmado después de cambiar el
+    título, se le ponía una fecha más nueva; si otra persona estaba publicando a la vez, lo viejo tapaba su rediseño. No hay
+    forma de garantizarlo con fechas (el diseño se guarda después que la entrada, y puede ser otra petición), así que
+    `hidden_pending()` lo reconoce por su huella: `page-widgets` lo ve y suma a él, `publish-document` lo publica,
+    `get-page-structure` dice que sigue sin publicar, y `manage-elements`, `build-composition` y `dynamic-list` no escriben
+    encima. El ensayo publica con dos personas a la vez, 10 veces con la misma fecha y 10 cruzando de segundo.
+  - **«Se ve igual» sólo vale en lo que pinta HTML** (`Widget_Schema::painted()`): lista de lo permitido por tipo de control
+    (editor de texto, y texto con un nombre como título, texto o descripción). Direcciones, webhooks, correos, asuntos, mapas,
+    campos ocultos y todo lo demás quedan byte por byte o no se guarda. El ensayo pinta cada uno con y sin entidades: así
+    salió que la cita y el código QR usan su texto como dato.
+  - **Más claves**: `token`, `…_token`, `consumer_key` y `webhook_endpoint`, también con número al final, y las que van en el
+    ajuste `wp` de un widget de WordPress.
+- **Sin corregir**:
+  - Sin permiso de HTML libre, un texto de otra pieza puede quedar escrito de otra forma que se ve igual, y sólo se avisa.
+    Y si en la página hay una dirección con «&» en cualquier pieza, esa persona no puede cambiarla desde aquí.
+  - El editor del constructor tampoco enseña lo confirmado si después cambió el título o la contraseña (ya era así): se
+    publica con `publish-document` o desde el Asistente.
+  - `update-page-settings`, como el botón «Actualizar» del editor, guarda directo en la página, y el constructor
+    (`ajax_before_save_settings()`) borra al hacerlo un autoguardado de la página, con lo que tuviera sin publicar. Ya era así.
+  - Un texto entre corchetes con un signo igual («[Promo 2x1 = gratis]») pide casilla de más, y uno sin registrar con
+    guiones («[no-registrado]») no la pide.
+  - Una clave quitada no vuelve al deshacer; una con otro nombre (`api_key_custom`) no se reconoce; y la dirección nueva de un
+    webhook sale entera en la tarjeta, para que la persona vea a dónde irán los datos.
+
 - **Sin tocar Elements**: todo está en IA Tools (`class-digitalisimo-ai-page-widgets.php` y
   `class-digitalisimo-ai-widget-schema.php`); el núcleo vendorizado se usa por sus funciones públicas.
 - **Fuera de esta tanda**: los 22 widgets atómicos siguen por las herramientas del constructor; contenedores y
@@ -1702,7 +1724,7 @@ también en la página pública. De los que el editor ofrece en su panel pasan 2
 el 29; los 43 cuyas listas venían sin `_id`, los 7 con avisos de PHP y los 5 que no se vieron, se repitieron el 30 con
 el código final. No se barrió otra estructura (secciones y columnas) ni una red de sitios.
 
-Pruebas: `tests/ia-assistant-widgets-pagina.php` (W1–W33, con un constructor simulado en
+Pruebas: `tests/ia-assistant-widgets-pagina.php` (W1–W36, con un constructor simulado en
 `tests/ia-assistant-agent/elementor-widgets.php`; el nombre `ia-assistant-widgets.php` ya era de las barras laterales
 del tema) y, con WordPress, el constructor y WooCommerce de verdad, `tests/playground/ia-page-widgets.sh`.
 

@@ -1253,20 +1253,21 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 	 * verdad desaparecerían; `other`: los widgets que cambiarían de otra forma.
 	 *
 	 * @param string[] $mine Las piezas del propio cambio: lo que pierdan va aparte, en `mine`.
-	 * @param bool     $by_sight Sólo lo que se notaría: un «<» o un «&» que quedan escritos con su entidad se ven igual.
+	 * @param callable|null $painted Los ajustes de un elemento que pintan HTML (Widget_Schema::painted()): en ésos vale que se
+	 *                               vea igual, y lo demás tiene que quedar byte por byte. Sin él, same_text() en todo.
 	 * @return array{code: string[], other: string[], mine: string[]}
 	 */
-	public static function lost( array $before, array $after, array $mine_ids = array(), $by_sight = false ) {
+	public static function lost( array $before, array $after, array $mine_ids = array(), $painted = null ) {
 		$out = array( 'code' => array(), 'other' => array(), 'mine' => array() );
 		self::walk(
 			$before,
-			function ( array $el ) use ( $after, $mine_ids, $by_sight, &$out ) {
+			function ( array $el ) use ( $after, $mine_ids, $painted, &$out ) {
 				// El elemento entero (settings, styles u otra propiedad suya) menos sus hijos, que se comparan por su cuenta.
 				$now  = self::find( $after, (string) ( $el['id'] ?? '' ) );
 				$mine = $el;
 				$then = is_array( $now ) ? $now : array();
 				unset( $mine['elements'], $then['elements'] );
-				if ( $now && ( $by_sight ? self::same_sight( $mine, $then ) : self::same_text( $mine, $then ) ) ) {
+				if ( $now && ( $painted ? self::same_sight( $mine, $then, array( 'settings' => (array) call_user_func( $painted, $el ) ) ) : self::same_text( $mine, $then ) ) ) {
 					return;
 				}
 				$gone = self::vanished( $mine, $then );
@@ -1315,33 +1316,27 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 		return self::angles( $a ) === self::angles( $b ) && self::tag_norm( $a ) === self::tag_norm( $b );
 	}
 
-	/** ¿Se ven igual? Con las entidades resueltas; en CSS, JavaScript y códigos cortos, idénticos. */
-	private static function same_sight( $a, $b, $key = '' ) {
-		if ( is_array( $a ) && is_array( $b ) ) {
-			if ( array_keys( $a ) !== array_keys( $b ) ) {
+	/** ¿Iguales byte por byte, salvo los textos que pintan HTML ($painted), donde basta que se vean igual? */
+	private static function same_sight( $a, $b, $painted ) {
+		if ( $a === $b ) {
+			return true;
+		}
+		if ( is_array( $painted ) ) {
+			if ( ! is_array( $a ) || ! is_array( $b ) || array_keys( $a ) !== array_keys( $b ) ) {
 				return false;
 			}
 			foreach ( $a as $k => $v ) {
-				if ( ! self::same_sight( $v, $b[ $k ], is_string( $k ) && ! preg_match( '/css|javascript|(^|_)js($|_)|script|shortcode/i', $key ) ? $k : $key ) ) {
+				// En una lista, sus campos valen para cada elemento.
+				if ( ! self::same_sight( $v, $b[ $k ], is_int( $k ) ? $painted : ( $painted[ $k ] ?? false ) ) ) {
 					return false;
 				}
 			}
 			return true;
 		}
-		if ( $a === $b ) {
-			return true;
-		}
-		if ( ! is_string( $a ) || ! is_string( $b ) ) {
-			return is_scalar( $a ) && is_scalar( $b ) && (string) $a === (string) $b;
-		}
-		if ( preg_match( '/css|javascript|(^|_)js($|_)|script|shortcode/i', (string) $key ) || self::vanished( $a, $b ) ) {
+		if ( true !== $painted || ! is_string( $a ) || ! is_string( $b ) || self::vanished( $a, $b ) || Digitalisimo_AI_Widget_Schema::shortcodes( $a ) !== Digitalisimo_AI_Widget_Schema::shortcodes( $b ) ) {
 			return false;
 		}
-		$plain = function ( $text ) {
-			$text = html_entity_decode( html_entity_decode( $text, ENT_QUOTES | ENT_HTML5, 'UTF-8' ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
-			return self::tag_norm( $text );
-		};
-		return $plain( $a ) === $plain( $b );
+		return self::tag_norm( self::tag_norm( $a ) ) === self::tag_norm( self::tag_norm( $b ) );
 	}
 
 	/** Las palabras de una clave: `customCss`, `mis_estilos` y `email_subject_2` dan custom/css, mis/estilos y email/subject. */

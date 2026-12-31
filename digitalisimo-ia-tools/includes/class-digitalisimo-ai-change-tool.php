@@ -316,6 +316,46 @@ abstract class Digitalisimo_AI_Change_Tool {
 		}
 	}
 
+	/** En el autoguardado: la huella del diseño de la página sobre el que se hizo, y la del suyo como lo dejó esta herramienta. */
+	const BASE_META = '_digitalisimo_ai_base';
+
+	protected static function own_autosave( $post_id ) {
+		$auto = function_exists( 'wp_get_post_autosave' ) ? wp_get_post_autosave( (int) $post_id, get_current_user_id() ) : false;
+		return $auto ? $auto : null;
+	}
+
+	/**
+	 * ¿Sobre qué diseño de la página se hizo ese autoguardado? '' si no se sabe: lo hizo otra herramienta, o ésta y después
+	 * otra lo volvió a escribir (WordPress reutiliza el mismo autoguardado de cada persona).
+	 */
+	protected static function base_of( $autosave_id ) {
+		$mark = function_exists( 'get_metadata' ) ? get_metadata( 'post', (int) $autosave_id, self::BASE_META, true ) : '';
+		return is_array( $mark ) && (string) ( $mark['suyo'] ?? '' ) === self::design_of( $autosave_id ) ? (string) ( $mark['base'] ?? '' ) : '';
+	}
+
+	/** ¿Ese autoguardado es de un diseño que la página ya no tiene? */
+	protected static function is_outdated( $autosave_id, $post_id ) {
+		$base = self::base_of( $autosave_id );
+		return '' !== $base && self::design_of( $post_id ) !== $base;
+	}
+
+	/**
+	 * El autoguardado de esta persona con cambios confirmados que el constructor no ve, o 0. El constructor sólo reconoce uno
+	 * MÁS NUEVO que la página, y cambiar el título, la contraseña o el autor la hace más nueva. Vale si se hizo sobre el
+	 * diseño que la página tiene ahora. Nunca se le cambia la fecha para que lo vea: con otra persona guardando a la vez, lo
+	 * viejo tapaba su rediseño.
+	 */
+	protected static function hidden_pending( $post_id ) {
+		$post_id = (int) $post_id;
+		$auto    = $post_id > 0 ? self::own_autosave( $post_id ) : null;
+		$page    = $auto ? get_post( $post_id ) : null;
+		if ( ! $page || (string) $auto->post_modified_gmt > (string) $page->post_modified_gmt ) {
+			return 0;
+		}
+		$base = self::base_of( $auto->ID );
+		return '' !== $base && self::design_of( $post_id ) === $base && self::design_of( $auto->ID ) !== $base ? (int) $auto->ID : 0;
+	}
+
 	/**
 	 * ¿Tiene esta persona cambios suyos del constructor sin publicar en esa página? (su autoguardado, más nuevo que la
 	 * página y con otro diseño). Lo que se escriba directo en la página se perdería al publicarlos.
@@ -333,7 +373,7 @@ abstract class Digitalisimo_AI_Change_Tool {
 				return true;
 			}
 		}
-		return false;
+		return self::hidden_pending( $post_id ) > 0;
 	}
 
 	/** La huella del diseño guardado en una página o en un autoguardado, sin lo que el constructor acomoda; '' si no tiene. */
