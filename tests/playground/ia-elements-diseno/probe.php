@@ -3,7 +3,6 @@
  * Sonda del diseño general (se suma a la de ia-page-widgets): ruta POST /digi-pw/v1/diseno con `paso`.
  *   preparar   páginas, colores que se usan, una plantilla para el mantenimiento, fuentes y un .zip de íconos en la biblioteca
  *   estado     lo que hay en la base (kit, código, fuentes, íconos, mantenimiento), para comparar antes y después
- *   visita     una página pública como visitante sin sesión, por HTTP
  *   actualizar guarda una página como el botón «Actualizar» del editor (otra persona, con el árbol que se le diga)
  *   pagina, iconos, sobras, errores   los ajustes de una página, los archivos de íconos, carpetas temporales y el registro de PHP
  *   php        corre un archivo suelto de /digi-pw (sólo para desarrollar)
@@ -100,13 +99,6 @@ function digi_pw_design_state() {
 	return array( 'kit' => $wpdb->get_var( $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = '_elementor_page_settings'", $kit ) ), 'piezas' => $rows, 'mantenimiento' => $opts, 'variables' => get_post_meta( $kit, '_elementor_global_variables', true ) );
 }
 
-function digi_pw_visit( $url ) {
-	add_filter( 'pre_http_request', '__return_false', 0 );
-	remove_all_filters( 'pre_http_request' );
-	$res = wp_remote_get( $url, array( 'timeout' => 60, 'cookies' => array() ) );
-	return is_wp_error( $res ) ? array( 'error' => $res->get_error_message() ) : array( 'codigo' => wp_remote_retrieve_response_code( $res ), 'html' => wp_remote_retrieve_body( $res ) );
-}
-
 function digi_pw_design( WP_REST_Request $r ) {
 	$step = (string) $r->get_param( 'paso' );
 	$kit  = (int) get_option( 'elementor_active_kit' );
@@ -138,6 +130,10 @@ function digi_pw_design( WP_REST_Request $r ) {
 	}
 	if ( 'preparar' === $step ) {
 		require_once ABSPATH . 'wp-admin/includes/file.php';
+		// El permiso de las clases lo reparte una migración del constructor al entrar al escritorio, y aquí nadie entra.
+		if ( class_exists( '\Elementor\Modules\GlobalClasses\Database\Migrations\Add_Capabilities' ) ) {
+			get_role( 'administrator' )->add_cap( \Elementor\Modules\GlobalClasses\Database\Migrations\Add_Capabilities::UPDATE_CLASS );
+		}
 		$doc = \Elementor\Plugin::$instance->documents->get( $kit, false );
 		$doc->save( array( 'settings' => array( 'custom_colors' => array( array( '_id' => 'verde01', 'title' => 'Verde marca', 'color' => '#0A7A3B' ) ), 'button_background_color' => '#112233' ) ) );
 		$tree = array( array( 'id' => 'dic0001', 'elType' => 'container', 'settings' => array(), 'isInner' => false, 'elements' => array( array( 'id' => 'dih0001', 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => array( 'title' => 'Diseño', '__globals__' => array( 'title_color' => 'globals/colors?id=verde01' ) ), 'elements' => array() ), array( 'id' => 'dih0002', 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => array( 'title' => 'Segundo' ), 'elements' => array() ) ) ) );
@@ -158,9 +154,6 @@ function digi_pw_design( WP_REST_Request $r ) {
 		}
 		$front = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Sin constructor' ) );
 		return array( 'kit' => $kit, 'pagina' => $page, 'otra' => $two, 'plantilla' => $tpl, 'suelta' => $front, 'archivos' => $files, 'url' => get_permalink( $page ), 'url_otra' => get_permalink( $two ) );
-	}
-	if ( 'visita' === $step ) {
-		return digi_pw_visit( (string) $r->get_param( 'url' ) );
 	}
 	if ( 'actualizar' === $step ) {
 		// Otra persona (o la misma) pulsa «Actualizar»: el editor manda el árbol y los ajustes, y publica.

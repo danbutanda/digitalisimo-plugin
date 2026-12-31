@@ -59,7 +59,12 @@ async function round( what, name, input, { ack = false, text, done, after, post,
 
 const made = await probe( 'preparar' );
 expect( made.kit && made.pagina && made.archivos, 'el sitio de prueba está listo', made );
-const visit = async ( url ) => ( await probe( 'visita', { url } ) );
+/** Una página como visitante, sin sesión (desde fuera del sitio: con un solo proceso no puede pedirse a sí mismo). */
+const visit = async ( url ) => {
+	const at = new URL( url, `http://${ host }/` );
+	const res = await fetch( `http://127.0.0.1:${ port }${ at.pathname }${ at.search }`, { headers: { Host: host }, signal: AbortSignal.timeout( 300000 ) } );
+	return { codigo: res.status, html: await res.text() };
+};
 /** El CSS que carga una página pública. */
 const css = async ( url ) => {
 	const page = await visit( url );
