@@ -178,6 +178,53 @@ final class Digitalisimo_AI_Content_Parts {
 		return (bool) self::code( '', $value );
 	}
 
+	/**
+	 * El código que hay en `$back` y no está, tal cual, en `$now`: CUÁL corre, no si hoy hay alguno (cambiar un programa por otro y
+	 * deshacer regresa el primero). Cada dato se lee por su cuenta: junto a los demás, uno sin cerrar escondía al siguiente.
+	 *
+	 * @param mixed $now  Un texto o datos con textos adentro.
+	 * @param mixed $back Lo mismo, como quedaría.
+	 * @return string[] Cómo se dice cada uno.
+	 */
+	public static function comes_back( $now, $back ) {
+		$marks = function ( $value ) {
+			$out  = array();
+			$add  = function ( $key, $name ) use ( &$out ) { $out[ $key ] = array( $name, ( $out[ $key ][1] ?? 0 ) + 1 ); };
+			$read = function ( $one ) use ( $add ) {
+				$one = (string) $one;
+				if ( ! self::runs( $one ) ) {
+					return;
+				}
+				foreach ( self::of( $one )['script'] as $key => $hit ) {
+					for ( $n = 0; $n < $hit[1]; $n++ ) {
+						$add( $key, $hit[0] );
+					}
+				}
+				$plain = html_entity_decode( $one, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+				$bare  = (string) preg_replace( '/[\x00-\x20]+/', '', $plain );
+				if ( preg_match( '#^(javascript:|vbscript:|data:(text/|application/|image/svg))#i', $bare ) ) {
+					$add( md5( $bare ), 'dentro de un enlace' );
+				}
+				preg_match_all( '#@import[^;]*|expression\([^;}]*|(?<![a-z-])behavior:[^;}]*|-moz-binding[^;}]*#i', $bare, $css );
+				preg_match_all( '#<link\b[^>]*\bhref[^>]*#i', $one, $links );
+				foreach ( array_merge( $css[0], $links[0] ) as $hit ) {
+					$add( md5( $hit ), 'que se carga con los estilos («' . self::clip( $hit, 60 ) . '»)' );
+				}
+			};
+			$walk = function ( $value ) use ( &$walk, $read ) {
+				foreach ( is_array( $value ) ? $value : array( $value ) as $key => $one ) {
+					if ( is_string( $key ) ) {
+						$read( $key );
+					}
+					is_array( $one ) ? $walk( $one ) : ( is_string( $one ) ? $read( $one ) : null );
+				}
+			};
+			$walk( $value );
+			return $out;
+		};
+		return array_values( array_unique( self::minus( $marks( $back ), $marks( $now ) ) ) );
+	}
+
 	/** «Se quita la imagen «a.jpg» y el formulario de 3 datos. Se agrega el enlace…», o '' si nada de eso cambia. */
 	public static function words( $old, $new ) {
 		$a     = self::of( $old );

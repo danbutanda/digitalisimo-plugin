@@ -161,14 +161,8 @@ abstract class Digitalisimo_AI_Sealed_Tool extends Digitalisimo_AI_Change_Tool {
 
 	/** El código que vuelve al deshacer y que hoy no está. @return string[] */
 	private static function code_back( array $plan ) {
-		$text = function ( $value ) {
-			$out   = '';
-			$value = array( $value );
-			array_walk_recursive( $value, function ( $one ) use ( &$out ) { $out .= is_string( $one ) ? "\n" . $one : ''; } );
-			return $out;
-		};
 		list( $now, $back ) = static::returned( $plan );
-		return Digitalisimo_AI_Content_Parts::code( $text( $now ), $text( $back ) );
+		return Digitalisimo_AI_Content_Parts::comes_back( $now, $back );
 	}
 
 	const NEW_CODE   = ' Ese código se ejecutará en el equipo de quien vea esa parte de tu sitio: acéptalo sólo si sabes de dónde viene.';

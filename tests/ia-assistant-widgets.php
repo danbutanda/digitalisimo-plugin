@@ -496,4 +496,18 @@ check( ! empty( $c['ack'] ) && false !== strpos( $c['text'], 'vuelve el código'
 t_yes( $ev );
 check( '<script>contador()</script>' === ( $GLOBALS['options']['widget_custom_html'][77]['content'] ?? '' ), 'W20: y con la casilla vuelve' );
 
+// W21: cuál regresa, dato por dato (un comentario sin cerrar en el título escondía el programa), y también uno que estaba guardado sin verse.
+$GLOBALS['options']['widget_custom_html'][78] = array( 'title' => 'Medidor <!-- ', 'content' => '<script>medidor()</script>' );
+$GLOBALS['options']['sidebars_widgets']['sidebar-1'][] = 'custom_html-78';
+foreach ( array( 'quitarlo' => array( 'action' => 'remove' ), 'guardarlo sin verse' => array( 'action' => 'move', 'area' => 'inactivos' ), 'cambiarlo por otro' => array( 'action' => 'edit', 'settings' => array( 'content' => '<script>otro()</script>' ) ) ) as $why => $in ) {
+	$ev = t_ask( $NAME, $in + array( 'widget' => 'Medidor' ), 'hazlo' );
+	check( (bool) t_card( $ev ), "W21: $why: " . t_json( t_sent() ) );
+	t_yes( $ev );
+	$ev = t_ask( $NAME, array( 'action' => 'undo' ), 'regrésalo', $ev[0]['id'] );
+	$c  = t_card( $ev );
+	check( ! empty( $c['ack'] ) && false !== strpos( $c['text'], 'medidor()' ), "W21: $why y deshacer dice qué programa vuelve, con casilla: " . t_json( $c ?? t_sent() ) );
+	t_yes( $ev );
+	check( '<script>medidor()</script>' === ( $GLOBALS['options']['widget_custom_html'][78]['content'] ?? '' ) && in_array( 'custom_html-78', $GLOBALS['options']['sidebars_widgets']['sidebar-1'], true ), "W21: $why: y vuelve: " . t_json( t_sent() ) );
+}
+
 echo "OK ia-assistant-widgets: {$checks} comprobaciones\n";

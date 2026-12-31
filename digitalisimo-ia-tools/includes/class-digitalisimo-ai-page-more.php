@@ -267,12 +267,7 @@ trait Digitalisimo_AI_Page_More {
 			return self::error( 'nothing', 'La página ya tiene ese diseño: no hay nada que recuperar.' );
 		}
 		$diff = self::diff( $plan['tree'], $after );
-		$code = false;
-		foreach ( array_merge( $diff['added'], array_map( 'strval', array_keys( $diff['settings'] ) ) ) as $id ) {
-			$hit  = self::locate( $after, $id );
-			$was  = self::locate( $plan['tree'], $id );
-			$code = $code || ( $hit && Digitalisimo_AI_Content_Parts::runs( $hit['node']['settings'] ?? array() ) && ! ( $was && Digitalisimo_AI_Content_Parts::runs( $was['node']['settings'] ?? array() ) ) );
-		}
+		$code  = self::brings_code( $plan['tree'], $after, array_merge( $diff['added'], array_map( 'strval', array_keys( $diff['settings'] ) ), array_map( 'strval', $diff['other'] ) ) );
 		$dirty = self::scrubbed( $after, array_merge( $diff['added'], array_map( 'strval', array_keys( $diff['settings'] ) ) ), $plan['tree'] );
 		if ( '' !== $dirty ) {
 			return self::error( 'sanitized', $dirty, 409 );

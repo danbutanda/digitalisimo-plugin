@@ -1106,7 +1106,20 @@ final class Digitalisimo_AI_Widgets extends Digitalisimo_AI_Sealed_Tool {
 	/** Lo que hay y lo que vuelve al deshacer (ver Digitalisimo_AI_Sealed_Tool::returned()). */
 	protected static function returned( array $plan ) {
 		$rows = (array) ( $plan['entry']['instances'] ?? array() );
-		return array( array_map( array( __CLASS__, 'instance' ), array_keys( $rows ) ), array_column( $rows, 0 ) );
+		$now  = array_map( array( __CLASS__, 'instance' ), array_keys( $rows ) );
+		$back = array_column( $rows, 0 );
+		// Uno que hoy está guardado sin verse y vuelve a un área: su código no corría, y otra vez sí.
+		$seen = function ( $side ) use ( $plan ) {
+			$out = array();
+			foreach ( (array) ( $plan['entry']['areas'] ?? array() ) as $area => $pair ) {
+				$out = self::INACTIVE === (string) $area ? $out : array_merge( $out, (array) $pair[ $side ] );
+			}
+			return $out;
+		};
+		foreach ( array_diff( $seen( 0 ), $seen( 1 ), array_keys( $rows ) ) as $wid ) {
+			$back[] = self::instance( $wid );
+		}
+		return array( $now, $back );
 	}
 
 	protected static function undo_card( array $plan ) {

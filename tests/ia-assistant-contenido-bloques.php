@@ -344,4 +344,17 @@ check( false === strpos( $C( $caja2 ), 'contador' ) && ! empty( $c['ack'] ) && f
 t_yes( $ev );
 check( false !== strpos( $C( $caja2 ), '<script>contador()</script>' ), 'B13: y con la casilla vuelve' );
 
+// B14: cuál regresa: también una hoja de estilos de otro sitio, en una página y en un patrón, aunque hoy haya otro código.
+$import = '<style>@import "https://uno.test/a.css";</style>';
+$caja3  = $mk( array( 'post_title' => 'Con estilos', 'post_content' => "<!-- wp:html -->\n$import\n<!-- /wp:html -->\n\n<!-- wp:html -->\n<script>queda()</script>\n<!-- /wp:html -->" ) );
+$go( array( 'action' => 'remove', 'post_id' => $caja3, 'block' => '1' ) );
+$c = t_card( t_ask( $NAME, array( 'action' => 'undo', 'change_id' => t_sent()['datos']['change_id'] ?? '' ) ) );
+check( false === strpos( $C( $caja3 ), 'uno.test' ) && ! empty( $c['ack'] ) && false !== strpos( $c['text'], 'uno.test' ), 'B14: ' . t_json( $c ) );
+$go( array( 'action' => 'remove', 'post_id' => $caja3, 'block' => '1' ) );
+$pat = $mk( array( 'post_type' => 'wp_block', 'post_title' => 'Estilos de fuera', 'post_content' => "<!-- wp:html -->\n$import\n<!-- /wp:html -->" ) );
+t_yes( t_ask( $NAME, array( 'action' => 'pattern_delete', 'pattern' => 'Estilos de fuera' ) ) );
+check( 'trash' === $GLOBALS['posts'][ $pat ]->post_status, 'B14: el patrón se fue a la papelera: ' . $said() );
+$c = t_card( t_ask( $NAME, array( 'action' => 'undo', 'change_id' => t_sent()['datos']['change_id'] ?? '' ) ) );
+check( ! empty( $c['ack'] ) && false !== strpos( $c['text'], 'uno.test' ), 'B14: y sacar de la papelera un patrón que la lleva: ' . t_json( $c ) );
+
 echo "OK ia-assistant-contenido-bloques: {$GLOBALS['checks']} comprobaciones\n";

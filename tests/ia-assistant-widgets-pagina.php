@@ -1305,4 +1305,20 @@ check( 'Hola' === $got['wp']['title'] && $T::GONE === $got['wp']['api_key'] && a
 /* ---------------- W37: qué dato dinámico admite un ajuste que sólo dice que acepta ---------------- */
 foreach ( array( 'url' => 'url', 'media' => 'image', 'color' => 'color', 'text' => 'text' ) as $type => $cat ) check( array( $cat ) === $S::dynamic( array( 'type' => $type, 'dynamic' => array( 'active' => true ) ) ), "W37: un ajuste de tipo $type admite $cat: el enlace de un botón puede abrir una ventana emergente" );
 
+/* ---------------- W38: al deshacer cuenta CUÁL código regresa, no si hoy hay alguno ---------------- */
+$pc   = w_page( 'Con programas', array( $C( 'cq00001', array( $W( 'hq00001', 'html', array( 'html' => '<script>uno()</script>' ) ), $W( 'tq00001', 'heading', array( 'title' => 'Hola' ) ) ) ) ), 'draft' );
+$swap = function ( $from, $to, array $more = array() ) use ( $NAME, $pc ) {
+	$GLOBALS['meta'][ $pc ]['_elementor_data'] = json_encode( array_replace_recursive( w_tree( $pc ), array( array( 'elements' => array( array( 'settings' => array( 'html' => $from ) ) ) ) ) ) );
+	t_yes( t_ask( $NAME, array( 'action' => 'configure', 'post_id' => $pc, 'element_id' => 'hq00001', 'settings' => array( 'html' => $to ) ), 'cámbialo' ) );
+	check( $to === w_find( w_tree( $pc ), 'hq00001' )['settings']['html'], 'W38: se cambió: ' . t_json( t_sent() ) );
+	return t_card( t_ask( $NAME, array( 'action' => 'undo' ), 'deshazlo' ) );
+};
+foreach ( array(
+	'un programa por otro'       => array( '<script>uno()</script>', '<script>dos()</script>', true ),
+	'quedaba uno de los dos'     => array( '<script>uno()</script><script>dos()</script>', '<script>dos()</script>', true ),
+	'una hoja de otro sitio'     => array( '<style>@import "https://uno.test/a.css";</style>', '<style>@import "https://dos.test/a.css";</style>', true ),
+	'sólo cambió el texto'       => array( '<p>Hola</p><script>uno()</script>', '<p>Adiós</p><script>uno()</script>', false ),
+	'se había agregado'          => array( '<p>Hola</p>', '<script>uno()</script>', false ),
+) as $why => $case ) check( $case[2] === ! empty( ( $card = $swap( $case[0], $case[1] ) )['ack'] ) && $card, "W38: $why: casilla " . ( $case[2] ? 'sí' : 'no' ) . ': ' . t_json( $card ) );
+
 echo "OK: $checks comprobaciones\n";

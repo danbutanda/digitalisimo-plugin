@@ -2,6 +2,7 @@
 defined( 'ABSPATH' ) || exit;
 
 require_once __DIR__ . '/class-digitalisimo-ai-widget-schema.php';
+require_once __DIR__ . '/class-digitalisimo-ai-content-parts.php';
 require_once __DIR__ . '/class-digitalisimo-ai-classic-content.php';
 require_once __DIR__ . '/class-digitalisimo-ai-page-more.php';
 require_once __DIR__ . '/class-digitalisimo-ai-popup-rules.php';
@@ -3354,15 +3355,32 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		return array( 'after' => $after, 'post' => $post, 'tree' => $tree, 'tree_hash' => self::hash( $tree ), 'kept_secrets' => $secret, 'code_back' => self::brings_code( $tree, $after, $touch ) );
 	}
 
-	/** ¿Vuelve código que corre y que hoy no está en esas piezas? Deshacer también lo pone en la página. */
+	/**
+	 * ¿Vuelve código que corre y que hoy no está, tal cual, en esas piezas? Deshacer también lo pone en la página. Además de lo que
+	 * corre en cualquier lado (Content_Parts::comes_back()), lo que corre por ir en ese ajuste: JavaScript suelto o un código corto.
+	 */
 	private static function brings_code( array $now, array $after, array $ids ) {
-		if ( ! class_exists( 'Digitalisimo_AI_Content_Parts' ) ) {
-			return false;
-		}
-		$runs = function ( array $tree, $id ) { $hit = self::locate( $tree, (string) $id ); return $hit && Digitalisimo_AI_Content_Parts::runs( $hit['node']['settings'] ?? array() ); };
 		foreach ( array_unique( $ids ) as $id ) {
-			if ( $runs( $after, $id ) && ! $runs( $now, $id ) ) {
+			$b = self::locate( $after, (string) $id );
+			if ( ! $b ) {
+				continue;
+			}
+			$a   = self::locate( $now, (string) $id );
+			$own = function ( $hit ) { return $hit ? array_diff_key( $hit['node'], array( 'elements' => 1 ) ) : array(); };
+			if ( Digitalisimo_AI_Content_Parts::comes_back( $own( $a ), $own( $b ) ) ) {
 				return true;
+			}
+			$had  = (array) ( $a['node']['settings'] ?? array() );
+			$set  = (array) ( $b['node']['settings'] ?? array() );
+			$type = (string) ( $b['node']['widgetType'] ?? '' );
+			$new  = array_keys( array_filter( $set, function ( $value, $key ) use ( $had ) { return self::hash( $value ) !== self::hash( $had[ $key ] ?? null ); }, ARRAY_FILTER_USE_BOTH ) );
+			$one  = $new && '' !== $type ? self::widget( $type ) : null;
+			$ctl  = $one && ! self::is_atomic( $one ) ? self::controls_of( $one ) : array();
+			foreach ( Digitalisimo_AI_Widget_Schema::sensitive( $new, $set, is_wp_error( $ctl ) ? array() : $ctl, $type, $had ) as $key => $kind ) {
+				// Lo que lleva etiquetas ya se comparó arriba, código por código.
+				if ( 'code' === $kind && ( ! Digitalisimo_AI_Content_Parts::runs( $set[ $key ] ) || preg_match( Digitalisimo_AI_Widget_Schema::RUNS_BY_KEY, (string) $key ) ) ) {
+					return true;
+				}
 			}
 		}
 		return false;
