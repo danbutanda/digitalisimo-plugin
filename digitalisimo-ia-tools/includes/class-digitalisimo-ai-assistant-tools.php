@@ -2321,15 +2321,14 @@ final class Digitalisimo_AI_Assistant_Tools {
 		return (bool) preg_match( self::SECRET_KEYS, (string) $key ) && ! preg_match( self::PUBLIC_KEYS, (string) $key );
 	}
 
-	/** La dirección de un webhook es su clave: se dice a qué servidor va y nada más. '' si no lleva nada que tapar o es de este sitio. */
+	/** La dirección de un webhook es su clave: se dice a qué servidor va y nada más. '' si no lleva nada que tapar. */
 	private static function webhook_shown( $key, $value ) {
 		if ( ! is_string( $value ) || false === stripos( (string) $key, 'webhook' ) ) {
 			return '';
 		}
 		require_once __DIR__ . '/class-digitalisimo-ai-widget-schema.php';
 		$host = Digitalisimo_AI_Widget_Schema::webhook_host( $key, $value );
-		$bare = strtolower( (string) preg_replace( '#^[^/]*//#', '', $host ) );
-		return '' === $host || strtolower( (string) wp_parse_url( home_url( '/' ), PHP_URL_HOST ) ) === $bare ? '' : $host . '/' . self::MASK;
+		return '' === $host ? '' : $host . '/' . self::MASK;
 	}
 
 	/** Quita de un texto las claves de proveedor configuradas y lo que tiene forma de clave de API. */
