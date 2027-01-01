@@ -56,7 +56,7 @@ function wp_update_post( $data, $err = false ) {
 	// Como WordPress: cualquier cambio vuelve a limpiar el texto entero con los permisos de quien guarda.
 	if ( ! current_user_can( 'unfiltered_html' ) ) foreach ( array( 'post_title', 'post_content', 'post_excerpt' ) as $c ) if ( isset( $row[ $c ] ) ) $row[ $c ] = wp_kses_post( $row[ $c ] );
 	if ( 'publish' === $row['post_status'] && '0000-00-00 00:00:00' === $row['post_date_gmt'] ) $row['post_date'] = $row['post_date_gmt'] = '2026-12-30 12:00:00';
-	$row['post_modified'] = $row['post_modified_gmt'] = '2026-12-31 23:59:59';
+	$row['post_modified'] = $row['post_modified_gmt'] = '2099-12-31 23:59:58'; // Después de cualquier reloj: con una fecha cercana la prueba caducaba.
 	$row = wp_unslash( apply_filters( 'wp_insert_post_data', wp_slash( $row ), $data ) );
 	if ( isset( $GLOBALS['tb_twist'] ) ) $row = call_user_func( $GLOBALS['tb_twist'], $row );
 	foreach ( $row as $k => $v ) $post->$k = $v;
@@ -437,7 +437,7 @@ $GLOBALS['posts'][ $win1 ]->post_status = 'draft';
 /* ---------------- T20 (B6, I6) ---------------- */
 $vent = $make( 'popup', 'Con pendientes', array( $text ), 'publish', array( 'include/general' ) );
 $GLOBALS['meta'][ $vent ]['_elementor_page_settings'] = array( 'width' => array( 'unit' => 'px', 'size' => 500 ) );
-$auto = function ( $of, $who, array $set ) { $id = wp_insert_post( array( 'post_type' => 'revision', 'post_status' => 'inherit', 'post_title' => 'x', 'post_name' => $of . '-autosave-v1', 'post_parent' => $of, 'post_author' => $who, 'post_content' => '' ) ); $GLOBALS['posts'][ $id ]->post_modified_gmt = '2027-01-01 00:00:00'; $GLOBALS['meta'][ $id ] = array( '_elementor_data' => $GLOBALS['meta'][ $of ]['_elementor_data'] ?? '[]', '_elementor_page_settings' => $set ); return $id; };
+$auto = function ( $of, $who, array $set ) { $id = wp_insert_post( array( 'post_type' => 'revision', 'post_status' => 'inherit', 'post_title' => 'x', 'post_name' => $of . '-autosave-v1', 'post_parent' => $of, 'post_author' => $who, 'post_content' => '' ) ); $GLOBALS['posts'][ $id ]->post_modified_gmt = '2099-12-31 23:59:59'; $GLOBALS['meta'][ $id ] = array( '_elementor_data' => $GLOBALS['meta'][ $of ]['_elementor_data'] ?? '[]', '_elementor_page_settings' => $set ); return $id; };
 if ( ! function_exists( 'wp_get_post_autosave' ) ) { function wp_get_post_autosave( $id, $user = 0 ) { foreach ( $GLOBALS['posts'] as $p ) if ( 'revision' === $p->post_type && (int) $p->post_parent === (int) $id && ( ! $user || (int) $p->post_author === (int) $user ) ) return $p; return false; } }
 $a1 = $auto( $vent, 1, array( 'width' => array( 'unit' => 'px', 'size' => 700 ) ) );
 check( 'pending' === $code_of( $mcp( array( 'action' => 'settings', 'template_id' => $vent, 'settings' => array( 'width' => 900 ) ) ) ), 'T20: cambios míos sin publicar que sólo son de ajustes también cuentan' );
