@@ -45,9 +45,10 @@
  *   W32 qué cuenta como la clave de un servicio (una condición de visibilidad, no); W33 publicar lo confirmado; W34 lo confirmado que el constructor no ve; W35 «se ve igual» por tipo de control; W36 más claves; W37 qué dato dinámico admite un ajuste que no lo dice;
  *   W39 el contenido de la página dentro de ella misma sale vacío y se avisa; W40 el secreto de un webhook nuevo no sale en la tarjeta;
  *   W38 sin HTML libre, lo que el cambio no toca queda byte por byte, y lo nuevo se sigue saneando; W43 varias claves de webhook
- *   en un JSON escrito como texto: cada una a su lugar. Fallan con a897257a: W44 un texto del que no se lee bien la dirección se
- *   tapa entero; W45 al leer, al proponer y al confirmar tampoco se muestra, y lo tapado no se guarda; W46 al deshacer, la que ya
- *   no está queda vacía y se dice cuál, nunca con otra.
+ *   en un JSON escrito como texto: cada una a su lugar. Fallan con a897257a: W44 un texto del que no se lee bien la dirección
+ *   tampoco la deja ver; W45 al leer, al proponer y al confirmar tampoco se muestra, y lo tapado no se guarda; W46 al deshacer, la que ya
+ *   no está queda vacía y se dice cuál, nunca con otra. Fallan con ebf46820: W47 de un texto que habla de webhooks sólo se cambia la
+ *   dirección (en la copia y al leerlo); W46 lo que no se pueda separar pide dos pasos por el MCP.
  * Falla con el código de main 3ea26843 (IA Tools 1.0.113): la herramienta no existe. Uso: php tests/ia-assistant-widgets-pagina.php
  */
 $tool = 'page-widgets';
@@ -1439,7 +1440,7 @@ $node = w_find( w_tree( $jp ), 'hj00001' );
 check( $node && array( 'webhook' => '', 'otro' => array( 'webhook' => '' ) ) === json_decode( $node['settings']['html'], true ), 'W43: vuelve, con ese dato vacío: ' . json_encode( $node, $flat ) );
 check( false !== strpos( $said = t_json( t_sent() ), 'volvió, pero sin la clave' ) && false === strpos( $said, 'Esa pieza quedó como' ), 'W43: y no dice que quedó igual: ' . $said );
 
-/* ---------------- W44: un texto del que no se lee bien la dirección se tapa entero ---------------- */
+/* ---------------- W44: un texto del que no se lee bien la dirección tampoco la deja ver ---------------- */
 $S     = 'Digitalisimo_AI_Widget_Schema';
 $dark  = array(
 	'clave repetida, la última vacía'   => '{"webhook":"' . $sec . '","webhook":"","t":"x"}',
@@ -1529,17 +1530,73 @@ foreach ( array(
 	foreach ( $case[3] as $name ) check( false !== strpos( $said, $name ) && false !== strpos( $said, 'queda vacío' ), "W46: $what: dice que «{$name}» quedó vacío: " . $said );
 	check( $case[3] ? false === strpos( $said, 'queda lo que tiene ahora' ) : false === strpos( $said, '"avisos"' ) && false === strpos( $said, 'webhook' ), "W46: $what: y nada que no sea: " . $said );
 }
-// Si se tapó el texto entero, lo que no regresa es el texto, no sólo una clave: se dice antes y después.
+// Si no se pudo separar y se tapó el texto entero, lo que no regresa es el texto, no sólo una clave: se dice antes y después, y se
+// pregunta antes, también por el MCP (con ebf46820 el MCP lo hacía en un paso).
+$stuck = '{"webhook":"' . $sec . '\\u001Fx","t":"x"}';
 foreach ( array( 'configure' => array( 'queda el que tiene ahora', 'hola' ), 'remove' => array( 'La pieza vuelve sin el texto de', '' ) ) as $do => $case ) {
-	$p46  = w_page( 'Con un programa', array( $C( 'cd00001', array( $W( 'hd00001', 'html', array( 'html' => $dark['una coma de más'] ) ) ) ) ), 'draft' );
+	$p46  = w_page( 'Con un programa', array( $C( 'cd00001', array( $W( 'hd00001', 'html', array( 'html' => $stuck ) ) ) ) ), 'draft' );
 	$ev   = t_ask( $NAME, array( 'action' => $do, 'post_id' => $p46, 'element_id' => 'hd00001' ) + ( 'remove' === $do ? array() : array( 'settings' => array( 'html' => 'hola' ) ) ), 'hazlo' );
 	$text = (string) ( t_card( $ev )['text'] ?? '' );
 	check( false !== strpos( $text, 'se copia el texto de «' ) && false === strpos( $text, '«webhook»' ), "W46: $do: la tarjeta dice que el texto no se copia: " . $text );
+	check( ! empty( t_card( $ev )['ack'] ) && false !== strpos( (string) ( t_card( $ev )['final'] ?? '' ), 'no regresa' ), "W46: $do: y pide la casilla: " . t_json( t_card( $ev ) ) );
+	$mcp = $run( array( 'action' => $do, 'post_id' => $p46, 'element_id' => 'hd00001' ) + ( 'remove' === $do ? array() : array( 'settings' => array( 'html' => 'hola' ) ) ) );
+	check( ! empty( $mcp['needs_confirmation'] ) && ! $leaks( $mcp ), "W46: $do: por el MCP, dos pasos: " . t_json( $mcp ) );
 	t_yes( $ev );
 	t_yes( t_ask( $NAME, array( 'action' => 'undo' ), 'deshazlo' ) );
 	$said = t_json( t_sent() );
 	check( $case[1] === (string) ( w_find( w_tree( $p46 ), 'hd00001' )['settings']['html'] ?? '-' ), "W46: $do: el texto: " . w_raw( $p46 ) );
 	check( false !== strpos( $said, $case[0] ) && false !== strpos( $said, 'pero sin lo que dice el aviso' ) && false === strpos( $said, '«webhook»' ) && ! $leaks( $said ), "W46: $do: y al deshacer también: " . $said );
+}
+
+/* ---------------- W47: de un texto que habla de webhooks no se pierde nada ---------------- */
+$wiki  = '<a href="https://x.test/wiki/Webhook">la guía</a>';
+$plain = array(
+	'un artículo con dos puntos y comillas' => '<h2>Automatiza</h2><p>Un webhook: "una llamada automática entre dos sistemas". Más en ' . $wiki . '.</p><p>Tercer párrafo.</p>',
+	'uno sin comillas'                 => '<h2>Webhook</h2><p>Un webhook avisa solo. Más en ' . $wiki . '.</p>',
+	'uno que empieza con un código corto' => '[toc]<p>Un webhook avisa solo. Más en ' . $wiki . '.</p><p>Tercer párrafo.</p>',
+	'uno que empieza con un corchete'  => '[Actualizado] Nuestro curso de webhooks empieza el lunes: <a href="https://x.test/curso">inscríbete</a>',
+	'una lista de temas'               => '<div data-temas=\'["crm","webhook","api"]\'><a href="https://x.test/a">a</a></div>',
+	'un enlace a la guía'              => '<a class="webhook" href="https://x.test/webhook/guia">guía de webhooks</a>',
+	'un estilo'                        => '<style>.webhook{background:url("https://x.test/f.png")}</style><div class="webhook">hola</div>',
+	'un formulario'                    => '<form action="https://x.test/enviar"><label>Webhook: <input name="webhook" value="hola"></label></form>',
+	'un programa con textos'           => '<script>var t={webhook:"Integraciones por webhook",api:"API"};</script><img src="https://x.test/f.png">',
+	'un título'                        => 'Webhook: "lo básico" en https://x.test/curso',
+	'los datos de un curso'            => '<script type="application/ld+json">{"@type":"Course","name":"Curso de webhooks","url":"https://x.test/curso"}</script>',
+	'unos datos con ese título'        => '{"name":"Curso de webhooks","url":"https://x.test/curso","webhook":"Avisa solo a tu equipo"}',
+);
+// Y de estos, sólo la dirección.
+$some = array(
+	'una página con su webhook'        => '<h1>Oferta ñ &amp; más</h1><form id="f"></form><script>const WEBHOOK_URL="%s";f.onsubmit=()=>fetch(WEBHOOK_URL)</script><a href="https://x.test/a">a</a>',
+	'un ejemplo en un artículo'        => '<p>Pega esto:</p><pre>{"webhook": "%s"}</pre><p>Listo.</p>',
+	'un JSON con coma de más'          => '{"webhook":"%s","t":"viejo \\u00f1 \\/ x",}',
+	'un JSON con la clave repetida'    => "{\n  \"webhook\" : \"%s\",\n  \"webhook\": \"\", \"n\": 1.0 }",
+	'un atributo escapado'             => '<div data-x="{&quot;webhook&quot;:&quot;%s&quot;,&quot;t&quot;:&quot;a &amp;amp; b&quot;}">x</div>',
+	'un campo oculto'                  => '<input type="hidden" value="%s" name="webhook"><p>y https://x.test/a</p>',
+	'un programa que la guarda'        => '<script>localStorage.setItem("webhook", "%s");cfg["webhookUrl"] = \'%s\';</script>',
+	'un código corto con ella'         => '[formulario webhook="%s" titulo="Hola"] <p>texto</p>',
+	'una pareja en un atributo'        => '<i data-x=\'[{"type":"webhook","url":"%s"},{"type":"correo","url":"https://x.test/a"}]\'></i>',
+	'si no hay otra, ésta'             => '<script>const webhook = window.AVISO || "%s";</script>',
+);
+foreach ( array( 'sin escapes' => $sec, 'con sus diagonales escapadas' => str_replace( '/', '\\/', $sec ), 'con letras escapadas' => str_replace( array( '/', 's' ), array( '\\u002F', '\\u0073' ), $sec ), 'con entidades' => str_replace( array( '/', ':' ), array( '&#x2F;', '&#58;' ), $sec . '?a=1&amp;b=2' ) ) as $way => $url ) foreach ( $plain + $some as $what => $text ) {
+	$set   = array( 'html' => str_replace( '%s', $url, $text ) );
+	$none  = array( 'html' => str_replace( '%s', '', $text ) );
+	$host  = array( 'html' => str_replace( '%s', 'https://hooks.test/' . $A::MASK, $text ) );
+	$names = array();
+	$copy  = $hide->invokeArgs( null, array( $set, array(), &$names ) );
+	check( $host['html'] === $S::seen( 'html', $set['html'] ) && $host === $A::no_webhooks( $set ), "W47: $what, $way: al leerlo sólo se tapa la dirección: " . $S::seen( 'html', $set['html'] ) );
+	check( (bool) $names === isset( $some[ $what ] ) && false === strpos( json_encode( $copy, $flat ), 'hooks.test' ), "W47: $what, $way: la copia no la lleva: " . json_encode( $copy, $flat ) );
+	check( $set === $back->invoke( null, $copy, $set ), "W47: $what, $way: si sigue ahí, vuelve byte por byte: " . json_encode( $back->invoke( null, $copy, $set ), $flat ) );
+	check( $none === $back->invoke( null, $copy, array( 'html' => 'otra cosa' ) ), "W47: $what, $way: y si no, sólo falta la dirección: " . json_encode( $back->invoke( null, $copy, array( 'html' => 'otra cosa' ) ), $flat ) );
+}
+// Quitar y deshacer por el MCP, en un paso cada uno.
+foreach ( $plain as $what => $text ) {
+	$p47 = w_page( 'Artículo', array( $C( 'ca00001', array( $W( 'ha00001', 'html', array( 'html' => $text ) ), $W( 'ta00001', 'heading', array( 'title' => 'Hola' ) ) ) ) ), 'draft' );
+	$was = w_raw( $p47 );
+	$r   = $run( array( 'action' => 'remove', 'post_id' => $p47, 'element_id' => 'ha00001' ) );
+	check( empty( $r['needs_confirmation'] ) && null === w_find( w_tree( $p47 ), 'ha00001' ), "W47: $what: se quita en un paso: " . t_json( $r ) );
+	$u = $run( $in47 = array( 'action' => 'undo', 'change_id' => (string) ( $r['change_id'] ?? '' ) ) );
+	$u = empty( $u['confirm_code'] ) ? $u : $run( $in47 + array( 'confirm_code' => $u['confirm_code'] ) ); // Si vuelve código, se pregunta.
+	check( $was === w_raw( $p47 ), "W47: $what: al deshacer vuelve el texto: " . t_json( $u ) . w_raw( $p47 ) );
 }
 
 echo "OK: $checks comprobaciones\n";

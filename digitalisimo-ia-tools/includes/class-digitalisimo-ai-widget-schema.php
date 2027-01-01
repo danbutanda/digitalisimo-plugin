@@ -1,6 +1,8 @@
 <?php
 defined( 'ABSPATH' ) || exit;
 
+require_once __DIR__ . '/class-digitalisimo-ai-webhook-text.php';
+
 /**
  * El esquema de cualquier widget del constructor salido de sus controles reales, y la validación de unos ajustes contra
  * ellos (docs/ASSISTANT.md, «Cualquier widget»). Sin estado y sin escribir nada: trabaja sobre el arreglo de controles
@@ -555,8 +557,9 @@ final class Digitalisimo_AI_Widget_Schema {
 	/**
 	 * Un dato con la dirección secreta de cada webhook cambiada por lo que diga `$with( dirección, servidor )`, venga como venga:
 	 * suelta, en una lista, con su tipo (`{"$$type":"string","value":…}`, el editor nuevo), como pareja (`{"key":"webhooks","value":…}`)
-	 * o dentro de un JSON escrito como texto, también el de un `<script>` (ahí `$with` recibe además true). Un texto que parece llevar
-	 * una y no se puede leer con seguridad (una clave repetida, una coma de más, un programa) se cambia entero: servidor «…».
+	 * o dentro de un texto: un JSON, un atributo, un programa (ahí `$with` recibe además true y cómo está escrita). De un texto sólo se
+	 * cambia cada dirección, y lo demás queda byte por byte (Digitalisimo_AI_Webhook_Text). Si no se pudiera asegurar que no quede
+	 * ninguna (una expresión que PHP no termina, una dirección con letras de control), se cambia entero: servidor «…».
 	 *
 	 * @param string $key Cómo se llama el dato (o el que lo lleva adentro).
 	 */
@@ -565,106 +568,41 @@ final class Digitalisimo_AI_Widget_Schema {
 			$value = json_decode( (string) wp_json_encode( $value ), true );
 		}
 		if ( is_array( $value ) ) {
+			$names = array( 'key', 'control', 'name', 'setting', 'field', 'option', 'type' );
 			$named = '';
-			foreach ( array( 'key', 'control', 'name', 'setting', 'field', 'option' ) as $one ) {
+			foreach ( $names as $one ) {
 				$named = '' === $named && is_string( $value[ $one ] ?? null ) && false !== stripos( $value[ $one ], 'webhook' ) ? $value[ $one ] : $named;
 			}
+			// «Curso de webhooks» es un título, no el nombre de un ajuste: sus enlaces no son secretos.
+			$title = '' !== $named && ! preg_match( '/^[\w$.-]+$/', trim( $named ) );
 			foreach ( $depth < 32 ? $value : array() as $k => $one ) {
 				$own         = is_string( $k ) && false !== stripos( $k, 'webhook' );
-				$value[ $k ] = self::without_webhooks( $one, $with, $own ? $k : ( '' !== $named && ! in_array( $k, array( 'key', 'control', 'name', 'setting', 'field', 'option' ), true ) ? $named : $key ), $depth + 1 );
+				$value[ $k ] = self::without_webhooks( $one, $with, $own ? $k : ( '' !== $named && ( $title ? 'value' === $k : ! in_array( $k, $names, true ) ) ? $named : $key ), $depth + 1 );
 			}
 			return $value;
 		}
 		if ( ! is_string( $value ) || '' === $value ) {
 			return $value;
 		}
-		$says = false !== stripos( self::unescaped( $value ), 'webhook' ) || false !== stripos( (string) $key, 'webhook' );
-		$data = $says && preg_match( '/^\s*[\[{]/', $value );
-		if ( $data && is_array( json_decode( $value, true ) ) ) {
-			$found = array();
-			self::without_webhooks( json_decode( $value, true ), function ( $url ) use ( &$found ) { $found[ $url ] = ''; return ''; }, $key, $depth + 1 );
-			foreach ( $found as $url => $none ) {
-				$found[ $url ] = (string) call_user_func( $with, (string) $url, self::webhook_host( 'webhook', (string) $url ), true );
-			}
-			$hidden = $found || ! self::reads_whole( $value ) ? self::replace_in_json( $value, $found ) : $value;
-			return null === $hidden && ( $found || self::may_hide( $value, true ) ) ? call_user_func( $with, $value, '…' ) : ( $hidden ?? $value ); // No se pudo seguro: se tapa el texto entero.
-		}
-		if ( $says ) {
-			// Los datos que van en un `<script>`, uno por uno; si en lo demás puede haber otra, el texto entero.
-			$rest = '';
-			$at   = 0;
-			$out  = '';
-			preg_match_all( '#<script\b(?:[^>"\']|"[^"]*"|\'[^\']*\')*>(.*?)</script\s*>#is', $value, $m, PREG_OFFSET_CAPTURE );
-			foreach ( $m[1] as list( $inside, $from ) ) {
-				if ( ! preg_match( '/^\s*[\[{]/', $inside ) || ! is_array( json_decode( $inside, true ) ) ) {
-					continue;
-				}
-				$new = self::without_webhooks( $inside, function ( $url, $host, $in = false ) use ( $with, &$whole ) { $whole = $whole || ! $in; return call_user_func( $with, $url, $host, true ); }, '', $depth + 1 );
-				if ( ! empty( $whole ) ) {
-					return call_user_func( $with, $value, '…' );
-				}
-				$rest .= substr( $value, $at, $from - $at );
-				$out  .= substr( $value, $at, $from - $at ) . $new;
-				$at    = $from + strlen( $inside );
-			}
-			if ( self::may_hide( $rest . substr( $value, $at ), $data ) ) {
-				return call_user_func( $with, $value, '…' );
-			}
-			if ( $at ) {
-				return $out . substr( $value, $at );
+		$data = Digitalisimo_AI_Webhook_Text::is_data( $value );
+		if ( ! $data ) {
+			// El nombre exacto de un webhook, con cualquier dirección; uno parecido (`webhook_label`), sólo si es una dirección completa.
+			$host = self::is_webhook( $key ) || ( false !== stripos( (string) $key, 'webhook' ) && preg_match( '#^\s*(?:(?:[a-z][a-z0-9+.-]*:)?[/\\\\]{2}|[a-z0-9.-]+\.[a-z]{2,}(?::\d+)?/\S+\s*$)#i', $value ) ) ? self::webhook_host( 'webhook', $value ) : '';
+			if ( '' !== $host ) {
+				return call_user_func( $with, $value, $host );
 			}
 		}
-		// El nombre exacto de un webhook, con cualquier dirección; uno parecido (`webhook_label`), sólo si es una dirección completa.
-		$host = self::is_webhook( $key ) || ( false !== stripos( (string) $key, 'webhook' ) && preg_match( '#^\s*(?:(?:[a-z][a-z0-9+.-]*:)?[/\\\\]{2}|[a-z0-9.-]+\.[a-z]{2,}(?::\d+)?/\S+\s*$)#i', $value ) ) ? self::webhook_host( 'webhook', $value ) : '';
-		return '' !== $host ? call_user_func( $with, $value, $host ) : $value;
-	}
-
-	/** Un texto sin las formas de esconder una letra en un JSON o en un atributo: `\u0068`, `\/`, `\"`, `&quot;`. */
-	private static function unescaped( $text ) {
-		if ( false !== strpos( $text, '\\' ) ) {
-			$text = (string) preg_replace_callback( '/\\\\+u00([2-7][0-9a-f])/i', function ( $m ) { return chr( hexdec( $m[1] ) ); }, $text );
-			$text = (string) preg_replace( '#\\\\+(["\'/])#', '$1', $text );
+		if ( false === stripos( (string) $key, 'webhook' ) && ! Digitalisimo_AI_Webhook_Text::mentions( $value ) ) {
+			return $value;
 		}
-		return false !== strpos( $text, '&' ) ? html_entity_decode( $text, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) : $text;
-	}
-
-	/** ¿Ese texto, que no se puede leer como datos, puede llevar la dirección de un webhook? Su nombre puesto como dato y una dirección. */
-	private static function may_hide( $text, $data = false ) {
-		$text = self::unescaped( $text );
-		return ( $data || preg_match( '#webhook[\w$.-]*(?:["\']\s*[:=]\s*(?:["\'`\[{]|(?:[a-z]+:)?//)|\s*[:=]\s*["\'`\[{]|\s*=\s*(?:[a-z]+:)?//)|[\[{(,:=]\s*["\'][\w$.-]*webhook[\w$.-]*["\']\s*[,}\])]#i', $text ) )
-			&& preg_match( '#//[^\s"\'<>/]|[a-z0-9-]\.[a-z]{2,}(?::\d+)?/[^\s"\'<>]#i', $text );
-	}
-
-	/** Los textos de un JSON, con sus comillas. */
-	const QUOTED = '/"(?:[^"\\\\]++|\\\\.)*+"/s';
-
-	/** ¿Al leer ese JSON se ve todo? Con una clave repetida sólo se ve la última, y la otra se quedaría a la vista. */
-	private static function reads_whole( $json ) {
-		return preg_match_all( self::QUOTED, $json ) === preg_match_all( self::QUOTED, (string) wp_json_encode( json_decode( $json ) ) );
-	}
-
-	/**
-	 * Un JSON escrito como texto con esos textos cambiados donde estén, uno por uno: la misma dirección dos veces, una que empieza
-	 * igual que otra o escrita con otros escapes. Lo demás queda byte por byte. null si no se puede asegurar que no quede ninguna.
-	 */
-	private static function replace_in_json( $json, array $swap ) {
-		if ( ! self::reads_whole( $json ) ) {
-			return null;
+		$known = array();
+		$read  = $data ? json_decode( $value, true ) : null;
+		if ( is_array( $read ) ) {
+			self::without_webhooks( $read, function ( $url ) use ( &$known ) { $known[] = (string) $url; return ''; }, $key, $depth + 1 );
+			$known = array_values( array_filter( array_unique( $known ), function ( $url ) { return Digitalisimo_AI_Webhook_Text::is_address( $url, true ); } ) );
 		}
-		// Dentro de otro texto, sólo lo que es largo: un dato corto sale en cualquier parte.
-		$long = array_filter( $swap, function ( $one ) { return strlen( (string) $one ) > 8; }, ARRAY_FILTER_USE_KEY );
-		return preg_replace_callback( self::QUOTED, function ( $m ) use ( $swap, $long ) {
-			$was = json_decode( $m[0] );
-			if ( ! is_string( $was ) ) {
-				return $m[0];
-			}
-			$now = $swap[ $was ] ?? null;
-			if ( null === $now && preg_match( '/^\s*[\[{]/', $was ) && is_array( json_decode( $was, true ) ) ) {
-				$now = self::replace_in_json( $was, $swap ) ?? '';
-			}
-			$now = null === $now ? ( $long ? strtr( $was, $long ) : $was ) : $now;
-			return $now === $was ? $m[0] : wp_json_encode( $now, ( false === strpos( $m[0], '\\/' ) ? JSON_UNESCAPED_SLASHES : 0 ) | ( preg_match( '/\\\\u[0-9a-f]{4}/i', $m[0] ) ? 0 : JSON_UNESCAPED_UNICODE ) );
-		}, $json );
+		$new = Digitalisimo_AI_Webhook_Text::swap( $value, $with, $key, $known );
+		return null === $new ? call_user_func( $with, $value, '…' ) : $new;
 	}
 
 	/**

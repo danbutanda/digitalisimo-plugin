@@ -2508,7 +2508,7 @@ final class Digitalisimo_AI_Assistant_Tools {
 		return $value;
 	}
 
-	/** Lo arriesgado de un texto se dice aunque el texto salga tapado por llevar la dirección de un webhook. */
+	/** Lo arriesgado de un texto se dice aunque salga con la dirección de un webhook tapada. */
 	private static function inspect_covered( $whole, $shown, array &$st ) {
 		if ( is_array( $whole ) ) {
 			foreach ( $whole as $key => $one ) {
@@ -2520,7 +2520,8 @@ final class Digitalisimo_AI_Assistant_Tools {
 			$st['hosts'] += $more['hosts'];
 			$st['html']   = $st['html'] || $more['html'];
 			$st['code']   = $st['code'] || $more['code'];
-			if ( self::webhook_words( '', '…' ) === $shown ) {
+			// Una dirección suelta ya se dice como tal; aquí, la que va dentro de un texto.
+			if ( is_string( $shown ) && false !== strpos( $shown, self::MASK ) && preg_match( '/[\s"\'<{]/', $whole ) ) {
 				$st['hidden']++;
 			}
 		}

@@ -2864,12 +2864,12 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			if ( is_array( $settings[ $key ] ) || ( is_string( $settings[ $key ] ) && self::GONE !== $settings[ $key ] ) ) {
 				// La de un webhook que va con su tipo (el editor nuevo), como pareja {key, value} o dentro de un texto con datos o con código.
 				$text             = is_string( $settings[ $key ] ) ? self::WHOLE . self::quoted_label( (string) $key, $control ) : '«webhook»';
-				$settings[ $key ] = Digitalisimo_AI_Widget_Schema::without_webhooks( $settings[ $key ], function ( $url, $host, $inside = false ) use ( &$names, $text ) {
+				$settings[ $key ] = Digitalisimo_AI_Widget_Schema::without_webhooks( $settings[ $key ], function ( $url, $host, $inside = false, $raw = '' ) use ( &$names, $text ) {
 					if ( 0 === strpos( $url, self::GONE ) ) {
 						return $url;
 					}
 					$names[] = '…' === $host && ! $inside ? $text : '«webhook»';
-					return self::GONE . ( $inside ? self::tag_of( $url ) : '' );
+					return self::GONE . ( $inside ? self::tag_of( $url, $raw ) : '' );
 				}, (string) $key );
 			}
 		}
@@ -2877,7 +2877,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		return $settings;
 	}
 
-	/** Un texto que no se copia entero, por llevar la dirección de un webhook donde no se lee con seguridad: así va en `hidden`. */
+	/** Un texto que no se copia, porque no se pudo separar de él la dirección de un webhook (casi nunca pasa): así va en `hidden`. */
 	const WHOLE = 'el texto de ';
 
 	private static function quoted_label( $key, $control ) {
@@ -2907,9 +2907,12 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 	/** Lo que va en el registro en lugar de una clave viva. */
 	const GONE = '__digitalisimo_clave_no_copiada__';
 
-	/** Dentro de un JSON escrito como texto puede haber varias: con esto se sabe cuál es cuál, sin poder leerla. */
-	private static function tag_of( $url ) {
-		return '#' . substr( md5( $url ), 0, 8 );
+	/** La marca y su huella (tag_of()). */
+	const MARKED = '/__digitalisimo_clave_no_copiada__(#[0-9a-f]{8})?(~[0-9a-f]{8})?/';
+
+	/** Dentro de un texto puede haber varias: con esto se sabe cuál es cuál, sin poder leerla. Si va con escapes, también cómo. */
+	private static function tag_of( $url, $raw = '' ) {
+		return '#' . substr( md5( $url ), 0, 8 ) . ( '' !== $raw && $raw !== $url ? '~' . substr( md5( $raw ), 0, 8 ) : '' );
 	}
 
 	/** @var string[] Los datos de un JSON que with_secrets() dejó vacíos: su clave ya no está. */
@@ -2932,29 +2935,29 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			return $copy;
 		}
 		if ( is_string( $copy ) && self::GONE !== $copy && false !== strpos( $copy, self::GONE ) ) {
-			// Dentro de un JSON escrito como texto: cada una, si sigue ahí. La que ya no está queda vacía: otra en su lugar mandaría los
+			// Dentro de un texto: cada una, si sigue ahí, y escrita como estaba. La que ya no está queda vacía: otra en su lugar mandaría los
 			// datos de uno al servicio de otro.
 			$urls = array();
+			$raws = array();
 			foreach ( array( $key, 'webhook' ) as $name ) {
 				if ( ! $urls ) {
-					Digitalisimo_AI_Widget_Schema::without_webhooks( array( $name => $now ), function ( $url ) use ( &$urls, $name, $key ) {
+					Digitalisimo_AI_Widget_Schema::without_webhooks( array( $name => $now ), function ( $url, $host, $inside = false, $raw = '' ) use ( &$urls, &$raws, $name, $key ) {
 						// Sin saber cómo se llama el ajuste, sólo lo que es una dirección completa.
 						if ( $name === $key || false !== strpos( $url, '//' ) ) {
-							$urls[ self::tag_of( $url ) ] = $url;
+							$raw = '' !== $raw ? $raw : $url;
+							$raws[ self::tag_of( $url, $raw ) ] = $raw;
+							$urls[ self::tag_of( $url ) ]       = $urls[ self::tag_of( $url ) ] ?? $raw;
 						}
 						return '';
 					} );
 				}
 			}
-			$both = $copy . ( is_string( $now ) ? $now : '' );
-			$how  = ( false !== strpos( $both, '\\/' ) ? 0 : JSON_UNESCAPED_SLASHES ) | ( preg_match( '/\\\\u[0-9a-f]{4}/i', $both ) ? 0 : JSON_UNESCAPED_UNICODE );
-			$mark = '/' . preg_quote( self::GONE, '/' ) . '(#[0-9a-f]{8})?/';
-			if ( 1 === count( $urls ) && 1 === preg_match_all( $mark, $copy, $m ) && '' === ( $m[1][0] ?? '' ) ) {
+			if ( 1 === count( $urls ) && 1 === preg_match_all( self::MARKED, $copy, $m ) && '' === ( $m[1][0] ?? '' ) ) {
 				$urls[''] = reset( $urls ); // De antes de que cada una llevara su huella: si sólo hay una, es ésa.
 			}
 			self::$blank = array_merge( self::$blank, self::blanks( $copy, array_keys( $urls ) ) );
-			return (string) preg_replace_callback( $mark, function ( $m ) use ( $urls, $how ) {
-				return substr( (string) wp_json_encode( (string) ( $urls[ $m[1] ?? '' ] ?? '' ), $how ), 1, -1 );
+			return (string) preg_replace_callback( self::MARKED, function ( $m ) use ( $urls, $raws ) {
+				return (string) ( $raws[ ( $m[1] ?? '' ) . ( $m[2] ?? '' ) ] ?? $urls[ $m[1] ?? '' ] ?? '' );
 			}, $copy );
 		}
 		return self::GONE === $copy ? ( is_string( $now ) ? $now : '' ) : $copy;
@@ -2964,7 +2967,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 	private static function blanks( $text, array $tags ) {
 		$out  = array();
 		$gone = function ( $one ) use ( $tags ) {
-			preg_match_all( '/' . preg_quote( self::GONE, '/' ) . '(#[0-9a-f]{8})?/', $one, $m );
+			preg_match_all( self::MARKED, $one, $m );
 			return (bool) array_diff( $m[1], $tags );
 		};
 		$walk = function ( $value, array $path ) use ( &$walk, &$out, $gone ) {
@@ -3487,7 +3490,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 				$secret = implode( ' ', array_filter( array(
 					self::$blank ? 'La dirección que tenía antes ' . self::join( array_unique( self::$blank ) ) . ' no se guardó para deshacer y ya no está en la página: ese dato queda vacío y hay que volver a escribirlo.' : '',
 					$other ? 'Lo que tenía antes en ' . self::join( $other ) . ' (la clave de un servicio) no se guardó para deshacer: queda lo que tiene ahora.' : '',
-					$texts ? 'No se guardó para deshacer ' . self::join( $texts ) . ', porque llevaba la dirección secreta de un webhook: queda el que tiene ahora.' : '',
+					$texts ? 'No se guardó para deshacer ' . self::join( $texts ) . ', porque llevaba la dirección secreta de un webhook y no se pudo separar: queda el que tiene ahora.' : '',
 				) ) );
 			}
 		} else {
@@ -3742,6 +3745,11 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			$card['final'] = 'Esto ' . self::join( array_values( array_intersect_key( $says, array_flip( $kinds ) ) ) ) . '. Confírmalo sólo si lo pediste tú y sabes de dónde viene.';
 			$ack           = 'Sí, lo pedí yo y quiero que quede así.';
 		}
+		if ( '' === $ack && self::keys_and_texts( $secret )[1] ) {
+			// Lo que no se puede deshacer del todo se pregunta antes: la casilla o, por el MCP, el segundo paso.
+			$card['final'] = 'Si después lo deshaces, ' . self::join( self::keys_and_texts( $secret )[1] ) . ' no regresa. Cópialo antes si lo vas a necesitar.';
+			$ack           = 'Sí, sé que ese texto no se puede recuperar.';
+		}
 		if ( '' !== $ack ) {
 			$card['ack']       = true;
 			$card['ack_label'] = $ack;
@@ -3806,7 +3814,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			$out[] = 'remove' === $action ? 'lleva puesta la clave de un servicio (' . self::join( $keys ) . '). Esa clave no se copia: si después lo deshaces, la pieza vuelve sin ella y hay que escribirla otra vez.' : 'la clave de hoy en ' . self::join( $keys ) . ' no se copia: si después lo deshaces, no regresa.';
 		}
 		if ( $texts ) {
-			$out[] = ( $keys ? 'Tampoco se copia ' : 'no se copia ' ) . self::join( $texts ) . ' que hay hoy, porque lleva la dirección secreta de un webhook: si después lo deshaces, ' . ( 'remove' === $action ? 'la pieza vuelve sin él y hay que escribirlo otra vez.' : 'no regresa.' );
+			$out[] = ( $keys ? 'Tampoco se copia ' : 'no se copia ' ) . self::join( $texts ) . ' que hay hoy, porque lleva la dirección secreta de un webhook y no se pudo separar: si después lo deshaces, ' . ( 'remove' === $action ? 'la pieza vuelve sin él y hay que escribirlo otra vez.' : 'no regresa.' );
 		}
 		return implode( ' ', $out );
 	}
