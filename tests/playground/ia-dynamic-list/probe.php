@@ -1,7 +1,7 @@
 <?php
 /**
  * Sonda del ensayo de la sección que se actualiza sola (mu-plugin que instala ia-dynamic-list/setup.php). Sólo responde
- * con el token del ensayo (`/digi-probe/token.txt`): `POST /?digi_dl=1` con un JSON `{token, do, …}` corre un paso como
+ * con el token del ensayo (`/digi-probe/token.txt`): `POST /?rest_route=/digi-dl/v1/paso` con un JSON `{token, do, …}` corre un paso como
  * la administradora del sitio y contesta JSON. Además:
  * - el sitio no se actualiza solo (ni núcleo, ni plugins, ni temas);
  * - el modelo del Asistente va SIMULADO (`digitalisimo_ai_assistant_pre_model`) y toda petición a un proveedor de IA se
@@ -171,17 +171,7 @@ function digi_dl_serve() {
 	exit;
 }
 
-add_action(
-	'wp_loaded',
-	function () {
-		if ( ! empty( $_GET['digi_dl'] ) ) {
-			digi_dl_serve();
-		}
-	},
-	20
-);
-
-// El mismo paso por la REST, como llegan el chat y el MCP de verdad: el constructor carga ahí los controles enteros; por una
+// Por la REST, como llegan el chat y el MCP de verdad: el constructor carga ahí los controles enteros; por una
 // dirección del frente los carga recortados, y lo que revienta al guardar no se ve.
 add_action(
 	'rest_api_init',

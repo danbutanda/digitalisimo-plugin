@@ -1,5 +1,5 @@
 // Ensayo de punta a punta de la sección que se actualiza sola (`digitalisimo-ia/dynamic-list`, IA Tools) contra el
-// Playground que levantó ia-dynamic-list.sh: la sonda (`POST /?digi_dl=1`) corre cada paso como la administradora, el
+// Playground que levantó ia-dynamic-list.sh: la sonda (`POST /?rest_route=/digi-dl/v1/paso`) corre cada paso como la administradora, el
 // modelo del Asistente va simulado y las páginas públicas se piden sin sesión, como un visitante.
 //   A  chat simulado → tarjeta → «sí» → sin publicar → publicar → el HTML público muestra las N últimas de la categoría
 //   B  una entrada nueva aparece sola, sin tocar la página
@@ -80,15 +80,13 @@ async function login(at = base) {
   cookie = (r.headers['set-cookie'] || []).map((c) => c.split(';')[0]).filter((c) => /^wordpress_/.test(c)).join('; ');
   return /wordpress_logged_in/.test(cookie);
 }
-// Un paso de la sonda (en una red, en el sitio de `at`).
-const step = async (what, more = {}, at = base, how = process.env.PASO === 'rest' ? 'rest_route=%2Fdigi-dl%2Fv1%2Fpaso' : 'digi_dl=1') => {
-  const r = await request('POST', `${at}/?${how}`, { headers: cookie ? { Cookie: cookie } : {}, body: { token, do: what, ...more } });
+// Un paso de la sonda (en una red, en el sitio de `at`), por la REST, como llegan el chat y el MCP de verdad.
+const step = async (what, more = {}, at = base) => {
+  const r = await request('POST', `${at}/?rest_route=%2Fdigi-dl%2Fv1%2Fpaso`, { headers: cookie ? { Cookie: cookie } : {}, body: { token, do: what, ...more } });
   if (!r.json) throw new Error(`La sonda no contestó JSON en «${what}»: ${r.status} ${r.text.slice(0, 400)}`);
   if (r.json.fatal) throw new Error(`Error fatal en «${what}»: ${r.json.fatal}`);
   return r.json;
 };
-// El mismo paso por la REST, como llegan el chat y el MCP de verdad.
-const rest = (what, more = {}) => step(what, more, base, 'rest_route=%2Fdigi-dl%2Fv1%2Fpaso');
 const tool = (input) => step('tool', { input });
 const publish = (id) => step('ability', { name: 'elementor/publish-document', input: { post_id: id } });
 // La página como la ve un visitante (sin sesión).
@@ -417,10 +415,10 @@ try {
     start('S · Sin permiso de HTML libre: se guarda, se publica y sale con sus estilos');
     // Por el chat, con su tarjeta y su «sí».
     const hers = async (name, input) => {
-      const ask = await rest('chat', { as: 'sin_html', message: 'hazlo', calls: [{ name, input }] });
+      const ask = await step('chat', { as: 'sin_html', message: 'hazlo', calls: [{ name, input }] });
       const act = ((ask.events || []).find((e) => e.type === 'confirm') || {}).action;
       if (!act) return { error: 'sin tarjeta', ask: ask.results.length ? ask.results : ask.events };
-      const yes = await rest('chat', { as: 'sin_html', kind: 'confirm', conversation: (ask.events.find((e) => e.id) || {}).id, action: act.id });
+      const yes = await step('chat', { as: 'sin_html', kind: 'confirm', conversation: (ask.events.find((e) => e.id) || {}).id, action: act.id });
       const last = yes.results[yes.results.length - 1] || {};
       return last.estado === 'ok' ? last.datos || {} : { error: last };
     };
