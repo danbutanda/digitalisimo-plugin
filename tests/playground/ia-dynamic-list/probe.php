@@ -143,38 +143,51 @@ add_filter(
 	3
 );
 
+/** Un paso del ensayo, con la persona que se pide. */
+function digi_dl_serve() {
+	$body = json_decode( (string) file_get_contents( 'php://input' ), true );
+	$body = is_array( $body ) ? $body : array();
+	if ( '' === digi_dl_token() || ! hash_equals( digi_dl_token(), (string) ( $body['token'] ?? '' ) ) ) {
+		status_header( 403 );
+		exit;
+	}
+	@set_time_limit( 0 );
+	ignore_user_abort( true );
+	if ( ! empty( $body['blog'] ) && is_multisite() ) {
+		switch_to_blog( (int) $body['blog'] );
+	}
+	$as    = (string) ( $body['as'] ?? 'admin' );
+	$admin = get_user_by( 'login', $as );
+	wp_set_current_user( $admin ? (int) $admin->ID : 0 );
+	try {
+		$out = digi_dl_step( (string) ( $body['do'] ?? '' ), $body );
+	} catch ( Throwable $e ) {
+		$out = array( 'fatal' => $e->getMessage() . ' @ ' . basename( $e->getFile() ) . ':' . $e->getLine() );
+		file_put_contents( DIGI_DL_DIR . '/fatal.log', $out['fatal'] . "\n", FILE_APPEND );
+	}
+	nocache_headers();
+	header( 'Content-Type: application/json; charset=utf-8' );
+	echo wp_json_encode( $out, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
+	exit;
+}
+
 add_action(
 	'wp_loaded',
 	function () {
-		if ( empty( $_GET['digi_dl'] ) ) {
-			return;
+		if ( ! empty( $_GET['digi_dl'] ) ) {
+			digi_dl_serve();
 		}
-		$body = json_decode( (string) file_get_contents( 'php://input' ), true );
-		$body = is_array( $body ) ? $body : array();
-		if ( '' === digi_dl_token() || ! hash_equals( digi_dl_token(), (string) ( $body['token'] ?? '' ) ) ) {
-			status_header( 403 );
-			exit;
-		}
-		@set_time_limit( 0 );
-		ignore_user_abort( true );
-		if ( ! empty( $body['blog'] ) && is_multisite() ) {
-			switch_to_blog( (int) $body['blog'] );
-		}
-		$as    = (string) ( $body['as'] ?? 'admin' );
-		$admin = get_user_by( 'login', $as );
-		wp_set_current_user( $admin ? (int) $admin->ID : 0 );
-		try {
-			$out = digi_dl_step( (string) ( $body['do'] ?? '' ), $body );
-		} catch ( Throwable $e ) {
-			$out = array( 'fatal' => $e->getMessage() . ' @ ' . basename( $e->getFile() ) . ':' . $e->getLine() );
-			file_put_contents( DIGI_DL_DIR . '/fatal.log', $out['fatal'] . "\n", FILE_APPEND );
-		}
-		nocache_headers();
-		header( 'Content-Type: application/json; charset=utf-8' );
-		echo wp_json_encode( $out, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
-		exit;
 	},
 	20
+);
+
+// El mismo paso por la REST, como llegan el chat y el MCP de verdad: el constructor carga ahí los controles enteros; por una
+// dirección del frente los carga recortados, y lo que revienta al guardar no se ve.
+add_action(
+	'rest_api_init',
+	function () {
+		register_rest_route( 'digi-dl/v1', '/paso', array( 'methods' => 'POST', 'permission_callback' => '__return_true', 'callback' => 'digi_dl_serve' ) );
+	}
 );
 
 /** Un error como dato. */
@@ -259,9 +272,9 @@ function digi_dl_step( $do, array $body ) {
 		case 'nested':
 			return digi_dl_nested();
 		case 'sin_html':
-			// Una editora sin permiso de HTML libre (`as` => `sin_html`), y una página publicada o en borrador con su CSS ya hecho.
+			// Quien administra el sitio sin permiso de HTML libre (`as` => `sin_html`), y una página publicada o en borrador con su CSS ya hecho.
 			if ( ! get_user_by( 'login', 'sin_html' ) ) {
-				wp_insert_user( array( 'user_login' => 'sin_html', 'user_pass' => wp_generate_password(), 'role' => 'editor', 'display_name' => 'Sin HTML' ) );
+				wp_insert_user( array( 'user_login' => 'sin_html', 'user_pass' => wp_generate_password(), 'role' => 'administrator', 'display_name' => 'Sin HTML' ) );
 			}
 			$id = (int) digi_dl_manual( (string) $body['site'], (array) $body['cats'] )['id'];
 			wp_update_post( array( 'ID' => $id, 'post_status' => (string) $body['estado'] ) );

@@ -924,6 +924,7 @@ check( ! preg_match( '/digitalisimo-ia|settings|[{}_]/', $R::SHUT . $R::UNSURE_A
 $aut = $auto( $low2, 1, $dark );
 $GLOBALS['meta'][ $aut ]['_elementor_data'] = json_encode( array( $h( 'Promo' ), $sp( 900 ) ) );
 check( $has( $msg( $pub( array( 'post_id' => $low2 ) ) ), 'settings {"close_button": "yes"}' ), 'T38: y al modelo se le dice con qué se arregla' );
+check( false !== strpos( mb_substr( $msg( $pub( array( 'post_id' => $low2 ) ) ), 0, 390 ), 'settings {"close_button": "yes"}' ), 'T38: y eso cabe en lo que el chat le pasa (recorta a 400 letras)' );
 $c = $card_of( array( 'action' => 'insert', 'template_id' => $make( 'section', 'Muy alta', array( $ed( str_repeat( 'Mucho texto. ', 250 ) ) ), 'publish' ), 'post_id' => $low2, 'place' => array( 'at' => 'end' ) ) );
 check( $has( $c['text'], 'así no se podrá publicar' ) && ! preg_match( '/digitalisimo-ia|[{}]/', $c['text'] ), 'T38: la tarjeta de insertar, en llano: ' . $c['text'] );
 

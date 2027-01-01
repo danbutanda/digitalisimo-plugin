@@ -468,6 +468,12 @@ final class Digitalisimo_AI_Popup_Rules {
 	/** Cómo se arregla, sólo para lo que lee el modelo: en la tarjeta de la persona no dice nada. */
 	const HOW = ' (Su botón: digitalisimo-ia/site-templates, settings {"close_button": "yes"}.)';
 
+	/** Ese motivo como lo lee el modelo: el arreglo va antes que el resto, porque el chat recorta los errores largos. */
+	public static function told( $why ) {
+		$at = strpos( $why, ' Sin eso sólo' );
+		return false === $at ? $why . self::HOW : substr( $why, 0, $at ) . self::HOW . substr( $why, $at );
+	}
+
 	/** ¿Esa pieza la cierra? Un enlace o botón con la acción de cerrar, o un formulario que la cierra al enviarse. */
 	private static function closes( array $el ) {
 		$set = is_array( $el['settings'] ?? null ) ? $el['settings'] : array();

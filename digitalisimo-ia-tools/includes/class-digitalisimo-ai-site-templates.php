@@ -1084,7 +1084,7 @@ final class Digitalisimo_AI_Site_Templates extends Digitalisimo_AI_Content_Tool 
 		$trap     = $popup ? self::trapped( $post, $plan, $a, $b ) : ( $a['on'] !== $b['on'] ? Digitalisimo_AI_Popup_Rules::traps( $post->ID, array( 'on' => $b['on'] ) ) : '' );
 		if ( '' !== $trap && ! $popup ) {
 			if ( $strict ) {
-				return self::error( 'no_way_out', 'Con esto ' . $trap . ' No cambié nada.' . Digitalisimo_AI_Popup_Rules::HOW, 409 );
+				return self::error( 'no_way_out', 'Con esto ' . Digitalisimo_AI_Popup_Rules::told( $trap ) . ' No cambié nada.', 409 );
 			}
 			$plan['text'] .= ' Ojo: con esto ' . $trap;
 			$plan['ack']   = 'Sí, sé que esa ventana no se podrá cerrar.';

@@ -81,12 +81,14 @@ async function login(at = base) {
   return /wordpress_logged_in/.test(cookie);
 }
 // Un paso de la sonda (en una red, en el sitio de `at`).
-const step = async (what, more = {}, at = base) => {
-  const r = await request('POST', `${at}/?digi_dl=1`, { headers: cookie ? { Cookie: cookie } : {}, body: { token, do: what, ...more } });
+const step = async (what, more = {}, at = base, how = process.env.PASO === 'rest' ? 'rest_route=%2Fdigi-dl%2Fv1%2Fpaso' : 'digi_dl=1') => {
+  const r = await request('POST', `${at}/?${how}`, { headers: cookie ? { Cookie: cookie } : {}, body: { token, do: what, ...more } });
   if (!r.json) throw new Error(`La sonda no contestó JSON en «${what}»: ${r.status} ${r.text.slice(0, 400)}`);
   if (r.json.fatal) throw new Error(`Error fatal en «${what}»: ${r.json.fatal}`);
   return r.json;
 };
+// El mismo paso por la REST, como llegan el chat y el MCP de verdad.
+const rest = (what, more = {}) => step(what, more, base, 'rest_route=%2Fdigi-dl%2Fv1%2Fpaso');
 const tool = (input) => step('tool', { input });
 const publish = (id) => step('ability', { name: 'elementor/publish-document', input: { post_id: id } });
 // La página como la ve un visitante (sin sesión).
@@ -413,14 +415,22 @@ try {
   /* ------------------------------------------------------------------ S: una persona sin HTML libre, de la petición a lo que ve el visitante */
   if (!big) {
     start('S · Sin permiso de HTML libre: se guarda, se publica y sale con sus estilos');
-    const hers = (name, input) => step('ability', { name, input, as: 'sin_html' });
+    // Por el chat, con su tarjeta y su «sí».
+    const hers = async (name, input) => {
+      const ask = await rest('chat', { as: 'sin_html', message: 'hazlo', calls: [{ name, input }] });
+      const act = ((ask.events || []).find((e) => e.type === 'confirm') || {}).action;
+      if (!act) return { error: 'sin tarjeta', ask: ask.results.length ? ask.results : ask.events };
+      const yes = await rest('chat', { as: 'sin_html', kind: 'confirm', conversation: (ask.events.find((e) => e.id) || {}).id, action: act.id });
+      const last = yes.results[yes.results.length - 1] || {};
+      return last.estado === 'ok' ? last.datos || {} : { error: last };
+    };
     for (const estado of ['publish', 'draft']) {
       for (const [what, input, count] of [['agregar', { action: 'add', type: 'post', term: CAT, count: 3 }, 1], ['convertir', { action: 'convert' }, 2]]) {
         const page = await step('sin_html', { site: kind, cats: [CAT, CAT2], estado });
         if (estado === 'publish') await visit(page.id);
         await new Promise((done) => setTimeout(done, 1200));
-        const did = await hers('digitalisimo-ia/dynamic-list', { ...input, post_id: page.id });
-        const live = await hers('elementor/publish-document', { post_id: page.id });
+        const did = await hers('digitalisimo-ia-dynamic-list', { ...input, post_id: page.id });
+        const live = await hers('digitalisimo-publish-document', { post_id: page.id });
         const html = await visit(page.id);
         const seen = sections(html);
         const ids = seen.map((x) => (x.html.match(/\belementor-element-([0-9a-z]+)\b/) || [])[1]);

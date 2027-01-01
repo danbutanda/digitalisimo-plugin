@@ -350,7 +350,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 	}
 
 	private static function trap_words( $trap ) {
-		return '' !== $trap ? 'Así ' . $trap . ' No cambié nada en el sitio.' . Digitalisimo_AI_Popup_Rules::HOW : '';
+		return '' !== $trap ? 'Así ' . Digitalisimo_AI_Popup_Rules::told( $trap ) . ' No cambié nada en el sitio.' : '';
 	}
 
 	/** El diseño como está escrito en la base, sin pasar por el constructor. */

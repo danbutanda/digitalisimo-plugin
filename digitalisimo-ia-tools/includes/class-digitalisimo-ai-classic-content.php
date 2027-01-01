@@ -1239,7 +1239,7 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 		// Aquí se escribe a la vista: en una ventana encendida, un texto largo puede dejarla alta y sin cómo cerrarla.
 		$trap = Digitalisimo_AI_Popup_Rules::traps( (int) $post_id, array( 'tree' => $check ) );
 		if ( '' !== $trap ) {
-			return self::error( 'no_way_out', 'Así ' . $trap . ' No cambié nada.' . Digitalisimo_AI_Popup_Rules::HOW, 409 );
+			return self::error( 'no_way_out', 'Así ' . Digitalisimo_AI_Popup_Rules::told( $trap ) . ' No cambié nada.', 409 );
 		}
 		$post  = get_post( (int) $post_id );
 		$saved = function_exists( 'sanitize_meta' ) ? sanitize_meta( self::DATA, $new, 'post', (string) ( $post->post_type ?? '' ) ) : $new;

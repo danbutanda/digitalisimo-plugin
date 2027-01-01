@@ -426,7 +426,7 @@ final class Digitalisimo_AI_Builder_Design extends Digitalisimo_AI_Builder_Tool 
 	/** Esos ajustes se ven enseguida: por qué dejarían una ventana encendida sin cómo cerrarla, o null. */
 	private static function trapped( $id, array $target ) {
 		$trap = Digitalisimo_AI_Popup_Rules::traps( $id, array( 'settings' => $target ) );
-		return '' !== $trap ? self::error( 'no_way_out', 'Así ' . $trap . ' No cambié nada.' . Digitalisimo_AI_Popup_Rules::HOW, 409 ) : null;
+		return '' !== $trap ? self::error( 'no_way_out', 'Así ' . Digitalisimo_AI_Popup_Rules::told( $trap ) . ' No cambié nada.', 409 ) : null;
 	}
 
 	/** ¿Alguien dejó cambios sin publicar en los ajustes generales, en el editor? Su nombre, o ''. */
