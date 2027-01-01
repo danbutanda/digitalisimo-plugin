@@ -263,13 +263,15 @@ final class Digitalisimo_AI_Popup_Rules {
 	}
 
 	/**
-	 * ¿Cómo se quita esa ventana quien la ve, en computadora y en celular? '' si no hay forma: taparía el sitio. La tecla Esc
-	 * no cuenta: en un celular no hay.
+	 * ¿Cómo se quita esa ventana quien la ve, en cada tamaño de pantalla donde sale? '' si en alguno no hay forma: taparía el
+	 * sitio. La tecla Esc no cuenta: en un celular no hay. «quizá»: sólo tocando fuera, y no se puede saber si en la pantalla
+	 * queda un lugar libre (doubt()).
 	 *
 	 * @param array $settings Los ajustes de la ventana.
 	 * @param array $tree     Sus piezas.
+	 * @param mixed $saved    Sus reglas guardadas (META): en qué dispositivos sale. Sin ellas, en todos.
 	 */
-	public static function way_out( array $settings, array $tree ) {
+	public static function way_out( array $settings, array $tree, $saved = null ) {
 		// Un botón que sale (o un cierre que llega) después de mucho rato es como si no estuviera.
 		$soon = function ( $key ) use ( $settings ) { return is_numeric( $settings[ $key ] ?? 0 ) && (float) ( $settings[ $key ] ?? 0 ) <= self::MAX_WAIT; };
 		if ( 'yes' === (string) ( $settings['close_button'] ?? 'yes' ) && ( empty( $settings['close_button_delay'] ) || $soon( 'close_button_delay' ) ) ) {
@@ -278,16 +280,65 @@ final class Digitalisimo_AI_Popup_Rules {
 		if ( (float) ( $settings['close_automatically'] ?? 0 ) > 0 && $soon( 'close_automatically' ) ) {
 			return 'sola';
 		}
-		$pieces = self::pieces( $tree );
-		if ( self::closes( $pieces ) ) {
+		$on   = self::devices( $settings, $saved );
+		$left = array_values( array_diff( $on, self::closing( $tree, $on ) ) );
+		if ( ! $left ) {
 			return 'pieza';
 		}
-		if ( Digitalisimo_AI_Popup_Bar::fits( $settings, $tree ) ) {
+		if ( Digitalisimo_AI_Popup_Bar::fits( $settings, $tree, $left ) ) {
 			return 'barra';
 		}
-		$size = is_array( $settings['height'] ?? null ) ? $settings['height'] : array();
-		$full = 'fit_to_screen' === ( $settings['height_type'] ?? 'auto' ) || ( 'custom' === ( $settings['height_type'] ?? 'auto' ) && 'vh' === ( $size['unit'] ?? '' ) && (float) ( $size['size'] ?? 0 ) >= 95 );
-		return 'yes' === (string) ( $settings['overlay'] ?? 'yes' ) && 'yes' !== (string) ( $settings['prevent_close_on_background_click'] ?? '' ) && ! $full ? 'fuera' : '';
+		if ( 'yes' !== (string) ( $settings['overlay'] ?? 'yes' ) || 'yes' === (string) ( $settings['prevent_close_on_background_click'] ?? '' ) ) {
+			return '';
+		}
+		$way = 'fuera';
+		foreach ( $left as $screen ) {
+			$room = Digitalisimo_AI_Popup_Bar::room( $settings, $tree, $screen );
+			if ( 'no' === $room ) {
+				return '';
+			}
+			$way = '' === $room ? 'quizá' : $way;
+		}
+		return $way;
+	}
+
+	/** En qué tamaños de pantalla (las claves de Popup_Bar::SCREENS) sale: los de su regla; si además se abre con un clic en algo de la página, todos. */
+	private static function devices( array $settings, $saved ) {
+		$all  = array_keys( Digitalisimo_AI_Popup_Bar::SCREENS );
+		$data = is_array( $saved ) && is_array( $saved['timing'] ?? null ) ? $saved['timing'] : array();
+		$list = 'yes' === ( $data['devices'] ?? '' ) && is_array( $data['devices_devices'] ?? null ) ? $data['devices_devices'] : array();
+		$list = array_values( array_intersect( $all, array_map( function ( $one ) { return 'desktop' === $one ? '' : $one; }, $list ) ) );
+		return $list && '' === trim( (string) ( is_scalar( $settings['open_selector'] ?? '' ) ? $settings['open_selector'] ?? '' : '' ) ) ? $list : $all;
+	}
+
+	/**
+	 * En cuáles de esas pantallas se ve una pieza que la cierra. Una escondida en el celular (ella, o la caja o la plantilla que la
+	 * lleva) ahí no cuenta.
+	 *
+	 * @param string[] $on
+	 * @return string[]
+	 */
+	private static function closing( array $tree, array $on, $depth = 0 ) {
+		$out = array();
+		foreach ( $tree as $el ) {
+			if ( ! is_array( $el ) || $depth > 32 || array_values( $out ) === array_values( $on ) ) {
+				continue;
+			}
+			$here = array_values( array_filter( $on, function ( $screen ) use ( $el ) { return self::shown( $el, $screen ); } ) );
+			if ( ! $here ) {
+				continue;
+			}
+			$linked = self::linked( $el );
+			$found  = self::closes( $el ) ? $here : array_merge( self::closing( (array) ( $el['elements'] ?? array() ), $here, $depth + 1 ), $linked ? self::closing( $linked, $here, $depth + 8 ) : array() );
+			$out    = array_intersect( $on, array_merge( $out, $found ) );
+		}
+		return array_values( $out );
+	}
+
+	/** ¿Esa pieza se ve en ese tamaño de pantalla? Lo escondido en uno que el sitio no usa, sí se ve. */
+	public static function shown( array $el, $screen ) {
+		$name = '' === $screen ? 'desktop' : $screen;
+		return empty( $el['settings'][ 'hide_' . $name ] ) || ! Digitalisimo_AI_Widget_Schema::has_screen( $name );
 	}
 
 	/** @var array<int,array{on:bool,tree:array}> Plantillas como quedarían con el cambio que se está mirando (traps()). */
@@ -313,21 +364,6 @@ final class Digitalisimo_AI_Popup_Rules {
 		return is_array( $tree ) ? array_values( array_filter( $tree, 'is_array' ) ) : array();
 	}
 
-	/** Todas las piezas, también las de las plantillas y los widgets globales que lleve enlazados y se vean (encendidos). @return array[] */
-	private static function pieces( array $tree, $depth = 0 ) {
-		$out = array();
-		foreach ( $tree as $el ) {
-			if ( ! is_array( $el ) ) {
-				continue;
-			}
-			$out[] = $el;
-			$out   = array_merge( $out, self::pieces( (array) ( $el['elements'] ?? array() ), $depth ) );
-			$more  = $depth < 3 ? self::linked( $el ) : null;
-			$out   = $more ? array_merge( $out, self::pieces( $more, $depth + 1 ) ) : $out;
-		}
-		return $out;
-	}
-
 	/**
 	 * Por qué ese cambio dejaría una ventana ENCENDIDA (esa misma, o una que enlace esa plantilla) sin cómo cerrarla; '' si no.
 	 * Una que ya estaba así no se estorba: puede ser justo para arreglarla. Lo preguntan todos los que publican o escriben a la
@@ -336,57 +372,109 @@ final class Digitalisimo_AI_Popup_Rules {
 	 * @param array $next Lo que cambia: `tree`, `settings` y/o `on`; lo que no trae, como está.
 	 */
 	public static function traps( $id, array $next ) {
-		$id   = (int) $id;
-		$post = $id ? get_post( $id ) : null;
-		if ( ! $post || 'elementor_library' !== ( $post->post_type ?? '' ) ) {
-			return '';
-		}
-		$set  = function ( $one ) { $now = get_post_meta( (int) $one, '_elementor_page_settings', true ); return is_array( $now ) ? $now : array(); };
-		$was  = array( 'on' => 'publish' === $post->post_status, 'tree' => self::stored( $id ) );
-		$will = array( 'on' => (bool) ( $next['on'] ?? $was['on'] ), 'tree' => is_array( $next['tree'] ?? null ) ? $next['tree'] : $was['tree'] );
-		$name = function ( $title ) { return 'la ventana «' . self::clip( (string) $title ) . '»'; };
-		if ( 'popup' === (string) get_post_meta( $id, '_elementor_template_type', true ) ) {
-			if ( ! $will['on'] || '' !== self::way_out( is_array( $next['settings'] ?? null ) ? $next['settings'] : $set( $id ), $will['tree'] ) ) {
-				return '';
-			}
-			return $was['on'] && '' === self::way_out( $set( $id ), $was['tree'] ) ? '' : $name( $post->post_title ) . ' ' . self::SHUT;
-		}
-		if ( $was === $will || ! function_exists( 'get_posts' ) ) {
-			return '';
-		}
-		foreach ( (array) get_posts( array( 'post_type' => 'elementor_library', 'post_status' => 'publish', 'posts_per_page' => 200, 'no_found_rows' => true, 'suppress_filters' => true, 'meta_key' => '_elementor_template_type', 'meta_value' => 'popup' ) ) as $popup ) { // phpcs:ignore WordPress.DB.SlowDBQuery
-			if ( ! is_object( $popup ) || 'popup' !== (string) get_post_meta( (int) $popup->ID, '_elementor_template_type', true ) ) {
-				continue;
-			}
-			$tree = self::stored( $popup->ID );
-			$had  = self::way_out( $set( $popup->ID ), $tree );
-			self::$instead = array( $id => $will );
-			try {
-				$has = '' === $had ? '' : self::way_out( $set( $popup->ID ), $tree );
-			} finally {
-				self::$instead = array();
-			}
-			if ( '' !== $had && '' === $has ) {
-				return $name( $popup->post_title ) . ', que lleva esa plantilla, ' . self::SHUT;
+		foreach ( self::windows( $id, $next ) as $one ) {
+			if ( '' === $one['way'] && ! ( $one['was_on'] && '' === $one['had'] ) ) {
+				return $one['name'] . ' ' . self::SHUT;
 			}
 		}
 		return '';
 	}
 
-	const SHUT = 'quedaría encendida sin cómo cerrarla en un celular, y puede tapar el sitio: déjale su botón para cerrar (digitalisimo-ia/site-templates, settings {"close_button": "yes"}), o algo adentro que la cierre. Sin eso sólo se admite una barra de aviso baja, arriba o abajo: un texto corto y un botón, con la letra en px.';
-
-	/** ¿Alguna de esas piezas la cierra? Un enlace o botón con la acción de cerrar, o un formulario que la cierra al enviarse. */
-	private static function closes( array $pieces ) {
-		foreach ( $pieces as $el ) {
-			$set = is_array( $el['settings'] ?? null ) ? $el['settings'] : array();
-			if ( 'close' === ( $set['popup_action'] ?? '' ) && in_array( 'popup', (array) ( $set['submit_actions'] ?? array() ), true ) ) {
-				return true;
-			}
-			if ( preg_match( '/%22action%22%3A%22(?:close|toggle)%22|"action":"popup_close"|popup(?:%3A|:)close/', (string) wp_json_encode( $set ) ) ) {
-				return true;
+	/**
+	 * Lo que hay que preguntar antes de un cambio que se ve: la ventana encendida que sólo se cerraría tocando fuera, sin saber si en
+	 * un celular queda dónde. '' si se sabe, o si ya estaba así y no crece. Lleva casilla (ask()); por MCP, el segundo paso.
+	 */
+	public static function doubt( $id, array $next ) {
+		foreach ( self::windows( $id, $next ) as $one ) {
+			if ( 'quizá' === $one['way'] && ! ( $one['was_on'] && ( '' === $one['had'] || ( 'quizá' === $one['had'] && ! self::grew( $one['size'][0], $one['size'][1] ) ) ) ) ) {
+				return self::unsure( $one['name'] );
 			}
 		}
-		return false;
+		return '';
+	}
+
+	/** ¿Ocupa más, o lleva más cosas que no se saben medir? Unos renglones no cuentan. */
+	public static function grew( array $was, array $now ) {
+		return $now[0] > $was[0] + 40 || $now[1] > $was[1];
+	}
+
+	public static function unsure( $name ) {
+		return 'No pude saber cuánto ocupa ' . $name . ' en un celular. No tiene botón para cerrarla: sólo se quita tocando fuera, y si tapa toda la pantalla quien visite tu sitio no podría quitarla. Antes de decir que sí, ábrela en un celular, o ponle su botón para cerrar.';
+	}
+
+	const UNSURE_ACK = 'Sí, sé que hay que revisar que se pueda cerrar en un celular.';
+
+	/** Una tarjeta con esa pregunta y su casilla. */
+	public static function ask( array $card, $doubt ) {
+		if ( '' === (string) $doubt ) {
+			return $card;
+		}
+		$card['text'] = rtrim( (string) ( $card['text'] ?? '' ), ' .' ) . '. Ojo: ' . $doubt;
+		return empty( $card['ack'] ) ? array( 'ack' => true, 'ack_label' => self::UNSURE_ACK ) + $card : $card;
+	}
+
+	/**
+	 * Las ventanas que quedarían encendidas con ese cambio (esa misma, o las que enlazan esa plantilla), cómo se cerraban y cómo se
+	 * cerrarían.
+	 *
+	 * @return array[] `name`, `was_on`, `had`, `way` y `size` (Popup_Bar::weigh(), antes y después; sólo si hace falta).
+	 */
+	private static function windows( $id, array $next ) {
+		$id   = (int) $id;
+		$post = $id ? get_post( $id ) : null;
+		if ( ! $post || 'elementor_library' !== ( $post->post_type ?? '' ) ) {
+			return array();
+		}
+		$set  = function ( $one ) { $now = get_post_meta( (int) $one, '_elementor_page_settings', true ); return is_array( $now ) ? $now : array(); };
+		$when = function ( $one ) { return get_post_meta( (int) $one, self::META, true ); };
+		$was  = array( 'on' => 'publish' === $post->post_status, 'tree' => self::stored( $id ) );
+		$will = array( 'on' => (bool) ( $next['on'] ?? $was['on'] ), 'tree' => is_array( $next['tree'] ?? null ) ? $next['tree'] : $was['tree'] );
+		$name = function ( $title ) { return 'la ventana «' . self::clip( (string) $title ) . '»'; };
+		if ( 'popup' === (string) get_post_meta( $id, '_elementor_template_type', true ) ) {
+			if ( ! $will['on'] ) {
+				return array();
+			}
+			$then = is_array( $next['settings'] ?? null ) ? $next['settings'] : $set( $id );
+			$way  = self::way_out( $then, $will['tree'], $when( $id ) );
+			$size = 'quizá' === $way ? array( Digitalisimo_AI_Popup_Bar::weigh( $set( $id ), $was['tree'] ), Digitalisimo_AI_Popup_Bar::weigh( $then, $will['tree'] ) ) : array();
+			return array( array( 'name' => $name( $post->post_title ), 'was_on' => $was['on'], 'had' => self::way_out( $set( $id ), $was['tree'], $when( $id ) ), 'way' => $way, 'size' => $size ) );
+		}
+		if ( $was === $will || ! function_exists( 'get_posts' ) ) {
+			return array();
+		}
+		$out = array();
+		foreach ( (array) get_posts( array( 'post_type' => 'elementor_library', 'post_status' => 'publish', 'posts_per_page' => 200, 'no_found_rows' => true, 'suppress_filters' => true, 'meta_key' => '_elementor_template_type', 'meta_value' => 'popup' ) ) as $popup ) { // phpcs:ignore WordPress.DB.SlowDBQuery
+			if ( ! is_object( $popup ) || 'popup' !== (string) get_post_meta( (int) $popup->ID, '_elementor_template_type', true ) ) {
+				continue;
+			}
+			$tree = self::stored( $popup->ID );
+			$look = function () use ( $popup, $tree, $set, $when ) {
+				$way = self::way_out( $set( $popup->ID ), $tree, $when( $popup->ID ) );
+				return array( $way, 'quizá' === $way ? Digitalisimo_AI_Popup_Bar::weigh( $set( $popup->ID ), $tree ) : array( 0, 0 ) );
+			};
+			$had           = $look();
+			self::$instead = array( $id => $will );
+			try {
+				$has = $look();
+			} finally {
+				self::$instead = array();
+			}
+			$out[] = array( 'name' => $name( $popup->post_title ) . ', que lleva esa plantilla,', 'was_on' => true, 'had' => $had[0], 'way' => $has[0], 'size' => array( $had[1], $has[1] ) );
+		}
+		return $out;
+	}
+
+	const SHUT = 'quedaría encendida sin cómo cerrarla en un celular (o en otro equipo donde sale), y puede tapar el sitio: déjale su botón para cerrar, o algo adentro que la cierre y que ahí no esté escondido. Sin eso sólo se admite una barra de aviso baja, arriba o abajo: un texto corto y un botón, con la letra en px.';
+	/** Cómo se arregla, sólo para lo que lee el modelo: en la tarjeta de la persona no dice nada. */
+	const HOW = ' (Su botón: digitalisimo-ia/site-templates, settings {"close_button": "yes"}.)';
+
+	/** ¿Esa pieza la cierra? Un enlace o botón con la acción de cerrar, o un formulario que la cierra al enviarse. */
+	private static function closes( array $el ) {
+		$set = is_array( $el['settings'] ?? null ) ? $el['settings'] : array();
+		if ( 'close' === ( $set['popup_action'] ?? '' ) && in_array( 'popup', (array) ( $set['submit_actions'] ?? array() ), true ) ) {
+			return true;
+		}
+		return (bool) preg_match( '/%22action%22%3A%22(?:close|toggle)%22|"action":"popup_close"|popup(?:%3A|:)close/', (string) wp_json_encode( $set ) );
 	}
 
 	/** ¿Saldría antes o por más motivos que con los disparadores de antes? Lo que no se sabe comparar, sí. */
@@ -409,11 +497,13 @@ final class Digitalisimo_AI_Popup_Rules {
 		return false;
 	}
 
-	/** Los ajustes de una ventana que no cambian cuánto tapa ni cuánto estorba. */
-	const HARMLESS = '/^(?:post_title|post_status|template|preview_|digitalisimo_tb_priority$|close_button|icon_size|close_automatically|entrance_|exit_|_?box_shadow|border_(?:radius|color)|background_(?!image)|a11y_navigation|overlay_background_)/';
+	/** Los ajustes de una ventana que no cambian cuánto tapa ni cuánto estorba (moverla de lugar, tampoco). */
+	const HARMLESS = '/^(?:(?:vertical|horizontal|content)_position(?:_|$)|post_title|post_status|template|preview_|digitalisimo_tb_priority$|close_button|icon_size|close_automatically|entrance_|exit_|_?box_shadow|border_(?:radius|color)|background_(?!image)|a11y_navigation|overlay_background_)/';
 
 	/** ¿Taparía o estorbaría más que con los ajustes de antes? Lo que no se sabe comparar, sí. */
 	public static function is_bigger( array $now, array $next ) {
+		// Su ancho y su alto, medidos en cada pantalla: achicarla no estorba aunque cambie de unidad o antes no dijera nada.
+		$size = Digitalisimo_AI_Popup_Bar::shrinks( $now, $next );
 		foreach ( array_unique( array_merge( array_keys( $now ), array_keys( $next ) ) ) as $key ) {
 			$old = $now[ $key ] ?? null;
 			$new = $next[ $key ] ?? null;
@@ -424,11 +514,7 @@ final class Digitalisimo_AI_Popup_Rules {
 			if ( preg_match( '/^(?:overlay|prevent_scroll|prevent_close_on_background_click|prevent_close_on_esc_key)$/', (string) $key ) && in_array( $new, array( '', 'no' ), true ) || 'avoid_multiple_popups' === $key && 'yes' === $new ) {
 				continue;
 			}
-			if ( 'height_type' === $key && 'fit_to_screen' === $old && in_array( $new, array( '', 'auto', null ), true ) ) {
-				continue;
-			}
-			$size = is_array( $old ) && is_array( $new ) && preg_match( '/^(?:width|height)(?:_|$)/', (string) $key ) && ( $old['unit'] ?? '' ) === ( $new['unit'] ?? '' ) && is_numeric( $old['size'] ?? '' ) && is_numeric( $new['size'] ?? '' );
-			if ( $size && (float) $new['size'] <= (float) $old['size'] && (float) $new['size'] > 0 ) {
+			if ( $size && preg_match( '/^(?:width|height|height_type|padding|margin|border_width)(?:_(?:widescreen|laptop|tablet_extra|tablet|mobile_extra|mobile))?$/', (string) $key ) ) {
 				continue;
 			}
 			return true;

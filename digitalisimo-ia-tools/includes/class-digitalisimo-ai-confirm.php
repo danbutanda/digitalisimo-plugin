@@ -57,9 +57,11 @@ final class Digitalisimo_AI_Confirm {
 	 *
 	 * @param string $name       Nombre de la Ability.
 	 * @param array  $definition Lo que se le pasa a wp_register_ability().
+	 * @param callable|null $when Para una herramienta ajena que casi nunca lo pide: con la entrada, qué hay que preguntar antes
+	 *                            (`doubt`, el aviso; `state`, a qué queda atado el código) o []. Sin nada que preguntar, sigue de largo.
 	 * @return array
 	 */
-	public static function wrap( $name, array $definition ) {
+	public static function wrap( $name, array $definition, $when = null ) {
 		$name        = (string) $name;
 		$annotations = isset( $definition['meta']['annotations'] ) && is_array( $definition['meta']['annotations'] ) ? $definition['meta']['annotations'] : array();
 		$execute     = $definition['execute_callback'] ?? null;
@@ -77,6 +79,7 @@ final class Digitalisimo_AI_Confirm {
 			'schema'      => $definition['input_schema'],
 			'annotations' => $annotations,
 			'class'       => is_array( $execute ) && is_string( $execute[0] ?? null ) ? $execute[0] : '',
+			'when'        => $when,
 		);
 		$definition['execute_callback'] = static function ( $input = null ) use ( $execute, $name ) {
 			$clean = self::strip( $input );
@@ -115,6 +118,17 @@ final class Digitalisimo_AI_Confirm {
 			return self::error( 'masked_email', Digitalisimo_AI_Users::MASKED_NOTE );
 		}
 		return null;
+	}
+
+	/** Lo que hay que preguntar de esa llamada a una herramienta ajena (ver wrap()); [] si nada. */
+	private static function when( $name, $input ) {
+		$when = self::$tools[ (string) $name ]['when'] ?? null;
+		return is_callable( $when ) && is_array( $input ) ? (array) call_user_func( $when, self::strip( $input ) ) : array();
+	}
+
+	/** El aviso de esa llamada, para su tarjeta; '' si no lleva. */
+	public static function doubt( $name, $input ) {
+		return (string) ( self::when( $name, $input )['doubt'] ?? '' );
 	}
 
 	/** ¿Esta herramienta tiene el segundo paso puesto? */
@@ -318,7 +332,7 @@ final class Digitalisimo_AI_Confirm {
 	/** La tarjeta de esa llamada si en el chat pediría la casilla; null si no la pide (o si sólo lee). */
 	private static function card( $name, array $input ) {
 		$entry = self::$tools[ (string) $name ] ?? null;
-		if ( ! $entry ) {
+		if ( ! $entry || ( $entry['when'] && '' === self::doubt( $name, $input ) ) ) {
 			return null;
 		}
 		$kind = Digitalisimo_AI_Assistant_Tools::kind( $entry, $input );
@@ -416,6 +430,9 @@ final class Digitalisimo_AI_Confirm {
 
 	/** Lo que resolvió el plan de la herramienta (el mismo que arma al ejecutar), reducido; null si no tiene plan. */
 	private static function resolved( $name, array $input ) {
+		if ( ! empty( self::$tools[ (string) $name ]['when'] ) ) {
+			return md5( (string) wp_json_encode( self::when( $name, $input ) ) );
+		}
 		$class  = (string) ( self::$tools[ (string) $name ]['class'] ?? '' );
 		$action = is_scalar( $input['action'] ?? null ) ? (string) $input['action'] : '';
 		if ( '' === $class || ! class_exists( $class ) ) {

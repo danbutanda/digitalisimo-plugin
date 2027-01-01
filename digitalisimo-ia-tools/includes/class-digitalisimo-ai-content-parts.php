@@ -187,6 +187,7 @@ final class Digitalisimo_AI_Content_Parts {
 	 * @return string[] Cómo se dice cada uno.
 	 */
 	public static function comes_back( $now, $back ) {
+		list( $now, $back ) = self::awake( $now, $back );
 		$marks = function ( $value ) {
 			$out  = array();
 			$add  = function ( $key, $name ) use ( &$out ) { $out[ $key ] = array( $name, ( $out[ $key ][1] ?? 0 ) + 1 ); };
@@ -223,6 +224,32 @@ final class Digitalisimo_AI_Content_Parts {
 			return $out;
 		};
 		return array_values( array_unique( self::minus( $marks( $back ), $marks( $now ) ) ) );
+	}
+
+	/** Donde un código está escrito y no corre: el navegador lo toma por texto o por plantilla. */
+	const ASLEEP = '#<(textarea|template|noscript|title|xmp|noembed|noframes)\b(?:[^>"\']|"[^"]*"|\'[^\']*\')*>.*?(?:</\1\s*>|$)#is';
+
+	/**
+	 * Lo de hoy sin lo que está dormido (un programa dentro de un `<textarea>` no corre, y «ya estaba» no vale como respuesta), y lo que
+	 * volvería sin esos mismos trozos, idénticos: lo que seguiría dormido igual no regresa. Ante la duda, corre.
+	 *
+	 * @return array{0:mixed,1:mixed}
+	 */
+	private static function awake( $now, $back ) {
+		$same = array();
+		$each = function ( $value, callable $do ) use ( &$each ) {
+			if ( is_array( $value ) ) {
+				foreach ( $value as $key => $one ) {
+					$value[ $key ] = $each( $one, $do );
+				}
+				return $value;
+			}
+			return is_string( $value ) && false !== strpos( $value, '<' ) ? $do( $value ) : $value;
+		};
+		$now = $each( $now, function ( $text ) use ( &$same ) {
+			return (string) preg_replace_callback( self::ASLEEP, function ( $m ) use ( &$same ) { $same[ $m[0] ] = ''; return ''; }, $text );
+		} );
+		return array( $now, $same ? $each( $back, function ( $text ) use ( $same ) { return strtr( $text, $same ); } ) : $back );
 	}
 
 	/** «Se quita la imagen «a.jpg» y el formulario de 3 datos. Se agrega el enlace…», o '' si nada de eso cambia. */

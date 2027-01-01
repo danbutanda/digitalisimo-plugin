@@ -124,7 +124,10 @@ final class Digitalisimo_AI_Classic_Style {
 			return self::error( 'atomic', 'Ese es un elemento del constructor nuevo: su diseño se cambia con elementor/manage-elements.' );
 		}
 		$all = array();
-		foreach ( (array) $object->get_controls() as $name => $control ) {
+		$read = (array) $object->get_controls();
+		require_once __DIR__ . '/class-digitalisimo-ai-widget-schema.php';
+		Digitalisimo_AI_Widget_Schema::free_skins( $object );
+		foreach ( $read as $name => $control ) {
 			if ( is_array( $control ) ) {
 				$all[ (string) ( $control['name'] ?? $name ) ] = $control;
 			}

@@ -2288,7 +2288,7 @@ cuenta). La papelera no se vacía desde aquí.
   menús y las barras laterales. Qué ajuste lleva una plantilla lo dice el registro de referencias del importador
   (`Import\Kits\References`); un complemento ajeno que guarde el número y no esté ahí no sale.
 - El logo se reconoce por el widget del logo (si el sitio tiene uno) o por cualquier imagen o SVG con su foto en la cabecera.
-- Que una ventana se pueda cerrar se mira por sus ajustes y sus piezas; un CSS propio que esconda el botón no se detecta. Y al
+- Que una ventana se pueda cerrar se mira por sus ajustes y sus piezas, pantalla por pantalla; un CSS propio que esconda el botón no se detecta. Y al
   revés: una legítima que sólo se cierra con la pieza de un complemento ajeno, o con un código corto, se niega hasta que
   tenga su botón o se cierre sola. Encenderla así se puede en el editor. Una barra de aviso se admite sin cierre sólo si es de
   las conocidas y baja (`Popup_Bar`, abajo en «Los pendientes menores»); lo que no esté en la lista se niega.
@@ -2302,7 +2302,7 @@ cuenta). La papelera no se vacía desde aquí.
   cuenta para la casilla sólo si las alternas están encendidas en ese listado.
 - El editor del constructor no usa nuestro candado: se vuelve a leer justo antes de escribir, pero no se bloquea.
 
-Pruebas: `tests/ia-assistant-plantillas.php` (T1–T30, con el Theme Builder simulado en
+Pruebas: `tests/ia-assistant-plantillas.php` (T1–T38, con el Theme Builder simulado en
 `tests/ia-assistant-agent/elementor-plantillas.php`) y, con WordPress, el constructor y el tema de verdad, por el chat
 completo y mirando la página pública, `tests/playground/ia-site-templates.sh`; las ventanas emergentes, en Chrome.
 
@@ -2333,7 +2333,21 @@ Lo que las revisiones dejaron anotado sin que perdiera datos, cerrado en una sol
 - **Una ventana ya encendida no se queda sin cierre por otro camino** (`Popup_Rules::traps()`): lo preguntan `publish-document` (que es
   por donde sale a la vista lo que dejan `page-widgets`, `dynamic-list`, insertar, deshacer y restaurar), `update-page-settings`,
   `classic-content`, `builder-design` y apagar una plantilla que traía el cierre. En el chat ni se propone; al guardar algo así sin
-  publicar, la tarjeta avisa «Así no se podrá publicar». A una que ya estaba mal no se le estorba: puede ser para arreglarla.
+  publicar, la tarjeta avisa «Así no se podrá publicar». A una que ya estaba mal no se le estorba: se puede mover de lugar y achicar
+  (`is_bigger()` compara ancho, alto y rellenos en cada pantalla, también contra la medida de fábrica).
+- **Tocar fuera sólo cuenta si en la pantalla queda dónde** (`way_out()` y `Popup_Bar::room()`): deben sobrar 80 px a lo ancho o a lo
+  alto en cada tamaño donde sale, desde un celular de 360 × 560. Si lo que se sabe medir ya lo llena, se niega. Si no se puede saber
+  (una foto, un widget ajeno, CSS propio, o cabe en unos celulares y en otros no) no se niega: la respuesta es «quizá» y se pregunta
+  con casilla o segundo paso (`doubt()`), también en `publish-document` y `update-page-settings` (`Confirm::wrap()` con `$when`). Ya
+  contestada y encendida, no se vuelve a preguntar mientras no crezca.
+- **Un cierre escondido no cuenta donde está escondido** (`closing()`): ni él, ni la caja o la plantilla que lo lleva. Se mira en los
+  dispositivos donde la ventana sale; si además se abre con un clic (`open_selector`), en todos.
+- **Lo que lee la persona no lleva nombres de herramientas**: `SHUT` va en llano y `HOW` (con qué se arregla) sólo en los errores que
+  lee el modelo.
+- **Leer los controles de un widget ensucia su piel.** El constructor tiene una sola por tipo, atada al último widget que registró
+  controles; leerlos de la instancia del tipo, que no tiene datos, hacía reventar el guardado (`sanitize_settings( null )`) de una
+  página con `digitalisimo-posts`. `Widget_Schema::free_skins()` la ata a una pieza vacía después de leer, y en Elements
+  `Posts_Base::get_current_skin()` la ata siempre a su widget. Quien lea controles por su cuenta debe llamar a `free_skins()`.
 - **Selectores**: `open_selector` admite texto entre comillas y signos escapados; los del diseño general se leen pieza por pieza
   (`Widget_Schema::is_css_selector()`), porque van tal cual en el CSS de todo el sitio.
 - **Quién lo usa**: una fuente cuenta por su nombre entero («Sans» no es «Open Sans») y un conjunto de íconos por los nombres de
@@ -2349,11 +2363,13 @@ Lo que las revisiones dejaron anotado sin que perdiera datos, cerrado en una sol
   segundo paso, según CUÁL código regresa y no si ya había alguno (`Content_Parts::comes_back()`: también en `page-widgets`, patrones,
   versiones de la página y widgets de barra lateral); un correo entre «<» y «>» no es código, pero el navegador lo oculta y la tarjeta lo
   avisa; y el registro ocupado se espera 12 segundos por
-  petición, no por escritura.
+  petición, no por escritura. Un código que hoy está dormido (en un `<textarea>`, `<template>` o `<noscript>`) no cuenta como que ya
+  estaba. Y sin HTML libre un patrón con código no se borra ni se saca de la papelera: WordPress lo guarda otra vez y se lo quitaría.
 - **«cuenta N»**: si otra persona se llama justo así, todas las herramientas preguntan. Con arroba es siempre el número: si esa cuenta
   no existe o no sirve para ese papel, lo dicen y no buscan a nadie que se llame así.
 - **La dirección de un webhook es su clave**, con o sin `https://`, con usuario delante o en la ruta: en la tarjeta, sus avisos, la
-  bitácora y lo que vuelve al modelo sólo sale el servidor (`Tools::webhook_shown()`), y no se copia para deshacer.
+  bitácora y lo que vuelve al modelo sólo sale el servidor, y no se copia para deshacer. También si va con su tipo (`$$type`, editor
+  nuevo), como pareja `{key, value}` o dentro de un JSON escrito como texto (`Widget_Schema::without_webhooks()`).
 
 Sin hacer, y por qué: que quien no tiene HTML libre ponga un enlace NUEVO con «&» (habría que dejar pasar un dato sin sanear); corregir
 el nombre de la fuente en el propio constructor, o que ponga comillas al de una pieza atómica (es de Elements, no de IA Tools): elegir ahí

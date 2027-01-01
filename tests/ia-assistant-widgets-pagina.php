@@ -1336,6 +1336,52 @@ foreach ( array(
 	'una hoja de otro sitio'     => array( '<style>@import "https://uno.test/a.css";</style>', '<style>@import "https://dos.test/a.css";</style>', true ),
 	'sólo cambió el texto'       => array( '<p>Hola</p><script>uno()</script>', '<p>Adiós</p><script>uno()</script>', false ),
 	'se había agregado'          => array( '<p>Hola</p>', '<script>uno()</script>', false ),
+	'un código corto junto a un programa que se queda' => array( '<script>uno()</script>[efecto a="1"]', '<script>uno()</script>', true ),
+	'el mismo código corto, antes y ahora'             => array( '<p>Hola</p><script>uno()</script>[efecto a="1"]', '<p>Adiós</p><script>uno()</script>[efecto a="1"]', false ),
+	'un programa que hoy no corre, en un textarea'     => array( '<script>uno()</script>', '<textarea><script>uno()</script></textarea>', true ),
+	'en un template'                                   => array( '<script>uno()</script>', '<template data-a="x>y"><script>uno()</script></template>', true ),
+	'en un noscript'                                   => array( '<script>uno()</script>', '<noscript><script>uno()</script></noscript>', true ),
+	'en un textarea sin cerrar'                        => array( '<script>uno()</script>', '<textarea><script>uno()</script>', true ),
+	'el que no corría antes ni ahora'                  => array( '<p>Hola</p><textarea><script>uno()</script></textarea>', '<p>Adiós</p><textarea><script>uno()</script></textarea>', false ),
 ) as $why => $case ) check( $case[2] === ! empty( ( $card = $swap( $case[0], $case[1] ) )['ack'] ) && $card, "W38: $why: casilla " . ( $case[2] ? 'sí' : 'no' ) . ': ' . t_json( $card ) );
+
+/* ---------------- W41: la dirección secreta de un webhook, esté escrita como esté ---------------- */
+$sec    = 'https://hooks.test/services/T0/B0/secreto-viva-9';
+$shapes = array(
+	'suelta'                       => array( 'webhooks' => $sec ),
+	'con su tipo (editor nuevo)'   => array( 'webhooks' => array( '$$type' => 'string', 'value' => $sec ) ),
+	'dos veces con su tipo'        => array( 'webhook' => array( '$$type' => 'object', 'value' => array( 'url' => array( '$$type' => 'url', 'value' => $sec ) ) ) ),
+	'como pareja'                  => array( 'settings' => array( array( 'key' => 'webhooks', 'value' => $sec ) ) ),
+	'como pareja con su tipo'      => array( 'settings' => array( array( 'control' => 'webhooks', 'value' => array( '$$type' => 'string', 'value' => $sec ) ) ) ),
+	'en un JSON escrito como texto' => array( 'settings' => json_encode( array( 'webhooks' => $sec ) ) ),
+	'en un JSON sin escapar'       => array( 'settings' => json_encode( array( array( 'key' => 'webhooks', 'value' => $sec ) ), JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT ) ),
+);
+$A      = 'Digitalisimo_AI_Assistant_Tools';
+$leaks  = function ( $v ) { return false !== strpos( str_replace( '\\/', '/', str_replace( '\\', '', json_encode( $v, JSON_UNESCAPED_SLASHES ) ) ), 'secreto-viva' ); };
+$back   = new ReflectionMethod( $T, 'with_secrets' );
+$back->setAccessible( true );
+foreach ( $shapes as $what => $set ) {
+	$names = array();
+	check( $leaks( $set ) && ! $leaks( $A::mask( $set ) ) && false !== strpos( json_encode( $A::mask( $set ) ), 'hooks.test' ), "W41: en la bitácora, $what: tapada, y se dice a qué servidor va: " . json_encode( $A::mask( $set ) ) );
+	check( ! $leaks( $A::card_values( $set ) ), "W41: en los detalles de la tarjeta, $what: " . json_encode( $A::card_values( $set ) ) );
+	$copy = $hide->invokeArgs( null, array( $set, array(), &$names ) );
+	check( ! $leaks( $copy ) && $names, "W41: en la copia para deshacer, $what: no va, y se nombra: " . json_encode( array( $copy, $names ) ) );
+	check( $set === $back->invoke( null, $copy, $set ), "W41: $what: al deshacer queda la que tiene ahora: " . json_encode( $back->invoke( null, $copy, $set ) ) );
+	check( ! preg_match( '/clave_no_copiada/', json_encode( $back->invoke( null, $copy, array() ) ) ), "W41: $what: y si ya no la tiene, queda vacía, nunca la tapa" );
+}
+$free = array( 'submit_actions' => array( 'email', 'webhook' ), 'title' => 'El webhook de ventas', 'settings' => json_encode( array( 'titulo' => 'webhook', 'link' => 'https://negocio.test/a' ) ) );
+check( $free === $A::mask( $free ), 'W41: lo que sólo nombra un webhook queda igual: ' . json_encode( $A::mask( $free ) ) );
+
+/* ---------------- W42: leer los controles no deja la piel de un widget sin su widget ---------------- */
+$skin   = new class() { public $parent; public function set_parent( $one ) { $this->parent = $one; } };
+$shared = new class( $skin ) {
+	public $skin;
+	public function __construct( $skin ) { $this->skin = $skin; }
+	public function get_name() { return 'heading'; }
+	public function get_skins() { return array( 'uno' => $this->skin ); }
+	public function get_controls() { $this->skin->set_parent( $this ); return array( 'title' => array( 'type' => 'text', 'label' => 'Título' ) ); } // Como register_controls() del constructor.
+};
+$got = $S::controls( $shared );
+check( isset( $got['title'] ) && $skin->parent instanceof Digi_PW_Element, 'W42: la piel queda atada a una pieza con datos, no a la del tipo, que no tiene' );
 
 echo "OK: $checks comprobaciones\n";

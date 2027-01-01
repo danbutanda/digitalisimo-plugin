@@ -1239,7 +1239,7 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 		// Aquí se escribe a la vista: en una ventana encendida, un texto largo puede dejarla alta y sin cómo cerrarla.
 		$trap = Digitalisimo_AI_Popup_Rules::traps( (int) $post_id, array( 'tree' => $check ) );
 		if ( '' !== $trap ) {
-			return self::error( 'no_way_out', 'Así ' . $trap . ' No cambié nada.', 409 );
+			return self::error( 'no_way_out', 'Así ' . $trap . ' No cambié nada.' . Digitalisimo_AI_Popup_Rules::HOW, 409 );
 		}
 		$post  = get_post( (int) $post_id );
 		$saved = function_exists( 'sanitize_meta' ) ? sanitize_meta( self::DATA, $new, 'post', (string) ( $post->post_type ?? '' ) ) : $new;
@@ -1647,15 +1647,23 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 		if ( self::self_editing( $post->ID ) ) {
 			$text .= ' ' . self::SELF_EDITING;
 		}
+		$doubt = self::doubt( (int) $post->ID, (string) $plan['element'], $plan['records'], 'before', 'after' );
 		$codes = self::new_codes( $plan );
 		if ( $codes ) {
-			return array( 'text' => $text . ' Lleva un código corto que se ejecuta cada vez que alguien abre la página: ' . self::join( array_map( function ( $code ) { return '«' . self::clip( $code, 80 ) . '»'; }, array_slice( $codes, 0, 3 ) ) ) . '.', 'undo' => true, 'ack' => true, 'ack_label' => 'Sí, lo pedí yo y quiero que quede así.', 'final' => 'Esto lleva código que se ejecuta en tu sitio. Confírmalo sólo si lo pediste tú y sabes de dónde viene.' );
+			return array( 'text' => $text . ( '' !== $doubt ? ' Ojo: ' . $doubt : '' ) . ' Lleva un código corto que se ejecuta cada vez que alguien abre la página: ' . self::join( array_map( function ( $code ) { return '«' . self::clip( $code, 80 ) . '»'; }, array_slice( $codes, 0, 3 ) ) ) . '.', 'undo' => true, 'ack' => true, 'ack_label' => 'Sí, lo pedí yo y quiero que quede así.', 'final' => 'Esto lleva código que se ejecuta en tu sitio. Confírmalo sólo si lo pediste tú y sabes de dónde viene.' );
 		}
-		return array( 'text' => $text, 'undo' => true ) + ( isset( $plan['style'] ) ? array( 'details' => Digitalisimo_AI_Classic_Style::details( $plan['style'] ) ) : array() );
+		return Digitalisimo_AI_Popup_Rules::ask( array( 'text' => $text, 'undo' => true ), $doubt ) + ( isset( $plan['style'] ) ? array( 'details' => Digitalisimo_AI_Classic_Style::details( $plan['style'] ) ) : array() );
 	}
 
 	protected static function undo_card( array $plan ) {
-		return array( 'text' => 'Voy a dejar ' . (string) $plan['entry']['where'] . ' como estaba antes de ese cambio.', 'undo' => false );
+		$entry = $plan['entry'];
+		return Digitalisimo_AI_Popup_Rules::ask( array( 'text' => 'Voy a dejar ' . (string) $entry['where'] . ' como estaba antes de ese cambio.', 'undo' => false ), self::doubt( (int) $entry['post'], (string) $entry['element'], (array) ( $entry['records'] ?? array() ), 'after', 'before' ) );
+	}
+
+	/** Lo que hay que preguntar si ese cambio deja una ventana encendida sin saber si se puede cerrar; '' si nada. */
+	private static function doubt( $post_id, $element, array $records, $from, $to ) {
+		$want = self::target( $post_id, $element, $records, $from, $to );
+		return is_wp_error( $want ) ? '' : Digitalisimo_AI_Popup_Rules::doubt( $post_id, array( 'tree' => $want['data'] ) );
 	}
 
 	/** «el texto «A» por «B»», «el enlace de «A» para que lleve a X», «la imagen de «A»». */
@@ -1876,7 +1884,10 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 			return $cache[ $type ];
 		}
 		$all = array();
-		foreach ( (array) $widget->get_controls() as $name => $control ) {
+		$read = (array) $widget->get_controls();
+		require_once __DIR__ . '/class-digitalisimo-ai-widget-schema.php';
+		Digitalisimo_AI_Widget_Schema::free_skins( $widget );
+		foreach ( $read as $name => $control ) {
 			if ( is_array( $control ) ) {
 				$all[ (string) ( $control['name'] ?? $name ) ] = $control;
 			}

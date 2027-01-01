@@ -1084,11 +1084,16 @@ final class Digitalisimo_AI_Site_Templates extends Digitalisimo_AI_Content_Tool 
 		$trap     = $popup ? self::trapped( $post, $plan, $a, $b ) : ( $a['on'] !== $b['on'] ? Digitalisimo_AI_Popup_Rules::traps( $post->ID, array( 'on' => $b['on'] ) ) : '' );
 		if ( '' !== $trap && ! $popup ) {
 			if ( $strict ) {
-				return self::error( 'no_way_out', 'Con esto ' . $trap . ' No cambié nada.', 409 );
+				return self::error( 'no_way_out', 'Con esto ' . $trap . ' No cambié nada.' . Digitalisimo_AI_Popup_Rules::HOW, 409 );
 			}
 			$plan['text'] .= ' Ojo: con esto ' . $trap;
 			$plan['ack']   = 'Sí, sé que esa ventana no se podrá cerrar.';
 			$trap          = '';
+		}
+		$doubt = $popup ? self::doubt( $post, $plan, $a, $b ) : ( $a['on'] !== $b['on'] ? Digitalisimo_AI_Popup_Rules::doubt( $post->ID, array( 'on' => $b['on'] ) ) : '' );
+		if ( '' !== $doubt ) {
+			$plan['text'] .= ' Ojo: ' . $doubt;
+			$plan['ack']   = $plan['ack'] ? $plan['ack'] : Digitalisimo_AI_Popup_Rules::UNSURE_ACK;
 		}
 		if ( $popup && $b['on'] && 'barra' === self::way( $post, $plan['write'] ) && ( ! $a['on'] || 'barra' !== self::way( $post, $plan['was'] ) ) ) {
 			$plan['text'] .= ' No tendrá botón para cerrarla: es una barra baja, y quien visite tu sitio la verá todo el tiempo mientras esté en la página.';
@@ -1220,8 +1225,27 @@ final class Digitalisimo_AI_Site_Templates extends Digitalisimo_AI_Content_Tool 
 
 	/** Cómo se cerraría esa ventana con esos campos (lo que no traen, como está). */
 	private static function way( $post, array $fields ) {
+		return Digitalisimo_AI_Popup_Rules::way_out( self::looks( $post, $fields ), self::tree( $post->ID ), array_key_exists( 'popup', $fields ) ? $fields['popup'] : get_post_meta( $post->ID, Digitalisimo_AI_Popup_Rules::META, true ) );
+	}
+
+	/** Los ajustes de una plantilla con esos campos (lo que no traen, como está). */
+	private static function looks( $post, array $fields ) {
 		$set = array_key_exists( 'settings', $fields ) ? $fields['settings'] : get_post_meta( $post->ID, self::SETTINGS, true );
-		return Digitalisimo_AI_Popup_Rules::way_out( is_array( $set ) ? $set : array(), self::tree( $post->ID ) );
+		return is_array( $set ) ? $set : array();
+	}
+
+	/** Lo que hay que preguntar si queda encendida y sólo se quita tocando fuera, sin saber si en un celular queda dónde; '' si nada. */
+	private static function doubt( $post, array $plan, array $a, array $b ) {
+		$was  = (array) ( $plan['was'] ?? array() );
+		$next = (array) ( $plan['write'] ?? array() );
+		if ( ! $b['on'] || 'quizá' !== self::way( $post, $next ) ) {
+			return '';
+		}
+		$tree = self::tree( $post->ID );
+		if ( $a['on'] && in_array( self::way( $post, $was ), array( '', 'quizá' ), true ) && ! Digitalisimo_AI_Popup_Rules::grew( Digitalisimo_AI_Popup_Bar::weigh( self::looks( $post, $was ), $tree ), Digitalisimo_AI_Popup_Bar::weigh( self::looks( $post, $next ), $tree ) ) ) {
+			return '';
+		}
+		return Digitalisimo_AI_Popup_Rules::unsure( self::named( $post ) );
 	}
 
 	/** Una ventana que quien la ve no podría cerrar: por qué, o ''. Sólo si este cambio la deja así o la enciende así. */
@@ -1235,10 +1259,12 @@ final class Digitalisimo_AI_Site_Templates extends Digitalisimo_AI_Content_Tool 
 		$rules = function ( array $fields ) use ( $post, $R ) { return $R::read( array_key_exists( 'popup', $fields ) ? $fields['popup'] : get_post_meta( $post->ID, $R::META, true ) ); };
 		$now   = $rules( (array) ( $plan['was'] ?? array() ) );
 		$next  = $rules( (array) ( $plan['write'] ?? array() ) );
-		$looks = function ( array $fields ) use ( $post ) { $set = array_key_exists( 'settings', $fields ) ? $fields['settings'] : get_post_meta( $post->ID, self::SETTINGS, true ); return is_array( $set ) ? $set : array(); };
-		$more  = $R::is_pushier( $now['triggers'], $next['triggers'] ) || $R::is_looser( $now['rules'], $next['rules'] ) || $R::is_bigger( $looks( (array) ( $plan['was'] ?? array() ) ), $looks( (array) ( $plan['write'] ?? array() ) ) );
+		$more  = $R::is_pushier( $now['triggers'], $next['triggers'] ) || $R::is_looser( $now['rules'], $next['rules'] ) || $R::is_bigger( self::looks( $post, (array) ( $plan['was'] ?? array() ) ), self::looks( $post, (array) ( $plan['write'] ?? array() ) ) );
 		if ( ! $had && ( ! $b['on'] || $a['on'] ) && ! $more && Digitalisimo_AI_Template_Places::within( $b['list'], $a['list'] ) ) {
 			return '';
+		}
+		if ( ! $had && $a['on'] && $b['on'] ) {
+			return 'ya está encendida sin un cierre que yo reconozca en un celular, y con esto taparía más, o saldría en más lugares o más veces. Ponle primero su botón para cerrar a la vista (o en menos de ' . $R::MAX_WAIT . ' segundos), que se cierre sola en ese tiempo o algo adentro que la cierre. Moverla de lugar o achicarla sí se puede.';
 		}
 		return 'así no habría cómo cerrarla pronto en un celular, y puede tapar tu sitio. Déjale su botón para cerrar a la vista (o en menos de ' . $R::MAX_WAIT . ' segundos), que se cierre sola en ese tiempo o algo adentro que la cierre.';
 	}

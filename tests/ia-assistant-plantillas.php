@@ -795,4 +795,136 @@ foreach ( array(
 	'más baja'                            => array( array( 'click' => 'yes', 'click_times' => 9 ), array( 'settings' => array( 'height' => $px( 200 ) ) ), true ),
 ) as $what => $case ) check( $case[2] === ! is_wp_error( $r = $pusher( $case[0], $case[1] ) ) && ( $case[2] || 'no_way_out' === $code_of( $r ) ), "T33: una sin cierre, $what: " . ( $case[2] ? 'sí' : 'no' ) . ': ' . $msg( $r ) );
 
+/* ---------------- T34: tocando fuera, sólo si en la pantalla queda dónde ---------------- */
+$dark = array( 'close_button' => '', 'overlay' => 'yes' );
+$sp   = function ( $n ) use ( $w, $px ) { return $w( 'spacer', array( 'space' => $px( $n ) ) ); };
+$pic  = $w( 'image', array( 'image' => array( 'url' => 'https://x.test/a.jpg', 'id' => 5 ) ) );
+foreach ( array(
+	'baja'                                       => array( array(), array( $h( 'Promo' ), $btn ), 'fuera' ),
+	'de 640 px con 900 de contenido'             => array( array(), array( $h( 'Promo' ), $sp( 900 ) ), '' ),
+	'de todo el ancho con 3000 de contenido'     => array( array( 'width' => $px( 100, 'vw' ) ), array( $h( 'Promo' ), $sp( 3000 ) ), '' ),
+	'con alto a la medida de 900'                => array( array( 'height_type' => 'custom', 'height' => $px( 900 ) ), array( $h( 'Promo' ) ), '' ),
+	'100vh sólo en celular'                      => array( array( 'width' => $px( 100, 'vw' ), 'height_type' => 'custom', 'height' => $px( 300 ), 'height_mobile' => $px( 100, 'vh' ) ), array( $h( 'Promo' ) ), '' ),
+	'toda la pantalla sólo en celular'           => array( array( 'height_type_mobile' => 'fit_to_screen' ), array( $h( 'Promo' ) ), '' ),
+	'con alto a la medida de 300 y mucho dentro' => array( array( 'height_type' => 'custom', 'height' => $px( 300 ) ), array( $sp( 2000 ), $pic ), 'fuera' ),
+	'alta pero angosta en todas las pantallas'   => array( array( 'width' => $px( 260 ) ), array( $sp( 2000 ) ), 'fuera' ),
+	'con una foto'                               => array( array(), array( $h( 'Promo' ), $pic ), 'quizá' ),
+	'con una foto y 900 de contenido'            => array( array(), array( $pic, $sp( 900 ) ), '' ),
+	'que cabe en un celular grande y en uno chico no' => array( array(), array( $sp( 500 ) ), 'quizá' ),
+	'con CSS propio'                             => array( array( 'custom_css' => 'selector{height:100vh}' ), array( $h( 'Promo' ) ), 'quizá' ),
+	'con una foto, sin fondo'                    => array( array( 'overlay' => '' ), array( $pic ), '' ),
+	'con una foto, y el fondo no la cierra'      => array( array( 'prevent_close_on_background_click' => 'yes' ), array( $pic ), '' ),
+) as $what => $case ) check( $case[2] === ( $got = $R::way_out( $case[0] + $dark, $case[1] ) ), "T34: con fondo, $what: «{$case[2]}», salió «{$got}»" );
+
+/* ---------------- T35: un cierre escondido donde sale no cuenta ahí ---------------- */
+$hid  = function ( array $el, ...$on ) { foreach ( $on as $one ) $el['settings'][ 'hide_' . $one ] = 'hidden-' . $one; return $el; };
+$only = function ( ...$on ) { return array( 'triggers' => array(), 'timing' => array( 'devices' => 'yes', 'devices_devices' => $on ) ); };
+$link = $make( 'section', 'Con su cierre', array( $quit ), 'publish' );
+$tpl  = $w( 'template', array( 'template_id' => (string) $link ) );
+$deep = array( 'sizes' => $sp( 900 ) );
+foreach ( array(
+	'a la vista'                                         => array( array( $quit ), null, true ),
+	'escondido en celular'                               => array( array( $hid( $quit, 'mobile' ) ), null, false ),
+	'escondido en tableta'                               => array( array( $hid( $quit, 'tablet' ) ), null, false ),
+	'escondido en computadora'                           => array( array( $hid( $quit, 'desktop' ) ), null, false ),
+	'dentro de una caja escondida en celular'            => array( array( $hid( $cont( array( $cont( array( $quit ) ) ) ), 'mobile' ) ), null, false ),
+	'en una plantilla enlazada escondida en celular'     => array( array( $hid( $tpl, 'mobile' ) ), null, false ),
+	'uno para celular y otro para lo demás'              => array( array( $hid( $quit, 'mobile' ), $cont( array( $hid( $quit, 'desktop', 'tablet' ) ) ) ), null, true ),
+	'escondido en celular, pero sólo sale en computadora' => array( array( $hid( $quit, 'mobile' ) ), $only( 'desktop' ), true ),
+	'escondido en celular y sale en celular'             => array( array( $hid( $quit, 'mobile' ) ), $only( 'desktop', 'mobile' ), false ),
+	'escondido en un tamaño que el sitio no usa'         => array( array( $hid( $quit, 'widescreen' ) ), null, true ),
+) as $what => $case ) check( $case[2] === ( 'pieza' === ( $got = $R::way_out( $shut, array_merge( $case[0], array( $sp( 900 ) ) ), $case[1] ) ) ) && ( $case[2] || '' === $got ), "T35: un cierre $what: " . ( $case[2] ? 'vale' : 'no vale' ) . ", salió «{$got}»" );
+check( '' === $R::way_out( $shut + array( 'open_selector' => '.abrir' ), array( $hid( $quit, 'mobile' ) ), $only( 'desktop' ) ), 'T35: si además se abre con un clic en la página, la regla de dispositivos no la frena: cuenta el celular' );
+check( 'barra' === $R::way_out( $bar, array_merge( $note, array( $hid( $quit, 'mobile' ) ) ) ), 'T35: una barra baja con su cierre escondido en celular sigue siendo una barra baja' );
+$win5 = $make( 'popup', 'Sólo en computadora', array( $hid( $quit, 'mobile' ), $sp( 900 ) ), 'publish', array( 'include/general' ) );
+$GLOBALS['meta'][ $win5 ]['_elementor_page_settings'] = $shut;
+$GLOBALS['meta'][ $win5 ]['_elementor_popup_display_settings'] = $only( 'desktop' );
+$r = $mcp( array( 'action' => 'settings', 'template_id' => $win5, 'rules' => array( 'devices' => array( 'devices' => array( 'desktop', 'mobile' ) ) ) ) );
+check( 'no_way_out' === $code_of( $r ) && $only( 'desktop' ) === $GLOBALS['meta'][ $win5 ]['_elementor_popup_display_settings'], 'T35: y dejar que salga también en celular, donde su cierre no se ve, no: ' . $msg( $r ) );
+
+/* ---------------- T36: si no se puede saber, se pregunta (casilla; por MCP, segundo paso) ---------------- */
+$ctl  = function ( $type, array $more = array() ) { return $more + array( 'type' => $type, 'tab' => 'settings', 'section' => 'section_x', 'label' => 'Ajuste', 'responsive' => array(), 'is_responsive' => true ); };
+$GLOBALS['tb_more'] = array( 'padding' => $ctl( 'dimensions', array( 'size_units' => array( 'px', 'vh' ) ) ), 'vertical_position' => $ctl( 'choose', array( 'default' => 'center', 'options' => array( 'top' => 'x', 'center' => 'x', 'bottom' => 'x' ) ) ), 'horizontal_position' => $ctl( 'choose', array( 'default' => 'center', 'options' => array( 'left' => 'x', 'center' => 'x', 'right' => 'x' ) ) ), 'background_background' => $ctl( 'choose', array( 'options' => array( 'classic' => 'x' ) ) ), 'background_color' => $ctl( 'color' ), 'horizontal_position_mobile' => $ctl( 'choose', array( 'options' => array( 'left' => 'x' ) ) ), 'height_mobile' => $ctl( 'slider', array( 'size_units' => array( 'px', 'vh' ) ) ) );
+$may  = $make( 'popup', 'Con foto', array( $h( 'Promo' ), $pic ), 'draft', array( 'include/general' ) );
+$GLOBALS['meta'][ $may ]['_elementor_page_settings'] = $dark;
+$on   = array( 'action' => 'turn_on', 'template_id' => $may );
+$c    = $card_of( $on );
+check( $R::UNSURE_ACK === $c['ack'] && $has( $c['text'], 'No pude saber cuánto ocupa la ventana emergente «Con foto» en un celular' ), 'T36: encenderla lleva casilla y dice por qué: ' . t_json( $c ) );
+$r    = $mcp( $on );
+check( true === ( $r['needs_confirmation'] ?? null ) && 'draft' === $GLOBALS['posts'][ $may ]->post_status, 'T36: por el MCP, segundo paso y nada hecho: ' . t_json( $r ) );
+$r    = $mcp( $on + array( 'confirm_code' => $r['confirm_code'] ?? '' ) );
+check( ! is_wp_error( $r ) && 'publish' === $GLOBALS['posts'][ $may ]->post_status, 'T36: con el código se enciende: ' . $msg( $r ) );
+foreach ( array( 'un color' => array( 'background_background' => 'classic', 'background_color' => '#ffffff' ), 'más angosta' => array( 'width' => $px( 500 ) ), 'su botón' => array( 'close_button' => true ) ) as $what => $set ) {
+	$c = $card_of( array( 'action' => 'settings', 'template_id' => $may, 'settings' => $set ) );
+	check( '' === $c['ack'] && ! $has( $c['text'], 'No pude' ), "T36: ya encendida y contestada, $what no vuelve a preguntar: " . t_json( $c ) );
+}
+$c = $card_of( array( 'action' => 'settings', 'template_id' => $may, 'settings' => array( 'padding' => array( 'unit' => 'px', 'top' => '90', 'right' => '0', 'bottom' => '90', 'left' => '0', 'isLinked' => false ) ) ) );
+check( '' !== $c['ack'], 'T36: hacerla más alta, sí: ' . t_json( $c ) );
+$low2 = $make( 'popup', 'Baja', array( $h( 'Promo' ), $btn ), 'draft', array( 'include/general' ) );
+$GLOBALS['meta'][ $low2 ]['_elementor_page_settings'] = $dark;
+$c    = $card_of( array( 'action' => 'turn_on', 'template_id' => $low2 ) );
+check( '' === $c['ack'] && ! $has( $c['text'], 'No pude' ), 'T36: una baja con fondo, sin preguntas: ' . t_json( $c ) );
+$GLOBALS['posts'][ $low2 ]->post_status = 'publish';
+// Publicar los cambios de una ya encendida, y sus ajustes a la vista con las herramientas del constructor.
+$aut  = $auto( $low2, 1, $dark );
+$GLOBALS['meta'][ $aut ]['_elementor_data'] = json_encode( array( $h( 'Promo' ), $pic ) );
+$had  = $ran;
+$card = Digitalisimo_AI_Assistant_Card::build( array( 'name' => 'elementor/publish-document', 'schema' => array(), 'annotations' => array( 'destructive' => true ) ), array( 'post_id' => $low2 ), 'destructive' );
+check( ! empty( $card['ack'] ) && $R::UNSURE_ACK === $card['ack_label'] && $has( $card['text'], 'No pude saber cuánto ocupa la ventana «Baja»' ), 'T36: la tarjeta de publicar una foto en una encendida lleva la casilla: ' . t_json( $card ) );
+$sealed = Digitalisimo_AI_Confirm::seal( 'elementor/publish-document', array( 'post_id' => $low2 ), $card );
+check( '' !== (string) ( $sealed['server_input']['confirm_bind'] ?? '' ), 'T36: y su huella' );
+$r    = $pub( array( 'post_id' => $low2 ) );
+check( true === ( $r['needs_confirmation'] ?? null ) && $had === $ran, 'T36: por el MCP, segundo paso sin publicar: ' . t_json( $r ) );
+$code = (string) ( $r['confirm_code'] ?? '' );
+$GLOBALS['meta'][ $aut ]['_elementor_data'] = json_encode( array( $h( 'Promo' ), $pic, $pic ) );
+$r    = $pub( array( 'post_id' => $low2, 'confirm_code' => $code ) );
+check( is_wp_error( $r ) && $had === $ran, 'T36: si lo pendiente cambió, ese código ya no vale: ' . $msg( $r ) );
+$r    = $pub( array( 'post_id' => $low2 ) );
+$r    = $pub( array( 'post_id' => $low2, 'confirm_code' => $r['confirm_code'] ?? '' ) );
+check( ! is_wp_error( $r ) && $had + 1 === $ran, 'T36: con el suyo se publica: ' . $msg( $r ) );
+$GLOBALS['meta'][ $aut ]['_elementor_data'] = json_encode( array( $h( 'Promo de hoy' ), $btn ) );
+$card = Digitalisimo_AI_Assistant_Card::build( array( 'name' => 'elementor/publish-document', 'schema' => array(), 'annotations' => array( 'destructive' => true ) ), array( 'post_id' => $low2 ), 'destructive' );
+check( empty( $card['ack'] ) && ! is_wp_error( $pub( array( 'post_id' => $low2 ) ) ) && $had + 2 === $ran, 'T36: un cambio corto se publica sin preguntar: ' . t_json( $card ) );
+$GLOBALS['meta'][ $aut ]['_elementor_data'] = json_encode( array( $h( 'Promo' ), $sp( 900 ) ) );
+$r    = $pub( array( 'post_id' => $low2 ) );
+check( is_wp_error( $r ) && $had + 2 === $ran && $has( $msg( $r ), 'No lo publiqué. Así la ventana «Baja»' ), 'T36: y uno que llena el celular, no: ' . $msg( $r ) );
+unset( $GLOBALS['posts'][ $aut ], $GLOBALS['meta'][ $aut ] );
+$r    = $page_set( array( 'post_id' => $low2, 'settings' => array( 'custom_css' => 'selector{height:100vh}' ) ) );
+check( true === ( $r['needs_confirmation'] ?? null ) && $had + 2 === $ran, 'T36: unos ajustes que no se saben medir, por el MCP: segundo paso: ' . t_json( $r ) );
+check( ! is_wp_error( $r = $page_set( array( 'post_id' => $page, 'settings' => array( 'hide_title' => 'yes' ) ) ) ) && empty( $r['needs_confirmation'] ) && $had + 3 === $ran, 'T36: los de una página normal, como siempre: ' . $msg( $r ) );
+
+/* ---------------- T37: a una encendida sin cierre se le puede mover y achicar ---------------- */
+$sized = function ( array $was, array $set ) use ( $sin, $shut, $mcp ) {
+	$GLOBALS['meta'][ $sin ]['_elementor_page_settings']          = $shut + $was;
+	$GLOBALS['meta'][ $sin ]['_elementor_popup_display_settings'] = array( 'triggers' => array( 'click' => 'yes', 'click_times' => 9 ), 'timing' => array() );
+	return $mcp( array( 'action' => 'settings', 'template_id' => $sin, 'settings' => $set ) );
+};
+$side = function ( $n ) { return array( 'unit' => 'px', 'top' => (string) $n, 'right' => (string) $n, 'bottom' => (string) $n, 'left' => (string) $n, 'isLinked' => true ); };
+foreach ( array(
+	'ponerla abajo'                              => array( array(), array( 'vertical_position' => 'bottom' ), true ),
+	'ponerla a un lado en celular'               => array( array(), array( 'horizontal_position_mobile' => 'left' ), true ),
+	'hacerla más angosta que la de fábrica'      => array( array(), array( 'width' => $px( 400 ) ), true ),
+	'más ancha que la de fábrica'                => array( array(), array( 'width' => $px( 900 ) ), false ),
+	'de 100vw a 400 px'                          => array( array( 'width' => $px( 100, 'vw' ) ), array( 'width' => $px( 400 ) ), true ),
+	'de 400 px a 100vw'                          => array( array( 'width' => $px( 400 ) ), array( 'width' => $px( 100, 'vw' ) ), false ),
+	'de toda la pantalla a su contenido'         => array( array( 'height_type' => 'fit_to_screen' ), array( 'height_type' => 'auto' ), true ),
+	'de toda la pantalla a 300 px'               => array( array( 'height_type' => 'fit_to_screen' ), array( 'height_type' => 'custom', 'height' => $px( 300 ) ), true ),
+	'de su contenido a 300 px, que no se compara' => array( array(), array( 'height_type' => 'custom', 'height' => $px( 300 ) ), false ),
+	'con menos relleno'                          => array( array( 'padding' => $side( 60 ) ), array( 'padding' => $side( 10 ) ), true ),
+	'con más relleno'                            => array( array( 'padding' => $side( 10 ) ), array( 'padding' => $side( 60 ) ), false ),
+	'más baja, pero más alta en celular'         => array( array( 'height_type' => 'custom', 'height' => $px( 300 ) ), array( 'height' => $px( 200 ), 'height_mobile' => $px( 500 ) ), false ),
+) as $what => $case ) {
+	$r = $sized( $case[0], $case[1] );
+	check( $case[2] === ! is_wp_error( $r ), "T37: una encendida sin cierre, $what: " . ( $case[2] ? 'sí' : 'no' ) . ': ' . $msg( $r ) );
+	check( $case[2] || ( $has( $msg( $r ), 'a está encendida sin un cierre que yo reconozca' ) && ! $has( $msg( $r ), 'sí no habría' ) ), "T37: $what: no dice «así no habría» de una que ya estaba así: " . $msg( $r ) );
+}
+
+/* ---------------- T38: lo técnico, sólo para el modelo ---------------- */
+check( ! preg_match( '/digitalisimo-ia|settings|[{}_]/', $R::SHUT . $R::UNSURE_ACK . $R::unsure( 'la ventana «X»' ) ), 'T38: lo que lee la persona va en llano: ' . $R::SHUT );
+$aut = $auto( $low2, 1, $dark );
+$GLOBALS['meta'][ $aut ]['_elementor_data'] = json_encode( array( $h( 'Promo' ), $sp( 900 ) ) );
+check( $has( $msg( $pub( array( 'post_id' => $low2 ) ) ), 'settings {"close_button": "yes"}' ), 'T38: y al modelo se le dice con qué se arregla' );
+$c = $card_of( array( 'action' => 'insert', 'template_id' => $make( 'section', 'Muy alta', array( $ed( str_repeat( 'Mucho texto. ', 250 ) ) ), 'publish' ), 'post_id' => $low2, 'place' => array( 'at' => 'end' ) ) );
+check( $has( $c['text'], 'así no se podrá publicar' ) && ! preg_match( '/digitalisimo-ia|[{}]/', $c['text'] ), 'T38: la tarjeta de insertar, en llano: ' . $c['text'] );
+
 echo "OK: $checks comprobaciones\n";

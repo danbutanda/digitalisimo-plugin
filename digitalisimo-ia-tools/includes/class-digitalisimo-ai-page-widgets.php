@@ -178,6 +178,14 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 	 * herramientas) publica como siempre.
 	 */
 	public static function publish_args( $args, $name = '' ) {
+		if ( ! is_array( $args ) || ! in_array( $name, array( 'elementor/publish-document', 'elementor/update-page-settings' ), true ) || ! is_callable( $args['execute_callback'] ?? null ) ) {
+			return self::guarded_args( $args, $name );
+		}
+		// Si con eso una ventana encendida quizá no se pueda cerrar en un celular, se pregunta: la casilla o, por MCP, el segundo paso.
+		return Digitalisimo_AI_Confirm::wrap( $name, self::guarded_args( $args, $name ), static function ( array $in ) use ( $name ) { return self::asked_doubt( $name, $in ); } );
+	}
+
+	private static function guarded_args( $args, $name ) {
 		if ( ! is_array( $args ) || ! is_callable( $args['execute_callback'] ?? null ) ) {
 			return $args;
 		}
@@ -237,7 +245,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			$args['execute_callback'] = static function ( ...$params ) use ( $inner ) {
 				$post_id = is_array( $params[0] ?? null ) ? (int) ( $params[0]['post_id'] ?? 0 ) : 0;
 				$had     = $post_id && current_user_can( 'edit_post', $post_id ) && self::own_pending( $post_id );
-				$trap    = $post_id && current_user_can( 'edit_post', $post_id ) && is_array( $params[0]['settings'] ?? null ) ? self::settings_trap( $post_id, $params[0]['settings'] ) : '';
+				$trap    = $post_id && current_user_can( 'edit_post', $post_id ) && is_array( $params[0]['settings'] ?? null ) ? self::trap_words( Digitalisimo_AI_Popup_Rules::traps( $post_id, self::settings_next( $post_id, $params[0]['settings'] ) ) ) : '';
 				if ( '' !== $trap ) {
 					return self::error( 'no_way_out', $trap, 409 );
 				}
@@ -262,7 +270,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			$auto    = $may ? self::own_autosave( $post_id ) : null;
 			$real    = $auto && self::base_of( $auto->ID ) !== self::design_of( $auto->ID );
 			$old     = $may && self::shelve_old_design( $post_id ) && $real;
-			$trap    = $may ? self::publish_trap( $post_id, $auto && ! $old ? (int) $auto->ID : 0 ) : '';
+			$trap    = $may ? self::trap_words( Digitalisimo_AI_Popup_Rules::traps( $post_id, self::publish_next( $auto && ! $old ? (int) $auto->ID : 0 ) ) ) : '';
 			if ( '' !== $trap ) {
 				return self::error( 'no_way_out', 'No lo publiqué. ' . $trap, 409 );
 			}
@@ -289,43 +297,60 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 
 	/** Lo que diría quien ejecuta esa petición si dejara una ventana encendida sin cierre; '' si no. Sólo lee. */
 	private static function asked_trap( $name, array $in ) {
-		$post_id = (int) ( $in['post_id'] ?? 0 );
+		$next = self::asked_next( $name, $in );
+		$trap = null === $next ? '' : self::trap_words( Digitalisimo_AI_Popup_Rules::traps( (int) $in['post_id'], $next ) );
+		return '' !== $trap && 'elementor/publish-document' === $name ? 'No lo publiqué. ' . $trap : $trap;
+	}
+
+	/** Lo que hay que preguntar antes de esa petición y a qué queda atada la respuesta; [] si nada. Sólo lee. */
+	private static function asked_doubt( $name, array $in ) {
+		$next  = self::asked_next( $name, $in );
+		$doubt = null === $next ? '' : Digitalisimo_AI_Popup_Rules::doubt( (int) $in['post_id'], $next );
+		if ( '' === $doubt ) {
+			return array();
+		}
+		$id = (int) $in['post_id'];
+		return array( 'doubt' => $doubt, 'state' => md5( (string) wp_json_encode( array( $next, self::stored_tree( $id ), get_post_meta( $id, '_elementor_page_settings', true ), get_post_status( $id ) ) ) ) );
+	}
+
+	/** Cómo quedaría a la vista esa página con esa petición (lo que entiende Popup_Rules); null si no es suya o no cambia nada de eso. */
+	private static function asked_next( $name, array $in ) {
+		$post_id = is_scalar( $in['post_id'] ?? 0 ) ? (int) ( $in['post_id'] ?? 0 ) : 0;
 		if ( $post_id <= 0 || ! current_user_can( 'edit_post', $post_id ) ) {
-			return '';
+			return null;
 		}
 		if ( 'elementor/update-page-settings' === $name ) {
-			return is_array( $in['settings'] ?? null ) ? self::settings_trap( $post_id, $in['settings'] ) : '';
+			return is_array( $in['settings'] ?? null ) ? self::settings_next( $post_id, $in['settings'] ) : null;
 		}
 		self::reread_post( $post_id );
 		$auto = self::own_autosave( $post_id );
 		// Lo hecho sobre un diseño que la página ya no tiene no se publica (shelve_old_design()).
-		$trap = self::publish_trap( $post_id, $auto && ! self::is_outdated( $auto->ID, $post_id ) ? (int) $auto->ID : 0 );
-		return '' !== $trap ? 'No lo publiqué. ' . $trap : '';
+		return self::publish_next( $auto && ! self::is_outdated( $auto->ID, $post_id ) ? (int) $auto->ID : 0 );
 	}
 
-	/** Por qué publicar eso (la página, con lo que esta persona tenga pendiente) dejaría una ventana encendida sin cómo cerrarla; '' si no. */
-	private static function publish_trap( $post_id, $auto ) {
+	/** Publicar: la página, con lo que esta persona tenga pendiente. */
+	private static function publish_next( $auto ) {
 		$next = array( 'on' => true );
 		if ( $auto ) {
 			$next['tree'] = self::stored_tree( $auto );
 			$set          = get_metadata( 'post', $auto, '_elementor_page_settings', true );
 			$next        += is_array( $set ) && $set ? array( 'settings' => $set ) : array();
 		}
-		return self::trap_words( Digitalisimo_AI_Popup_Rules::traps( $post_id, $next ) );
+		return $next;
 	}
 
-	/** Lo mismo de unos ajustes que se escriben a la vista: los de hoy con lo que cambia (null quita). */
-	private static function settings_trap( $post_id, array $sent ) {
+	/** Unos ajustes que se escriben a la vista: los de hoy con lo que cambia (null quita). */
+	private static function settings_next( $post_id, array $sent ) {
 		$set  = get_post_meta( (int) $post_id, '_elementor_page_settings', true );
 		$next = array( 'settings' => array_filter( array_merge( is_array( $set ) ? $set : array(), $sent ), function ( $v ) { return null !== $v; } ) );
 		if ( is_string( $sent['post_status'] ?? null ) ) {
 			$next['on'] = 'publish' === $sent['post_status'];
 		}
-		return self::trap_words( Digitalisimo_AI_Popup_Rules::traps( $post_id, $next ) );
+		return $next;
 	}
 
 	private static function trap_words( $trap ) {
-		return '' !== $trap ? 'Así ' . $trap . ' No cambié nada en el sitio.' : '';
+		return '' !== $trap ? 'Así ' . $trap . ' No cambié nada en el sitio.' . Digitalisimo_AI_Popup_Rules::HOW : '';
 	}
 
 	/** El diseño como está escrito en la base, sin pasar por el constructor. */
@@ -2795,7 +2820,15 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 				$names[]          = '«' . self::clip( '' !== $label ? $label : str_replace( '_', ' ', (string) $key ), 40 ) . '»';
 				$settings[ $key ] = self::GONE;
 			}
+			if ( is_array( $settings[ $key ] ) || ( is_string( $settings[ $key ] ) && preg_match( '/^\s*[\[{]/', $settings[ $key ] ) ) ) {
+				// La de un webhook que va con su tipo (el editor nuevo), como pareja {key, value} o dentro de un JSON escrito como texto.
+				$settings[ $key ] = Digitalisimo_AI_Widget_Schema::without_webhooks( $settings[ $key ], function ( $url ) use ( &$names ) {
+					$names[] = self::GONE === $url ? '' : '«webhook»';
+					return self::GONE;
+				}, (string) $key );
+			}
 		}
+		$names = array_values( array_filter( $names ) );
 		return $settings;
 	}
 
@@ -2830,6 +2863,13 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 				$copy[ $k ] = self::with_secrets( $one, $there );
 			}
 			return $copy;
+		}
+		if ( is_string( $copy ) && self::GONE !== $copy && false !== strpos( $copy, self::GONE ) ) {
+			// Dentro de un JSON escrito como texto: la que tiene ahora en el mismo orden.
+			$urls = array();
+			Digitalisimo_AI_Widget_Schema::without_webhooks( array( 'webhook' => $now ), function ( $url ) use ( &$urls ) { $urls[] = $url; return ''; } );
+			$how = false !== strpos( $copy . ( is_string( $now ) ? $now : '' ), '\\/' ) ? 0 : JSON_UNESCAPED_SLASHES;
+			return (string) preg_replace_callback( '/' . preg_quote( self::GONE, '/' ) . '/', function () use ( &$urls, $how ) { return $urls ? substr( (string) wp_json_encode( array_shift( $urls ), $how ), 1, -1 ) : ''; }, $copy );
 		}
 		return self::GONE === $copy ? ( is_string( $now ) ? $now : '' ) : $copy;
 	}
@@ -3411,7 +3451,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			$ctl  = $one && ! self::is_atomic( $one ) ? self::controls_of( $one ) : array();
 			foreach ( Digitalisimo_AI_Widget_Schema::sensitive( $new, $set, is_wp_error( $ctl ) ? array() : $ctl, $type, $had ) as $key => $kind ) {
 				// Lo que lleva etiquetas ya se comparó arriba, código por código.
-				if ( 'code' === $kind && ( ! Digitalisimo_AI_Content_Parts::runs( $set[ $key ] ) || preg_match( Digitalisimo_AI_Widget_Schema::RUNS_BY_KEY, (string) $key ) ) ) {
+				if ( 'code' === $kind && ( ! Digitalisimo_AI_Content_Parts::runs( $set[ $key ] ) || preg_match( Digitalisimo_AI_Widget_Schema::RUNS_BY_KEY, (string) $key ) || array_diff( Digitalisimo_AI_Widget_Schema::shortcodes( $set[ $key ] ), Digitalisimo_AI_Widget_Schema::shortcodes( $had[ $key ] ?? null ) ) ) ) {
 					return true;
 				}
 			}

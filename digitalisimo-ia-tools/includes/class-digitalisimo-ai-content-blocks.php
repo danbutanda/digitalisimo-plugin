@@ -869,6 +869,9 @@ final class Digitalisimo_AI_Content_Blocks extends Digitalisimo_AI_Content_Tool 
 			if ( ! current_user_can( 'delete_post', (int) $post->ID ) ) {
 				return self::forbidden( 'Tu usuario no puede borrar ese patrón.' );
 			}
+			if ( self::bin_on() && self::bin_alters( $post ) ) {
+				return self::error( 'filtered', 'El patrón «' . self::clip( $post->post_title ) . '» tiene código que tu usuario no puede guardar: al mandarlo a la papelera, el sitio se lo quitaría y no se podría regresar igual. No cambié nada. Que lo borre quien administra el sitio.', 403 );
+			}
 			return $plan + array( 'trash' => self::bin_on() );
 		}
 		if ( ! current_user_can( 'edit_post', (int) $post->ID ) ) {
@@ -974,6 +977,16 @@ final class Digitalisimo_AI_Content_Blocks extends Digitalisimo_AI_Content_Tool 
 		return $out;
 	}
 
+	/** Mandar a la papelera o sacar de ella guarda el contenido otra vez: ¿a esta persona el sitio se lo cambiaría? */
+	private static function bin_alters( $post ) {
+		foreach ( array( 'post_content', 'post_title', 'post_excerpt' ) as $column ) {
+			if ( self::would_save( $column, (string) ( $post->$column ?? '' ), (int) $post->ID ) !== (string) ( $post->$column ?? '' ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	protected static function took_effect( array $entry ) {
 		// Lo borrado para siempre también cuenta: «deshaz lo último» debe decir que no se puede, no deshacer otro cambio.
 		return '' !== (string) ( $entry['after'] ?? '' );
@@ -993,6 +1006,9 @@ final class Digitalisimo_AI_Content_Blocks extends Digitalisimo_AI_Content_Tool 
 		if ( 'pattern_delete' === $action ) {
 			if ( 'trash' !== (string) $post->post_status ) {
 				return self::error( 'gone', self::ucfirst( $what ) . ' ya no está en la papelera.', 412 );
+			}
+			if ( self::bin_alters( $post ) ) {
+				return self::error( 'filtered', self::ucfirst( $what ) . ' tiene código que tu usuario no puede guardar: al sacarlo de la papelera, el sitio se lo quitaría. No cambié nada. Que lo deshaga quien administra el sitio.', 403 );
 			}
 			return current_user_can( 'delete_post', (int) $post->ID ) ? array( 'post' => $post, 'what' => $what ) : self::forbidden( 'Tu usuario no puede deshacer ese cambio.' );
 		}

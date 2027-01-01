@@ -383,6 +383,10 @@ final class Digitalisimo_AI_Assistant_Card {
 			);
 			$card  = self::generic( $entry, $input, (string) $kind, $named );
 		}
+		if ( ! $own && class_exists( 'Digitalisimo_AI_Confirm', false ) && class_exists( 'Digitalisimo_AI_Popup_Rules', false ) ) {
+			// Publicar a la vista una ventana que quizá no se pueda cerrar en un celular: se dice y se marca.
+			$card = Digitalisimo_AI_Popup_Rules::ask( $card, Digitalisimo_AI_Confirm::doubt( $name, $input ) );
+		}
 		$card = array_merge( array( 'undo' => false, 'final' => '', 'ack' => false, 'ack_label' => '' ), $card );
 		// Lo que la herramienta pone en la entrada al confirmar (p. ej. el código de un solo uso de una guía que cobra):
 		// lo arma el servidor, se guarda con la acción y nunca lo escribe el modelo ni se muestra.

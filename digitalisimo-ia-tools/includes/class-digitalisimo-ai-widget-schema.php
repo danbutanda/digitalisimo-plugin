@@ -83,13 +83,33 @@ final class Digitalisimo_AI_Widget_Schema {
 		if ( ! is_object( $widget ) || ! method_exists( $widget, 'get_controls' ) ) {
 			return $out;
 		}
-		foreach ( self::admin_controls( $widget ) as $name => $control ) {
+		$all = self::admin_controls( $widget );
+		self::free_skins( $widget );
+		foreach ( $all as $name => $control ) {
 			if ( is_array( $control ) ) {
 				$key         = (string) ( $control['name'] ?? $name );
 				$out[ $key ] = self::normal( array( 'name' => $key ) + $control );
 			}
 		}
 		return self::with_devices( $out );
+	}
+
+	/**
+	 * Leer los controles deja las pieles de ese tipo (una sola por tipo, para toda la petición) atadas a la instancia que se leyó, que
+	 * no tiene datos: guardar después una página con ese widget revienta si la piel le pide un ajuste. Se atan a una vacía, con datos.
+	 */
+	public static function free_skins( $widget ) {
+		$plugin = class_exists( '\\Elementor\\Plugin' ) ? \Elementor\Plugin::$instance : null;
+		$skins  = $plugin && isset( $plugin->elements_manager ) && method_exists( $widget, 'get_skins' ) && method_exists( $plugin->elements_manager, 'create_element_instance' ) ? $widget->get_skins() : array();
+		if ( ! $skins || ! is_array( $skins ) ) {
+			return;
+		}
+		$blank = $plugin->elements_manager->create_element_instance( array( 'id' => '0', 'elType' => 'widget', 'widgetType' => (string) $widget->get_name(), 'settings' => array(), 'elements' => array() ) );
+		foreach ( $blank ? $skins : array() as $skin ) {
+			if ( is_object( $skin ) && method_exists( $skin, 'set_parent' ) ) {
+				$skin->set_parent( $blank );
+			}
+		}
 	}
 
 	/**
@@ -176,6 +196,11 @@ final class Digitalisimo_AI_Widget_Schema {
 		$points = $plugin && isset( $plugin->breakpoints ) && is_object( $plugin->breakpoints ) && method_exists( $plugin->breakpoints, 'get_active_breakpoints' ) ? array_keys( (array) $plugin->breakpoints->get_active_breakpoints() ) : array( 'tablet', 'mobile' );
 		$known  = array_values( array_intersect( self::DEVICES, $points ) );
 		return $known;
+	}
+
+	/** ¿Ese tamaño de pantalla está encendido en el sitio? Lo escondido en uno apagado se ve. */
+	public static function has_screen( $name ) {
+		return 'desktop' === $name || in_array( $name, self::screens(), true );
 	}
 
 	/** Un control con su tipo ya traducido (TYPE_ALIASES); el original queda en `own_type`. */
@@ -459,6 +484,7 @@ final class Digitalisimo_AI_Widget_Schema {
 	/** Un valor como lo ve el modelo: sin claves, sin el secreto de un webhook y sin el correo entero de nadie. */
 	public static function seen( $key, $value, $control = null ) {
 		if ( is_array( $value ) ) {
+			$value  = self::without_webhooks( $value, array( 'Digitalisimo_AI_Assistant_Tools', 'webhook_words' ), (string) $key );
 			$fields = is_array( $control ) && 'repeater' === (string) ( $control['type'] ?? '' ) ? self::fields( $control ) : null;
 			foreach ( $value as $k => $v ) {
 				if ( null !== $fields && is_array( $v ) ) {
@@ -511,6 +537,48 @@ final class Digitalisimo_AI_Widget_Schema {
 			return '';
 		}
 		return '' !== $m[2] || '' !== trim( $m[4], '/\\ ' ) ? ( '' !== $m[3] ? $m[1] . $m[3] : '…' ) : '';
+	}
+
+	/**
+	 * Un dato con la dirección secreta de cada webhook cambiada por lo que diga `$with( dirección, servidor )`, venga como venga:
+	 * suelta, en una lista, con su tipo (`{"$$type":"string","value":…}`, el editor nuevo), como pareja (`{"key":"webhooks","value":…}`)
+	 * o dentro de un JSON escrito como texto.
+	 *
+	 * @param string $key Cómo se llama el dato (o el que lo lleva adentro).
+	 */
+	public static function without_webhooks( $value, callable $with, $key = '', $depth = 0 ) {
+		if ( is_object( $value ) ) {
+			$value = json_decode( (string) wp_json_encode( $value ), true );
+		}
+		if ( is_array( $value ) ) {
+			$named = '';
+			foreach ( array( 'key', 'control', 'name', 'setting', 'field', 'option' ) as $one ) {
+				$named = '' === $named && is_string( $value[ $one ] ?? null ) && false !== stripos( $value[ $one ], 'webhook' ) ? $value[ $one ] : $named;
+			}
+			foreach ( $depth < 32 ? $value : array() as $k => $one ) {
+				$own         = is_string( $k ) && false !== stripos( $k, 'webhook' );
+				$value[ $k ] = self::without_webhooks( $one, $with, $own ? $k : ( '' !== $named && ! in_array( $k, array( 'key', 'control', 'name', 'setting', 'field', 'option' ), true ) ? $named : $key ), $depth + 1 );
+			}
+			return $value;
+		}
+		if ( ! is_string( $value ) || '' === $value ) {
+			return $value;
+		}
+		if ( false !== stripos( $value, 'webhook' ) && preg_match( '/^\s*[\[{]/', $value ) && is_array( json_decode( $value, true ) ) ) {
+			$found = array();
+			self::without_webhooks( json_decode( $value, true ), function ( $url ) use ( &$found ) { $found[] = $url; return ''; }, $key, $depth + 1 );
+			foreach ( $found as $url ) {
+				$hide  = (string) call_user_func( $with, $url, self::webhook_host( 'webhook', $url ) );
+				$value = str_replace( array_map( function ( $how ) use ( $url ) { return substr( (string) wp_json_encode( $url, $how ), 1, -1 ); }, array( 0, JSON_UNESCAPED_SLASHES, JSON_UNESCAPED_UNICODE, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) ), $hide, $value, $n );
+				if ( ! $n ) {
+					return call_user_func( $with, $value, '…' ); // Escrita con otras claves de escape: se tapa el texto entero.
+				}
+			}
+			return $value;
+		}
+		// El nombre exacto de un webhook, con cualquier dirección; uno parecido (`webhook_label`), sólo si es una dirección completa.
+		$host = self::is_webhook( $key ) || ( false !== stripos( (string) $key, 'webhook' ) && preg_match( '#^\s*(?:[a-z][a-z0-9+.-]*:)?[/\\\\]{2}#i', $value ) ) ? self::webhook_host( 'webhook', $value ) : '';
+		return '' !== $host ? call_user_func( $with, $value, $host ) : $value;
 	}
 
 	/**

@@ -122,6 +122,19 @@ abstract class Posts_Base extends \Elementor\Widget_Base {
 		return 'posts';
 	}
 
+	/**
+	 * La piel de ESTE widget. El núcleo guarda una sola por tipo y su widget es el último que registró sus controles: si alguien los
+	 * había leído de la instancia del tipo (que no tiene datos), pedirle un ajuste a la piel reventaba al guardar la página; y con dos
+	 * listados en ella, el segundo decidía sus recursos con los ajustes del primero.
+	 */
+	public function get_current_skin() {
+		$skin = parent::get_current_skin();
+		if ( $skin ) {
+			$skin->set_parent( $this );
+		}
+		return $skin;
+	}
+
 	/** Entradas por página: el control de la piel actual (`<piel>_posts_per_page`), como PRO. */
 	protected function get_posts_per_page_value() {
 		$skin = $this->get_current_skin();

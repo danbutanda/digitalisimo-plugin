@@ -909,6 +909,23 @@ $r   = $D::execute( array( 'action' => 'set', 'post_id' => $win, 'settings' => a
 get_post( $win )->post_status = 'publish';
 $z   = $D::execute( array( 'action' => 'undo', 'change_id' => $r['change_id'] ?? '' ) );
 check( ! is_wp_error( $r ) && 409 === $stat( $z ) && 'yes' === $GLOBALS['meta'][ $win ]['_elementor_page_settings']['close_button'], 'D23: deshacer cuando ya está encendida, si la deja sin cierre, no: ' . $msg( $z ) );
+// Si no se puede saber (una foto adentro), se pregunta: casilla y, por el MCP, segundo paso; también al deshacer.
+$DES = 'digitalisimo-ia/builder-design';
+$GLOBALS['meta'][ $win ]['_elementor_data'] = json_encode( array( array( 'id' => 'im00001', 'elType' => 'widget', 'widgetType' => 'image', 'settings' => array( 'image' => array( 'url' => 'https://x.test/a.jpg' ) ), 'elements' => array() ) ) );
+$GLOBALS['meta'][ $win ]['_elementor_page_settings'] = array( 'close_button' => 'yes', 'overlay' => 'yes', 'hide_title' => 'yes' );
+$off = array( 'action' => 'set', 'post_id' => $win, 'settings' => array( 'close_button' => false ) );
+$mid = serialize( $GLOBALS['meta'][ $win ]['_elementor_page_settings'] );
+$c2  = $D::card( $off );
+check( ! empty( $c2['ack'] ) && false !== strpos( $c2['text'], 'No pude saber cuánto ocupa la ventana «Aviso de hoy» en un celular' ) && ! preg_match( '/digitalisimo-ia|[{}]/', $c2['text'] ), 'D23: quitarle el botón a una con una foto lleva casilla: ' . t_json( $c2 ) );
+$r   = $run( $DES, $off );
+check( true === ( $r['needs_confirmation'] ?? null ) && $mid === serialize( $GLOBALS['meta'][ $win ]['_elementor_page_settings'] ), 'D23: por el MCP, segundo paso sin escribir: ' . $msg( $r ) );
+$r   = $run( $DES, $off + array( 'confirm_code' => $r['confirm_code'] ?? '' ) );
+check( ! is_wp_error( $r ) && 'yes' !== ( $GLOBALS['meta'][ $win ]['_elementor_page_settings']['close_button'] ?? 'yes' ), 'D23: con el código, sí: ' . $msg( $r ) );
+$c2  = $D::card( array( 'action' => 'set', 'post_id' => $win, 'settings' => array( 'hide_title' => false ) ) );
+check( $c2 && empty( $c2['ack'] ), 'D23: otro ajuste después no vuelve a preguntar: ' . t_json( $c2 ) );
+$r   = $D::execute( array( 'action' => 'set', 'post_id' => $win, 'settings' => array( 'close_button' => true ) ) );
+$c2  = $D::card_filter( null, $DES, array( 'action' => 'undo', 'change_id' => $r['change_id'] ?? '' ) );
+check( ! empty( $c2['ack'] ) && false !== strpos( $c2['text'], 'No pude saber' ), 'D23: deshacer el que le puso su botón, también pregunta: ' . $msg( $r ) . t_json( $c2 ) );
 foreach ( glob( $GLOBALS['d_up'] . '/*' ) as $f ) unlink( $f );
 rmdir( $GLOBALS['d_up'] );
 @unlink( sys_get_temp_dir() . '/digi-fuera-' . getmypid() . '.woff' );

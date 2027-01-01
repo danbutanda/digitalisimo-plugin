@@ -2290,12 +2290,11 @@ final class Digitalisimo_AI_Assistant_Tools {
 		if ( is_object( $value ) ) {
 			$value = json_decode( (string) wp_json_encode( $value ), true );
 		}
+		$value = 0 === $depth ? self::no_webhooks( $value ) : $value;
 		if ( is_array( $value ) ) {
 			foreach ( $value as $key => $item ) {
 				if ( is_string( $key ) && self::is_secret( $key ) && is_scalar( $item ) && '' !== (string) $item && ! is_bool( $item ) && ! self::names_a_setting( $key, $item, $value, $tool ) ) {
 					$value[ $key ] = self::MASK;
-				} elseif ( is_string( $key ) && '' !== self::webhook_shown( $key, $item ) ) {
-					$value[ $key ] = self::webhook_shown( $key, $item );
 				} else {
 					$value[ $key ] = self::mask( $item, $depth + 1, $tool );
 				}
@@ -2321,14 +2320,14 @@ final class Digitalisimo_AI_Assistant_Tools {
 		return (bool) preg_match( self::SECRET_KEYS, (string) $key ) && ! preg_match( self::PUBLIC_KEYS, (string) $key );
 	}
 
-	/** La dirección de un webhook es su clave: se dice a qué servidor va y nada más. '' si no lleva nada que tapar. */
-	private static function webhook_shown( $key, $value ) {
-		if ( ! is_string( $value ) || false === stripos( (string) $key, 'webhook' ) ) {
-			return '';
-		}
+	/** La dirección de un webhook es su clave: se dice a qué servidor va y nada más, esté escrita donde esté. */
+	private static function no_webhooks( $value ) {
 		require_once __DIR__ . '/class-digitalisimo-ai-widget-schema.php';
-		$host = Digitalisimo_AI_Widget_Schema::webhook_host( $key, $value );
-		return '' === $host ? '' : $host . '/' . self::MASK;
+		return Digitalisimo_AI_Widget_Schema::without_webhooks( $value, array( __CLASS__, 'webhook_words' ) );
+	}
+
+	public static function webhook_words( $url, $host ) {
+		return $host . '/' . self::MASK;
 	}
 
 	/** Quita de un texto las claves de proveedor configuradas y lo que tiene forma de clave de API. */
@@ -2476,6 +2475,7 @@ final class Digitalisimo_AI_Assistant_Tools {
 	}
 
 	private static function card_walk( $value, array &$st, $depth, $key ) {
+		$value = 0 === $depth ? self::no_webhooks( $value ) : $value;
 		if ( is_array( $value ) ) {
 			if ( $depth > 32 ) {
 				return $value;
@@ -2493,8 +2493,6 @@ final class Digitalisimo_AI_Assistant_Tools {
 			return $out;
 		}
 		if ( is_string( $value ) ) {
-			$safe  = self::webhook_shown( $key, $value );
-			$value = '' !== $safe ? $safe : $value;
 			self::inspect( $value, (string) $key, $st );
 			return self::visible( $value, $st );
 		}

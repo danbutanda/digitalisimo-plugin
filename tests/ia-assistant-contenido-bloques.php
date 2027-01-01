@@ -363,5 +363,20 @@ $GLOBALS['users'][1]['caps'] = array_values( array_diff( $caps, array( 'unfilter
 $sin = $mk( array( 'post_title' => 'Con correo', 'post_content' => "<!-- wp:paragraph -->\n<p>Hola.</p>\n<!-- /wp:paragraph -->" ) );
 $ev  = t_ask( $NAME, array( 'action' => 'replace', 'post_id' => $sin, 'block' => '1', 'content' => "<!-- wp:paragraph -->\n<p>Escribe a <ana@tienda.test></p>\n<!-- /wp:paragraph -->" ) );
 check( ! t_card( $ev ) && false === strpos( $said(), 'código' ) && false !== strpos( $said(), 'sin esos signos' ), 'B15: ' . $said() );
+// B16: mandar a la papelera (o sacar de ella) un patrón guarda su contenido otra vez: si a esta persona se lo cambiaría, no.
+$raro = "<!-- wp:html -->\n<iframe src=\"https://mapa.test/\"></iframe><script>uno()</script>\n<!-- /wp:html -->";
+$pc   = $mk( array( 'post_type' => 'wp_block', 'post_title' => 'Con mapa', 'post_content' => $raro ) );
+$sano = $mk( array( 'post_type' => 'wp_block', 'post_title' => 'Sin código', 'post_content' => "<!-- wp:paragraph -->\n<p>Hola.</p>\n<!-- /wp:paragraph -->" ) );
+$ev   = t_ask( $NAME, array( 'action' => 'pattern_delete', 'pattern' => 'Con mapa' ) );
+check( ! t_card( $ev ) && false !== strpos( $said(), 'tiene código que tu usuario no puede guardar' ) && 'publish' === $GLOBALS['posts'][ $pc ]->post_status && $raro === $C( $pc ), 'B16: sin HTML libre, borrar uno con código no se propone: ' . $said() );
+t_yes( t_ask( $NAME, array( 'action' => 'pattern_delete', 'pattern' => 'Sin código' ) ) );
+check( 'trash' === $GLOBALS['posts'][ $sano ]->post_status, 'B16: uno sin código, sí: ' . $said() );
+$GLOBALS['users'][1]['caps'] = $caps;
+t_yes( t_ask( $NAME, array( 'action' => 'pattern_delete', 'pattern' => 'Con mapa' ) ) );
+$hecho = t_sent()['datos']['change_id'] ?? '';
+check( 'trash' === $GLOBALS['posts'][ $pc ]->post_status, 'B16: quien sí puede ponerlo, sí lo borra: ' . $said() );
+$GLOBALS['users'][1]['caps'] = array_values( array_diff( $caps, array( 'unfiltered_html' ) ) );
+$ev   = t_ask( $NAME, array( 'action' => 'undo', 'change_id' => $hecho ) );
+check( ! t_card( $ev ) && false !== strpos( $said(), 'al sacarlo de la papelera' ) && 'trash' === $GLOBALS['posts'][ $pc ]->post_status && $raro === $C( $pc ), 'B16: ni sacarlo de la papelera sin ese permiso: ' . $said() );
 $GLOBALS['users'][1]['caps'] = $caps;
 echo "OK ia-assistant-contenido-bloques: {$GLOBALS['checks']} comprobaciones\n";

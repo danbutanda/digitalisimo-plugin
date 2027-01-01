@@ -140,7 +140,7 @@ namespace {
 				'open_selector'           => array( 'type' => 'text', 'tab' => 'settings', 'section' => 'section_x', 'label' => 'Open By Selector' ),
 				'custom_css'              => array( 'type' => 'code', 'tab' => 'advanced', 'label' => 'CSS' ),
 				'digitalisimo_tb_priority' => array( 'type' => 'number', 'tab' => 'settings', 'section' => 'section_x', 'label' => 'Prioridad', 'min' => 1, 'max' => 99 ),
-			);
+			) + (array) ( $GLOBALS['tb_more'] ?? array() ); // Más ajustes, para quien los pida.
 		}
 		public function save( array $data ) {
 			if ( isset( $data['elements'] ) ) update_post_meta( $this->id, '_elementor_data', wp_slash( json_encode( isset( $GLOBALS['tb_save'] ) ? call_user_func( $GLOBALS['tb_save'], $data['elements'] ) : $data['elements'] ) ) );

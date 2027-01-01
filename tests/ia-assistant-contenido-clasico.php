@@ -692,4 +692,27 @@ check( is_wp_error( $r ) && 409 === $r->get_error_data()['status'] && false !== 
 get_post( $k_win )->post_status = 'draft';
 check( ! is_wp_error( Digitalisimo_AI_Classic_Content::execute( $k_in ) ), 'KP: apagada, sí' );
 
+// Deshacer pasa por el mismo freno; y lo que no se sabe medir se pregunta (casilla; por el MCP, segundo paso).
+$k_big  = Digitalisimo_AI_Classic_Content::execute( array( 'changes' => array( array( 'key' => 'title', 'value' => 'Corto' ) ) ) + $k_in );
+get_post( $k_win )->post_status = 'publish';
+$k_raw  = get_post_meta( $k_win, '_elementor_data', true );
+$r      = Digitalisimo_AI_Classic_Content::execute( array( 'action' => 'undo', 'change_id' => $k_big['change_id'] ?? '' ) );
+check( is_wp_error( $r ) && 409 === $r->get_error_data()['status'] && false !== strpos( $r->get_error_message(), 'sin cómo cerrarla' ) && $k_raw === get_post_meta( $k_win, '_elementor_data', true ), 'KP: deshacer hacia el texto que la llenaba, encendida, no: ' . ( is_wp_error( $r ) ? $r->get_error_message() : t_json( $r ) ) );
+$k_win2 = k_doc( 'popup', 'Con fondo', array( k_w( 'pp00002', 'heading', array( 'title' => 'Promo' ) + $k_px ) ), 'publish', 'elementor_library' );
+$GLOBALS['meta'][ $k_win2 ]['_elementor_page_settings'] = array( 'close_button' => '', 'overlay' => 'yes' );
+$k_ask  = function ( $text ) use ( $k_win2 ) { return array( 'action' => 'update', 'post_id' => $k_win2, 'element_id' => 'pp00002', 'changes' => array( array( 'key' => 'title', 'value' => $text ) ) ); };
+$k_card = Digitalisimo_AI_Classic_Content::card( $k_ask( 'Promo de hoy' ) );
+check( $k_card && empty( $k_card['ack'] ) && false === strpos( $k_card['text'], 'No pude saber' ), 'KP: un texto corto en una que se quita tocando fuera, sin preguntar: ' . t_json( $k_card ) );
+$k_mid  = trim( str_repeat( 'Mucho texto ', 80 ) );
+$k_card = Digitalisimo_AI_Classic_Content::card( $k_ask( $k_mid ) );
+check( ! empty( $k_card['ack'] ) && false !== strpos( $k_card['text'], 'No pude saber cuánto ocupa la ventana «Con fondo» en un celular' ) && ! preg_match( '/digitalisimo-ia|[{}]/', $k_card['text'] ), 'KP: uno que quizá llene un celular chico lleva casilla: ' . t_json( $k_card ) );
+$k_raw  = get_post_meta( $k_win2, '_elementor_data', true );
+$r      = wp_get_ability( $TOOL )->execute( $k_ask( $k_mid ) );
+check( true === ( $r['needs_confirmation'] ?? null ) && $k_raw === get_post_meta( $k_win2, '_elementor_data', true ), 'KP: y por el MCP, segundo paso sin escribir: ' . t_json( $r ) );
+$r      = wp_get_ability( $TOOL )->execute( $k_ask( $k_mid ) + array( 'confirm_code' => $r['confirm_code'] ?? '' ) );
+check( is_array( $r ) && ! empty( $r['ok'] ), 'KP: con el código se cambia: ' . t_json( $r ) );
+$r      = Digitalisimo_AI_Classic_Content::execute( $k_ask( 'Otra vez corta' ) );
+$k_card = Digitalisimo_AI_Classic_Content::card_filter( null, $TOOL, array( 'action' => 'undo', 'change_id' => $r['change_id'] ?? '' ) );
+check( ! empty( $k_card['ack'] ) && false !== strpos( $k_card['text'], 'No pude saber' ), 'KP: deshacer hacia el largo también pregunta: ' . t_json( $k_card ) );
+
 echo "OK: $checks comprobaciones\n";

@@ -426,7 +426,7 @@ final class Digitalisimo_AI_Builder_Design extends Digitalisimo_AI_Builder_Tool 
 	/** Esos ajustes se ven enseguida: por qué dejarían una ventana encendida sin cómo cerrarla, o null. */
 	private static function trapped( $id, array $target ) {
 		$trap = Digitalisimo_AI_Popup_Rules::traps( $id, array( 'settings' => $target ) );
-		return '' !== $trap ? self::error( 'no_way_out', 'Así ' . $trap . ' No cambié nada.', 409 ) : null;
+		return '' !== $trap ? self::error( 'no_way_out', 'Así ' . $trap . ' No cambié nada.' . Digitalisimo_AI_Popup_Rules::HOW, 409 ) : null;
 	}
 
 	/** ¿Alguien dejó cambios sin publicar en los ajustes generales, en el editor? Su nombre, o ''. */
@@ -1058,7 +1058,7 @@ final class Digitalisimo_AI_Builder_Design extends Digitalisimo_AI_Builder_Tool 
 			$card['ack']       = true;
 			$card['ack_label'] = $used ? 'Sí, quiero quitarlo aunque se use.' : 'Sí, aunque esos cambios sin publicar pasen al historial.';
 		}
-		return $card;
+		return $plan['kit'] ? $card : Digitalisimo_AI_Popup_Rules::ask( $card, Digitalisimo_AI_Popup_Rules::doubt( $plan['id'], array( 'settings' => $plan['target'] ) ) );
 	}
 
 	/** El nombre de un color o tipografía global a partir de `globals/colors?id=…`. */
@@ -1104,6 +1104,6 @@ final class Digitalisimo_AI_Builder_Design extends Digitalisimo_AI_Builder_Tool 
 			$css     = (string) $entry['was']['custom_css'];
 			$card   += array( 'details' => self::code_rows( 'CSS que regresa', $css ), 'final' => 'Regresa código (CSS) que corre en el equipo de cada visitante.' . self::hosts_words( $css ) . self::long_words( $css ), 'ack' => true, 'ack_label' => self::CODE_ACK );
 		}
-		return $card;
+		return ! empty( $entry['kit'] ) ? $card : Digitalisimo_AI_Popup_Rules::ask( $card, Digitalisimo_AI_Popup_Rules::doubt( $plan['id'], array( 'settings' => $plan['target'] ) ) );
 	}
 }

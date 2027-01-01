@@ -15,6 +15,10 @@ final class Digitalisimo_AI_Popup_Bar {
 	const MAX_SIDE = 60;
 	/** La pantalla más angosta en la que manda cada tamaño, y de cuál toma lo que no diga. */
 	const SCREENS = array( 'widescreen' => array( 1600, '' ), '' => array( 1025, '' ), 'laptop' => array( 1025, '' ), 'tablet_extra' => array( 881, 'laptop' ), 'tablet' => array( 768, 'tablet_extra' ), 'mobile_extra' => array( 481, 'tablet' ), 'mobile' => array( 360, 'mobile_extra' ) );
+	/** En qué pantallas (ancho y alto a la vista) se busca un lugar libre para tocar fuera: la más chica de cada tamaño y una grande. */
+	const VIEWS = array( 'widescreen' => array( array( 1600, 800 ), array( 2400, 1300 ) ), '' => array( array( 1025, 600 ), array( 1920, 1000 ) ), 'laptop' => array( array( 1025, 600 ), array( 1366, 700 ) ), 'tablet_extra' => array( array( 881, 700 ), array( 1200, 900 ) ), 'tablet' => array( array( 768, 900 ), array( 1024, 1300 ) ), 'mobile_extra' => array( array( 481, 560 ), array( 880, 900 ) ), 'mobile' => array( array( 360, 560 ), array( 430, 800 ) ) );
+	/** Lo que debe sobrar, en px, a lo ancho o a lo alto, para tocar fuera sin buscarle. */
+	const ROOM = 80;
 	/** Lo que mide la letra de cada etiqueta si nadie dice otra cosa. */
 	const TAGS = array( 'h1' => 40, 'h2' => 32, 'h3' => 28, 'h4' => 24, 'h5' => 20, 'h6' => 18, 'div' => 18, 'span' => 18, 'p' => 18 );
 
@@ -35,6 +39,7 @@ final class Digitalisimo_AI_Popup_Bar {
 		'divider'      => array( 'style', 'look', 'weight', 'gap', 'width', 'separator_type', 'pattern_spacing_flag', 'pattern_round_flag' ),
 		'countdown'    => array( 'countdown_type', 'due_date', 'evergreen_counter_hours', 'evergreen_counter_minutes', 'show_days', 'show_hours', 'show_minutes', 'show_seconds', 'show_labels', 'label_display', 'container_width', 'boxes_alignment', 'box_spacing', 'box_padding' ),
 		'social-icons' => array( 'social_icon_list', 'shape', 'icon_color', 'icon_primary_color', 'icon_secondary_color', 'icon_size', 'icon_padding', 'icon_spacing', 'row_gap', 'border_width' ),
+		'spacer'       => array( 'space' ),
 		'link'         => array( 'template_id' ),
 	);
 	/** Y las de cualquier widget. */
@@ -45,24 +50,111 @@ final class Digitalisimo_AI_Popup_Bar {
 
 	/** @var array|null Lo que dice el diseño general del sitio, en esta comprobación. */
 	private static $kit = null;
+	/** @var int[]|null La pantalla (ancho y alto) de room(): ahí lo que no se conoce no niega, sólo se cuenta en `$unknown`. */
+	private static $view = null;
+	private static $unknown = 0;
 
 	/**
 	 * @param array $settings Los ajustes de la ventana.
 	 * @param array $tree     Sus piezas (con las de sus plantillas enlazadas por leer).
+	 * @param array|null $on  En qué tamaños de pantalla (las claves de SCREENS); null, en todos.
 	 */
-	public static function fits( array $settings, array $tree ) {
+	public static function fits( array $settings, array $tree, $on = null ) {
 		if ( 'yes' === (string) ( $settings['overlay'] ?? 'yes' ) || ! self::blank( $settings['prevent_scroll'] ?? '' ) || ! self::known( 'popup', $settings ) ) {
 			return false;
 		}
-		$kit       = function_exists( 'get_option' ) ? (int) get_option( 'elementor_active_kit', 0 ) : 0;
-		$kit       = $kit ? get_post_meta( $kit, '_elementor_page_settings', true ) : array();
-		self::$kit = is_array( $kit ) ? $kit : array();
-		foreach ( array_keys( self::SCREENS ) as $on ) {
-			if ( ! ( self::whole( $settings, $tree, $on ) <= self::MAX_HEIGHT ) ) {
+		self::read_kit();
+		foreach ( null === $on ? array_keys( self::SCREENS ) : $on as $screen ) {
+			if ( ! ( self::whole( $settings, $tree, $screen ) <= self::MAX_HEIGHT ) ) {
 				return false;
 			}
 		}
 		return true;
+	}
+
+	/** ¿Con esos ajustes no es ni más ancha ni más alta que con los de antes, en ninguna pantalla? Lo que no se sabe comparar, no. */
+	public static function shrinks( array $now, array $next ) {
+		try {
+			foreach ( self::VIEWS as $on => $views ) {
+				foreach ( $views as $view ) {
+					self::$view = $view;
+					$wide       = function ( array $set ) use ( $on, $view ) {
+						$width = self::at( $set, 'width', $on, array( 'unit' => 'px', 'size' => 640 ) );
+						return is_array( $width ) ? ( '%' === ( $width['unit'] ?? '' ) ? $view[0] * (float) ( $width['size'] ?? 0 ) / 100 : self::px( $width ) ) : INF;
+					};
+					$tall = function ( array $set ) use ( $on, $view ) {
+						$type = self::at( $set, 'height_type', $on, 'auto' );
+						return 'fit_to_screen' === $type ? $view[1] : ( 'custom' === $type ? self::px( self::at( $set, 'height', $on, array( 'unit' => 'px', 'size' => 380 ) ) ) : 'auto' );
+					};
+					list( $a, $b, $c, $d ) = array( min( $view[0], $wide( $now ) ), min( $view[0], $wide( $next ) ), $tall( $now ), $tall( $next ) );
+					// De lo que mida su contenido a la pantalla entera o a un alto fijo no se sabe; al revés, sólo desde la pantalla entera.
+					$tops = $c === $d || ( 'auto' === $d ? $c === $view[1] : ( 'auto' !== $c && min( $view[1], $d ) <= min( $view[1], $c ) ) );
+					// Más angosta con el alto de su contenido puede crecer unos renglones: aun así es achicarla.
+					if ( ( $a !== $b && ( ! is_finite( $b ) || $b <= 0 || $b > $a ) ) || ! $tops ) {
+						return false;
+					}
+					foreach ( array( 'padding', 'margin', 'border_width' ) as $key ) {
+						list( $was, $is ) = array( self::sides( $now, $key, $on ), self::sides( $next, $key, $on ) );
+						if ( $was !== $is && ( ! is_finite( $is[0] + $is[1] ) || $is[0] > $was[0] || $is[1] > $was[1] ) ) {
+							return false;
+						}
+					}
+				}
+			}
+			return true;
+		} finally {
+			self::$view = null;
+		}
+	}
+
+	private static function read_kit() {
+		$kit       = function_exists( 'get_option' ) ? (int) get_option( 'elementor_active_kit', 0 ) : 0;
+		$kit       = $kit ? get_post_meta( $kit, '_elementor_page_settings', true ) : array();
+		self::$kit = is_array( $kit ) ? $kit : array();
+	}
+
+	/**
+	 * ¿Queda afuera de la ventana un lugar donde tocar para cerrarla, en ese tamaño de pantalla? `yes` si sobra espacio claro en
+	 * cualquiera; `no` si no sobra en ninguna ni contando sólo lo que se sabe medir; `` si no se puede saber.
+	 */
+	public static function room( array $settings, array $tree, $on ) {
+		$out = array();
+		foreach ( self::VIEWS[ $on ] as $view ) {
+			$width = self::at( $settings, 'width', $on, array( 'unit' => 'px', 'size' => 640 ) );
+			$wide  = is_array( $width ) && is_numeric( $width['size'] ?? '' ) ? ( in_array( $width['unit'] ?? '', array( 'vw', '%' ), true ) ? $view[0] * $width['size'] / 100 : self::px( $width ) ) : INF;
+			if ( $wide <= $view[0] - self::ROOM ) {
+				$out[] = 'yes';
+				continue;
+			}
+			list( $high, $unknown ) = self::weigh( $settings, $tree, $on, $view );
+			$out[] = $high > $view[1] - self::ROOM ? 'no' : ( $unknown ? '' : 'yes' );
+		}
+		return 1 === count( array_unique( $out ) ) ? $out[0] : '';
+	}
+
+	/** El alto de la ventana en esa pantalla contando lo que se sabe medir, y cuántas cosas suyas no se saben. @return array{0:float,1:int} */
+	public static function weigh( array $settings, array $tree, $on = 'mobile', array $view = self::VIEWS['mobile'][0] ) {
+		self::read_kit();
+		self::$view    = $view;
+		self::$unknown = self::known( 'popup', $settings ) ? 0 : 1;
+		try {
+			$type = self::at( $settings, 'height_type', $on, 'auto' );
+			if ( 'fit_to_screen' === $type ) {
+				return array( $view[1], 0 );
+			}
+			if ( 'custom' === $type ) {
+				// Con su propio alto, lo que no cabe se recorre por dentro: no la hace crecer.
+				$high = self::px( self::at( $settings, 'height', $on, array( 'unit' => 'px', 'size' => 380 ) ) );
+				return array( is_finite( $high ) ? min( $high, $view[1] ) : 0, is_finite( $high ) ? 0 : 1 );
+			}
+			$width = self::at( $settings, 'width', $on, array( 'unit' => 'px', 'size' => 640 ) );
+			$width = min( $view[0], is_array( $width ) && is_numeric( $width['size'] ?? '' ) ? ( in_array( $width['unit'] ?? '', array( 'vw', '%' ), true ) ? $view[0] * $width['size'] / 100 : self::px( $width ) ) : $view[0] );
+			$pad   = self::sides( $settings, 'padding', $on );
+			$high  = self::stack( $tree, $width - ( is_finite( $pad[1] ) ? $pad[1] : 0 ), $on, 0, 0 ) + ( is_finite( $pad[0] ) ? $pad[0] : 0 );
+			return array( $high, self::$unknown + ( is_finite( $pad[0] ) ? 0 : 1 ) );
+		} finally {
+			self::$view = null;
+		}
 	}
 
 	/** El alto de la ventana en ese tamaño de pantalla; INF si no se sabe o no va pegada a la orilla. */
@@ -90,18 +182,44 @@ final class Digitalisimo_AI_Popup_Bar {
 		$high = 0;
 		foreach ( array_values( $tree ) as $i => $el ) {
 			$high += is_array( $el ) ? self::piece( $el, $width, $on, $depth ) + ( $i ? $gap : 0 ) : INF;
-			if ( ! ( $high <= self::MAX_HEIGHT ) ) {
+			if ( ! ( $high <= self::most() ) ) {
 				return INF;
 			}
 		}
 		return $high;
 	}
 
+	/** De qué alto en adelante ya no importa cuánto. */
+	private static function most() {
+		return null === self::$view ? self::MAX_HEIGHT : 1e5;
+	}
+
 	private static function piece( array $el, $width, $on, $depth ) {
+		if ( ! Digitalisimo_AI_Popup_Rules::shown( $el, $on ) ) {
+			return 0;
+		}
+		if ( null === self::$view || $depth > 12 ) {
+			return null === self::$view ? self::measured( $el, $width, $on, $depth ) : 0;
+		}
+		$set  = is_array( $el['settings'] ?? null ) ? $el['settings'] : array();
+		$high = self::measured( $el, $width, $on, $depth );
+		if ( $high <= self::most() ) {
+			return $high;
+		}
+		// No se sabe cuánto mide: por lo menos, lo de su pieza más alta.
+		$high = 0;
+		foreach ( array_filter( (array) ( $el['elements'] ?? array() ), 'is_array' ) as $kid ) {
+			$high = max( $high, self::piece( $kid, $width, $on, $depth + 1 ) );
+		}
+		++self::$unknown;
+		return 'absolute' === ( $set['position'] ?? '' ) || 'fixed' === ( $set['position'] ?? '' ) ? 0 : $high;
+	}
+
+	private static function measured( array $el, $width, $on, $depth ) {
 		$set  = is_array( $el['settings'] ?? null ) ? $el['settings'] : array();
 		$kids = is_array( $el['elements'] ?? null ) ? $el['elements'] : array();
 		$type = (string) ( $el['widgetType'] ?? '' );
-		$type = '' !== $type ? (string) preg_replace( '/^digitalisimo-(?=heading$|text-editor$|button$|icon$|divider$|countdown$|social-icons$|template$|global$)/', '', $type ) : (string) ( $el['elType'] ?? 'container' );
+		$type = '' !== $type ? (string) preg_replace( '/^digitalisimo-(?=heading$|text-editor$|button$|icon$|divider$|spacer$|countdown$|social-icons$|template$|global$)/', '', $type ) : (string) ( $el['elType'] ?? 'container' );
 		// Las del editor nuevo llevan su estilo aparte (`styles`, clases del sitio): no se sabe cuánto miden.
 		if ( $depth > 6 || ! ( $width >= 60 ) || ! self::blank( $el['styles'] ?? '' ) ) {
 			return INF;
@@ -152,7 +270,7 @@ final class Digitalisimo_AI_Popup_Bar {
 					// Un contenedor con su propio ancho lo toma de la fila entera; lo demás se la reparte.
 					$own = is_array( $kid ) && ! isset( $kid['widgetType'] ) && null !== self::at( (array) ( $kid['settings'] ?? array() ), 'width', $on, null );
 					$one = is_array( $kid ) ? self::piece( $kid, $own ? $inner : $share, $on, $depth + 1 ) : INF;
-					if ( ! ( $one <= self::MAX_HEIGHT ) ) {
+					if ( ! ( $one <= self::most() ) ) {
 						return INF;
 					}
 					$in = max( $in, $one );
@@ -172,7 +290,7 @@ final class Digitalisimo_AI_Popup_Bar {
 					$part = is_array( $kid ) ? self::at( (array) ( $kid['settings'] ?? array() ), '_inline_size', $on, $kid['settings']['_column_size'] ?? 100 / count( $kids ) ) : 0;
 					$in[] = is_array( $kid ) ? self::piece( $kid, ( $width - $side ) * min( 100, is_numeric( $part ) ? (float) $part : 0 ) / 100, $on, $depth + 1 ) : INF;
 				}
-				return array_filter( $in, function ( $one ) { return ! ( $one <= self::MAX_HEIGHT ); } ) ? INF : $high + max( $min, max( $in ) );
+				return array_filter( $in, function ( $one ) { return ! ( $one <= self::most() ); } ) ? INF : $high + max( $min, max( $in ) );
 			}
 			$gap = 0;
 		} else {
@@ -214,6 +332,9 @@ final class Digitalisimo_AI_Popup_Bar {
 				$size = $measure( 'size', 50 );
 				$pad  = in_array( (string) ( $set['view'] ?? 'default' ), array( '', 'default' ), true ) ? 0 : $measure( 'icon_padding', $size / 2 );
 				return self::is_icon( $set['selected_icon'] ?? null ) ? $size * 1.42 + 2 * $pad + self::sides( $set, 'border_width', $on )[0] : INF; // Girado, mide su diagonal.
+			case 'spacer':
+				// En una barra no va; en una ventana, lo que mida.
+				return null === self::$view ? INF : $measure( 'space', 50 );
 			case 'divider':
 				$plain = in_array( (string) ( $set['look'] ?? 'line' ), array( '', 'line' ), true ) && in_array( (string) ( $set['style'] ?? 'solid' ), array( '', 'solid', 'double', 'dotted', 'dashed' ), true );
 				return $plain ? 2 * $measure( 'gap', 15 ) + $measure( 'weight', 1 ) : INF;
@@ -240,7 +361,7 @@ final class Digitalisimo_AI_Popup_Bar {
 
 	/** ¿Todos esos ajustes están en la lista? Uno vacío no cuenta. */
 	private static function known( $type, array $set ) {
-		$own = array_merge( self::OWN[ $type ], isset( self::FONTS[ $type ] ) || in_array( $type, array( 'icon', 'divider', 'social-icons', 'link' ), true ) ? self::WIDGET : array() );
+		$own = array_merge( self::OWN[ $type ], isset( self::FONTS[ $type ] ) || in_array( $type, array( 'icon', 'divider', 'social-icons', 'spacer', 'link' ), true ) ? self::WIDGET : array() );
 		foreach ( $set as $key => $value ) {
 			$key = (string) $key;
 			if ( self::blank( $value ) ) {
@@ -320,6 +441,9 @@ final class Digitalisimo_AI_Popup_Bar {
 			}
 		}
 		$each = array( '' => 1, 'px' => 1, 'em' => $em, 'rem' => 16 );
+		if ( null !== self::$view ) {
+			$each += array( 'vh' => self::$view[1] / 100, 'vw' => self::$view[0] / 100 );
+		}
 		return ! is_numeric( $value ) || $value < 0 ? INF : ( 0.0 === (float) $value ? 0 : ( isset( $each[ $unit ] ) ? (float) $value * $each[ $unit ] : INF ) );
 	}
 
@@ -331,7 +455,7 @@ final class Digitalisimo_AI_Popup_Bar {
 		}
 		$one = function ( $side ) use ( $value, $em ) { return is_array( $value ) ? self::px( array( 'unit' => $value['unit'] ?? 'px', 'size' => $value[ $side ] ?? '' ), $em ) : INF; };
 		$out = array( $one( 'top' ) + $one( 'bottom' ), $one( 'left' ) + $one( 'right' ) );
-		return $out[1] > 2 * self::MAX_SIDE ? array( INF, 0 ) : $out;
+		return $out[1] > 2 * self::MAX_SIDE && null === self::$view ? array( INF, 0 ) : $out;
 	}
 
 	/** Margen, relleno y borde de una pieza: a lo alto y a lo ancho. */
