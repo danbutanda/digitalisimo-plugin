@@ -203,6 +203,13 @@ final class Digitalisimo_AI_Widget_Schema {
 		return 'desktop' === $name || in_array( $name, self::screens(), true );
 	}
 
+	/** Desde cuántos px de ancho manda ese tamaño de pantalla en este sitio; 0 si no se sabe o no lo usa. */
+	public static function screen_from( $name ) {
+		$plugin = class_exists( '\Elementor\Plugin' ) ? \Elementor\Plugin::$instance : null;
+		$points = $plugin && isset( $plugin->breakpoints ) ? $plugin->breakpoints : null;
+		return is_object( $points ) && method_exists( $points, 'get_device_min_breakpoint' ) && self::has_screen( $name ) ? (int) $points->get_device_min_breakpoint( $name ) : 0;
+	}
+
 	/** Un control con su tipo ya traducido (TYPE_ALIASES); el original queda en `own_type`. */
 	public static function normal( array $control ) {
 		$type = (string) ( $control['type'] ?? '' );

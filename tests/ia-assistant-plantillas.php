@@ -32,6 +32,9 @@
  *   cierre es sólo lo conocido y bajo; T32 nada deja sin cierre una ventana encendida; T33 qué la hace más insistente.
  * De la segunda tanda de menores (2027-01-01, fallan con 554b343e): T39 quitar un ajuste con null por el MCP; T40 esa pregunta
  *   cuenta sólo lo que cambia; T41 con su alto o angosta y CSS propio, casilla; T42 la duda nombra la pantalla.
+ * De su revisión (fallan con a897257a): T43 una encendida que ya estaba en la duda y ocupa más en alguna pantalla, pregunta otra
+ *   vez; T44 si el celular del sitio termina antes, lo de en medio también se mide; T45 lo que sólo pinta no es una duda; T46
+ *   deshacer para volver a como ya estaba encendida no pide casilla.
  * Falla con el código de 5c80765a: la herramienta no existe. Uso: php tests/ia-assistant-plantillas.php
  */
 $tool = 'content-tool';
@@ -1019,5 +1022,90 @@ check( '' !== $c['ack'] && $has( $c['text'], 'en una tableta. No tiene' ) && ! $
 $GLOBALS['posts'][ $big ]->post_status = 'publish';
 $r = $merged( array( 'post_id' => $big, 'settings' => array( 'custom_css' => 'selector{color:red}' ) ) );
 check( $has( $r['text'] ?? '', 'en una tableta. No tiene' ), 'T42: ni la pregunta al cambiar sus ajustes: ' . t_json( $r ) );
+
+/* ---------------- T43: una encendida que ya estaba en la duda y ocupa más en alguna pantalla ---------------- */
+$tall = $w( 'html', array( 'html' => '<div style="height:1500px">Catálogo</div>' ) );
+$on43 = function ( array $kids, array $set ) use ( $make, $dark ) {
+	$id = $make( 'popup', 'Encendida ' . uniqid(), $kids, 'publish', array( 'include/general' ) );
+	$GLOBALS['meta'][ $id ]['_elementor_page_settings'] = $set + $dark;
+	return $id;
+};
+$full = array( 'width' => $px( 100, 'vw' ) );
+foreach ( array(
+	'con una clase propia, de angosta a todo el ancho' => array( array( $tall ), $thin + array( 'css_classes' => 'aviso' ), $full ),
+	'con su propio CSS, de angosta a todo el ancho'    => array( array( $tall ), $thin + array( 'custom_css' => 'selector{border-top:3px solid red}' ), $full ),
+	'de 640 a 1600 px, que sólo cambia en computadora' => array( array( $pic ), array( 'width' => $px( 640 ) ), array( 'width' => $px( 1600 ) ) ),
+	'más ancha sólo en tableta'                        => array( array( $pic ), array( 'width' => $px( 640 ), 'width_mobile' => $px( 100, 'vw' ) ), array( 'width_tablet' => $px( 100, 'vw' ) ) ),
+) as $what => $case ) {
+	$id  = $on43( $case[0], $case[1] );
+	$was = $of( $id );
+	$c   = $card_of( array( 'action' => 'settings', 'template_id' => $id, 'settings' => $case[2] ) );
+	check( isset( $case[2]['width_tablet'] ) || $R::UNSURE_ACK === $c['ack'], "T43: $what, por el chat, casilla: " . t_json( $c ) );
+	$r = $merged( array( 'post_id' => $id, 'settings' => $case[2] ) );
+	check( true === ( $r['needs_confirmation'] ?? null ) && $was === $of( $id ), "T43: $what, por el MCP, pregunta sin escribir: " . t_json( $r ) );
+	$GLOBALS['posts'][ $id ]->post_status = 'draft';
+}
+// Lo que se agrega sólo en tableta y en computadora también es crecer (se mide el árbol, no los ajustes).
+$id   = $on43( array( $pic ), $full );
+$tree = function ( $n ) use ( $hid, $sp, $pic ) { return array( $pic, $hid( $sp( $n ), 'mobile' ) ); };
+check( '' !== $R::doubt( $id, array( 'tree' => $tree( 700 ) ) ), 'T43: 700 px más en tableta y computadora preguntan' );
+check( '' === $R::doubt( $id, array( 'tree' => $tree( 20 ) ) ), 'T43: unos renglones más, no' );
+check( '' === $R::doubt( $id, array( 'settings' => $thin + $dark ) ), 'T43: más angosta, no' );
+$GLOBALS['posts'][ $id ]->post_status = 'draft';
+// Si antes sólo había duda en una pantalla y ahora en otra, se pregunta.
+$id = $on43( array( $hid( $pic, 'mobile', 'desktop' ), $h( 'Promo' ) ), $full );
+check( '' !== $R::doubt( $id, array( 'tree' => array( $hid( $pic, 'mobile' ), $h( 'Promo' ) ) ) ), 'T43: una pantalla nueva en la duda pregunta' );
+$GLOBALS['posts'][ $id ]->post_status = 'draft';
+
+/* ---------------- T44: el celular del sitio termina antes: lo de en medio también se mide ---------------- */
+$points = function ( $mobile ) { return new class( $mobile ) { private $m; public function __construct( $m ) { $this->m = $m; } public function get_device_min_breakpoint( $on ) { return array( 'mobile' => 320, 'tablet' => $this->m + 1, 'desktop' => 1025 )[ $on ]; } }; };
+$mid44  = array( 'width_mobile' => $px( 280 ) ) + $dark;
+$had44  = \Elementor\Plugin::$instance->breakpoints ?? null;
+foreach ( array( 767 => array( 'fuera', array() ), 480 => array( 'quizá', array( 'tablet' ) ) ) as $point => $want ) {
+	\Elementor\Plugin::$instance->breakpoints = $points( $point );
+	$got = $R::way_out( $mid44, array( $h( 'Promo' ), $sp( 900 ) ), null, $where );
+	check( $want === array( $got, $where ), "T44: con el celular hasta $point px, 640 px de ancho y alta: " . t_json( array( $got, $where ) ) );
+	foreach ( array( 'un título' => array( $h( 'Promo' ) ), 'un título y 300 px' => array( $h( 'Promo' ), $sp( 300 ) ) ) as $what => $kids ) check( 'fuera' === $R::way_out( $mid44, $kids ), "T44: con el celular hasta $point px y $what, no pregunta de más" );
+}
+\Elementor\Plugin::$instance->breakpoints = $points( 480 );
+$id = $on43( array( $pic ), array( 'width' => $px( 300 ), 'width_mobile' => $px( 100, 'vw' ) ) );
+check( '' !== $R::doubt( $id, array( 'settings' => array( 'width' => $px( 640 ), 'width_mobile' => $px( 100, 'vw' ) ) + $dark ) ), 'T44: de 300 a 640 px, que ahí tapa todo el ancho, pregunta' );
+\Elementor\Plugin::$instance->breakpoints = $points( 767 );
+check( '' === $R::doubt( $id, array( 'settings' => array( 'width' => $px( 640 ), 'width_mobile' => $px( 100, 'vw' ) ) + $dark ) ), 'T44: con los puntos de fábrica, ese mismo cambio no' );
+\Elementor\Plugin::$instance->breakpoints = $had44;
+$GLOBALS['posts'][ $id ]->post_status = 'draft';
+
+/* ---------------- T45: lo que sólo pinta la ventana no es una duda ---------------- */
+foreach ( array(
+	'una foto atrás, oscurecida'      => array( 'overlay_background_background' => 'classic', 'overlay_background_image' => array( 'url' => 'https://x.test/a.jpg' ), 'overlay_background_size' => 'cover', 'overlay_background_opacity' => $px( 0.5 ) ),
+	'el color del botón para cerrar'  => array( 'close_button_background_color' => '#000000', 'close_button_hover_background_color' => '#111111' ),
+	'un video de fondo'               => array( 'background_background' => 'video', 'background_video_link' => 'https://x.test/a.mp4', 'background_play_on_mobile' => 'yes' ),
+	'diapositivas de fondo'           => array( 'background_background' => 'slideshow', 'background_slideshow_gallery' => array( array( 'id' => 5 ) ), 'background_slideshow_loop' => 'yes', 'background_slideshow_slide_duration' => 5000 ),
+	'un color de atrás de la paleta'  => array( '__globals__' => array( 'overlay_background_color' => 'globals/colors?id=primary' ) ),
+) as $what => $set ) check( 'fuera' === ( $got = $R::way_out( $thin + $set + $dark, array( $h( 'Promo' ) ) ) ), "T45: angosta y con $what, se sabe: «{$got}»" );
+check( 'quizá' === $R::way_out( $thin + array( 'padding_de_otro' => 1 ) + $dark, array( $h( 'Promo' ) ) ), 'T45: un ajuste que no se conoce sigue siendo una duda' );
+
+/* ---------------- T46: deshacer para volver a como ya estaba encendida no pide casilla ---------------- */
+$id  = $on43( array( $pic ), array( 'height_type' => 'custom', 'height' => $px( 300 ), 'custom_css' => 'selector > p{color:red}' ) );
+$was = $of( $id );
+$r   = $T::execute( array( 'action' => 'settings', 'template_id' => $id, 'settings' => array( 'height' => $px( 200 ) ) ) );
+check( ! is_wp_error( $r ) && $was !== $of( $id ), 'T46: más baja se guarda: ' . $msg( $r ) );
+$undo = array( 'action' => 'undo', 'change_id' => $r['change_id'] ?? '' );
+$c    = $card_of( $undo );
+check( '' === $c['ack'] && ! $has( $c['text'], 'Ojo' ) && ! $has( $c['text'], 'NO:' ), 'T46: volver a como estaba, sin casilla: ' . t_json( $c ) );
+// Si entre tanto cambió lo de adentro, ya no es lo mismo.
+$keep = $GLOBALS['meta'][ $id ]['_elementor_data'];
+$GLOBALS['meta'][ $id ]['_elementor_data'] = wp_json_encode( array( $h( 'Promo', array( '_css_classes' => 'otra' ) ), $tall, $sp( 900 ) ) );
+check( method_exists( $R, 'held' ) && '' !== $R::doubt( $id, array( 'settings' => array( 'width' => $px( 100, 'vw' ) ) + $was ), $R::held( $id ) ), 'T46: lo anotado de una ventana no sirve para otra más grande' );
+$GLOBALS['meta'][ $id ]['_elementor_data'] = $keep;
+$r = $T::execute( $undo );
+check( ! is_wp_error( $r ) && $was === $of( $id ), 'T46: y queda idéntica: ' . $msg( $r ) );
+$GLOBALS['posts'][ $id ]->post_status = 'draft';
+// Apagarla y volver a encenderla al deshacer: es como estaba. Encenderla de cero, no.
+$id = $on43( array( $pic ), $full );
+$r  = $T::execute( array( 'action' => 'turn_off', 'template_id' => $id ) );
+$c  = $card_of( array( 'action' => 'undo', 'change_id' => $r['change_id'] ?? '' ) );
+check( '' === $c['ack'] && ! $has( $c['text'], 'NO:' ), 'T46: deshacer que se apagó la deja como ya estaba, sin casilla: ' . $msg( $r ) . t_json( $c ) );
+check( $R::UNSURE_ACK === $card_of( array( 'action' => 'turn_on', 'template_id' => $id ) )['ack'], 'T46: encenderla aparte sí la pide' );
 
 echo "OK: $checks comprobaciones\n";

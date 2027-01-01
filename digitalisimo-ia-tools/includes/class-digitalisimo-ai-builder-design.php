@@ -538,6 +538,7 @@ final class Digitalisimo_AI_Builder_Design extends Digitalisimo_AI_Builder_Tool 
 					$entry['was'][ $key ] = $plan['stored'][ $key ];
 				}
 			}
+			$entry += $plan['kit'] ? array() : array( 'held' => '' === Digitalisimo_AI_Popup_Rules::doubt( $id, array( 'settings' => $plan['target'] ) ) ? Digitalisimo_AI_Popup_Rules::held( $id ) : array() );
 			$change = $copy ? self::add( $entry ) : '';
 			$done   = self::write( $id, $plan['target'], $plan['changed'] );
 			if ( is_wp_error( $done ) ) {
@@ -1104,6 +1105,6 @@ final class Digitalisimo_AI_Builder_Design extends Digitalisimo_AI_Builder_Tool 
 			$css     = (string) $entry['was']['custom_css'];
 			$card   += array( 'details' => self::code_rows( 'CSS que regresa', $css ), 'final' => 'Regresa código (CSS) que corre en el equipo de cada visitante.' . self::hosts_words( $css ) . self::long_words( $css ), 'ack' => true, 'ack_label' => self::CODE_ACK );
 		}
-		return ! empty( $entry['kit'] ) ? $card : Digitalisimo_AI_Popup_Rules::ask( $card, Digitalisimo_AI_Popup_Rules::doubt( $plan['id'], array( 'settings' => $plan['target'] ) ) );
+		return ! empty( $entry['kit'] ) ? $card : Digitalisimo_AI_Popup_Rules::ask( $card, Digitalisimo_AI_Popup_Rules::doubt( $plan['id'], array( 'settings' => $plan['target'] ), $entry['held'] ?? array() ) );
 	}
 }

@@ -378,7 +378,7 @@ final class Digitalisimo_AI_Popup_Rules {
 	 */
 	public static function traps( $id, array $next ) {
 		foreach ( self::windows( $id, $next ) as $one ) {
-			if ( '' === $one['way'] && ! ( $one['was_on'] && '' === $one['had'] ) ) {
+			if ( '' === $one['now']['way'] && ! ( $one['was_on'] && '' === $one['had']['way'] ) ) {
 				return $one['name'] . ' ' . self::SHUT;
 			}
 		}
@@ -388,19 +388,61 @@ final class Digitalisimo_AI_Popup_Rules {
 	/**
 	 * Lo que hay que preguntar antes de un cambio que se ve: la ventana encendida que sólo se cerraría tocando fuera, sin saber si en
 	 * esa pantalla queda dónde. '' si se sabe, o si ya estaba así y no crece. Lleva casilla (ask()); por MCP, el segundo paso.
+	 *
+	 * @param array $held Al deshacer, lo que anotó held() antes de ese cambio: volver justo a eso no se pregunta.
 	 */
-	public static function doubt( $id, array $next ) {
+	public static function doubt( $id, array $next, $held = array() ) {
 		foreach ( self::windows( $id, $next ) as $one ) {
-			if ( 'quizá' === $one['way'] && ! ( $one['was_on'] && ( '' === $one['had'] || ( 'quizá' === $one['had'] && ! self::grew( $one['size'][0], $one['size'][1] ) ) ) ) ) {
-				return self::unsure( $one['name'], $one['where'] );
+			if ( 'quizá' === $one['now']['way'] && ! ( $one['was_on'] && ( '' === $one['had']['way'] || ( 'quizá' === $one['had']['way'] && ! self::grew( $one['had'], $one['now'] ) ) ) ) && ! self::is_held( $held, $one['id'], $one['now'] ) ) {
+				return self::unsure( $one['name'], $one['now']['where'] );
 			}
 		}
 		return '';
 	}
 
-	/** ¿Ocupa más, o lleva más cosas que no se saben medir? Unos renglones no cuentan. */
+	/** Cómo se cierra una ventana con esos ajustes, piezas y reglas: `way` y `where` (way_out()), y `size`, lo que ocupa en cada pantalla del sitio. */
+	public static function look( array $settings, array $tree, $saved ) {
+		$way = self::way_out( $settings, $tree, $saved, $where );
+		return array( 'way' => $way, 'where' => $where, 'size' => in_array( $way, array( '', 'quizá' ), true ) ? Digitalisimo_AI_Popup_Bar::gauge( $settings, $tree, self::devices( array(), null ) ) : array() );
+	}
+
+	/**
+	 * ¿Con esto la duda es mayor que antes, en alguna de las pantallas donde la hay? Sale una pantalla que antes se sabía, deja de sobrar
+	 * espacio a los lados, es más alta (unos renglones no cuentan) o lleva más cosas que no se saben medir.
+	 */
 	public static function grew( array $was, array $now ) {
-		return $now[0] > $was[0] + 40 || $now[1] > $was[1];
+		foreach ( $now['where'] as $screen ) {
+			if ( 'quizá' === $was['way'] && ! in_array( $screen, $was['where'], true ) ) {
+				return true;
+			}
+			foreach ( $now['size'][ $screen ] ?? array() as $i => list( $beside, $high, $unknown ) ) {
+				$old = $was['size'][ $screen ][ $i ] ?? array( true, 0, 0 );
+				if ( ( $old[0] && ! $beside ) || $high > $old[1] + 40 || $unknown > $old[2] ) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	/** Cómo está ahora cada ventana encendida con esa duda (esa misma, o las que enlazan esa plantilla): para reconocerla al deshacer. */
+	public static function held( $id ) {
+		$out = array();
+		foreach ( self::windows( $id, array(), true ) as $one ) {
+			if ( $one['was_on'] && 'quizá' === $one['had']['way'] ) {
+				$out[ $one['id'] ] = self::print_of( $one['had'] );
+			}
+		}
+		return $out;
+	}
+
+	/** ¿Esa ventana quedaría justo como held() la anotó? */
+	public static function is_held( $held, $id, array $look ) {
+		return is_array( $held ) && isset( $held[ (int) $id ] ) && $held[ (int) $id ] === self::print_of( $look );
+	}
+
+	private static function print_of( array $look ) {
+		return md5( (string) wp_json_encode( $look ) );
 	}
 
 	/** Cómo se dice cada tamaño de pantalla, del más chico al más grande. */
@@ -428,9 +470,10 @@ final class Digitalisimo_AI_Popup_Rules {
 	 * Las ventanas que quedarían encendidas con ese cambio (esa misma, o las que enlazan esa plantilla), cómo se cerraban y cómo se
 	 * cerrarían.
 	 *
-	 * @return array[] `name`, `was_on`, `had`, `way`, `where` (las pantallas de la duda) y `size` (Popup_Bar::weigh(), antes y después; sólo si hace falta).
+	 * @param bool $all También si ese cambio no cambia nada de la plantilla enlazada.
+	 * @return array[] `id`, `name`, `was_on`, y `had` y `now` (look(), antes y después).
 	 */
-	private static function windows( $id, array $next ) {
+	private static function windows( $id, array $next, $all = false ) {
 		$id   = (int) $id;
 		$post = $id ? get_post( $id ) : null;
 		if ( ! $post || 'elementor_library' !== ( $post->post_type ?? '' ) ) {
@@ -446,11 +489,9 @@ final class Digitalisimo_AI_Popup_Rules {
 				return array();
 			}
 			$then = is_array( $next['settings'] ?? null ) ? $next['settings'] : $set( $id );
-			$way  = self::way_out( $then, $will['tree'], $when( $id ), $where );
-			$size = 'quizá' === $way ? array( Digitalisimo_AI_Popup_Bar::weigh( $set( $id ), $was['tree'] ), Digitalisimo_AI_Popup_Bar::weigh( $then, $will['tree'] ) ) : array();
-			return array( array( 'name' => $name( $post->post_title ), 'was_on' => $was['on'], 'had' => self::way_out( $set( $id ), $was['tree'], $when( $id ) ), 'way' => $way, 'where' => $where, 'size' => $size ) );
+			return array( array( 'id' => $id, 'name' => $name( $post->post_title ), 'was_on' => $was['on'], 'had' => self::look( $set( $id ), $was['tree'], $when( $id ) ), 'now' => self::look( $then, $will['tree'], $when( $id ) ) ) );
 		}
-		if ( $was === $will || ! function_exists( 'get_posts' ) ) {
+		if ( ( $was === $will && ! $all ) || ! function_exists( 'get_posts' ) ) {
 			return array();
 		}
 		$out = array();
@@ -459,18 +500,14 @@ final class Digitalisimo_AI_Popup_Rules {
 				continue;
 			}
 			$tree = self::stored( $popup->ID );
-			$look = function () use ( $popup, $tree, $set, $when ) {
-				$way = self::way_out( $set( $popup->ID ), $tree, $when( $popup->ID ), $where );
-				return array( $way, 'quizá' === $way ? Digitalisimo_AI_Popup_Bar::weigh( $set( $popup->ID ), $tree ) : array( 0, 0 ), $where );
-			};
-			$had           = $look();
+			$had           = self::look( $set( $popup->ID ), $tree, $when( $popup->ID ) );
 			self::$instead = array( $id => $will );
 			try {
-				$has = $look();
+				$has = self::look( $set( $popup->ID ), $tree, $when( $popup->ID ) );
 			} finally {
 				self::$instead = array();
 			}
-			$out[] = array( 'name' => $name( $popup->post_title ) . ', que lleva esa plantilla,', 'was_on' => true, 'had' => $had[0], 'way' => $has[0], 'where' => $has[2], 'size' => array( $had[1], $has[1] ) );
+			$out[] = array( 'id' => (int) $popup->ID, 'name' => $name( $popup->post_title ) . ', que lleva esa plantilla,', 'was_on' => true, 'had' => $had, 'now' => $has );
 		}
 		return $out;
 	}

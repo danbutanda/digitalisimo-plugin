@@ -1042,7 +1042,7 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 	protected static function apply( array $plan ) {
 		$post = $plan['post'];
 		// La copia para deshacer, ANTES de escribir: sólo las claves que cambian.
-		$id   = self::add( array( 'post' => (int) $post->ID, 'element' => $plan['element'], 'widget' => $plan['widget'], 'records' => $plan['records'], 'where' => self::where( $post ), 'pending' => 1 ) + ( isset( $plan['style'] ) ? array( 'style' => 1 ) : array() ) );
+		$id   = self::add( array( 'post' => (int) $post->ID, 'element' => $plan['element'], 'widget' => $plan['widget'], 'records' => $plan['records'], 'where' => self::where( $post ), 'pending' => 1, 'held' => '' === self::doubt( (int) $post->ID, $plan['element'], $plan['records'], 'before', 'after' ) ? Digitalisimo_AI_Popup_Rules::held( $post->ID ) : array() ) + ( isset( $plan['style'] ) ? array( 'style' => 1 ) : array() ) );
 		$done = self::write( (int) $post->ID, $plan['element'], $plan['records'], 'before', 'after' );
 		if ( is_wp_error( $done ) ) {
 			// Sin escribir (otro cambio en curso, alguien cambió eso mismo, el saneador…): no queda nada que deshacer.
@@ -1657,13 +1657,13 @@ final class Digitalisimo_AI_Classic_Content extends Digitalisimo_AI_Change_Tool 
 
 	protected static function undo_card( array $plan ) {
 		$entry = $plan['entry'];
-		return Digitalisimo_AI_Popup_Rules::ask( array( 'text' => 'Voy a dejar ' . (string) $entry['where'] . ' como estaba antes de ese cambio.', 'undo' => false ), self::doubt( (int) $entry['post'], (string) $entry['element'], (array) ( $entry['records'] ?? array() ), 'after', 'before' ) );
+		return Digitalisimo_AI_Popup_Rules::ask( array( 'text' => 'Voy a dejar ' . (string) $entry['where'] . ' como estaba antes de ese cambio.', 'undo' => false ), self::doubt( (int) $entry['post'], (string) $entry['element'], (array) ( $entry['records'] ?? array() ), 'after', 'before', $entry['held'] ?? array() ) );
 	}
 
 	/** Lo que hay que preguntar si ese cambio deja una ventana encendida sin saber si se puede cerrar; '' si nada. */
-	private static function doubt( $post_id, $element, array $records, $from, $to ) {
+	private static function doubt( $post_id, $element, array $records, $from, $to, $held = array() ) {
 		$want = self::target( $post_id, $element, $records, $from, $to );
-		return is_wp_error( $want ) ? '' : Digitalisimo_AI_Popup_Rules::doubt( $post_id, array( 'tree' => $want['data'] ) );
+		return is_wp_error( $want ) ? '' : Digitalisimo_AI_Popup_Rules::doubt( $post_id, array( 'tree' => $want['data'] ), $held );
 	}
 
 	/** «el texto «A» por «B»», «el enlace de «A» para que lleve a X», «la imagen de «A»». */

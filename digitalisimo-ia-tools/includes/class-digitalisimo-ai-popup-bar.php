@@ -75,8 +75,8 @@ final class Digitalisimo_AI_Popup_Bar {
 	/** ¿Con esos ajustes no es ni más ancha ni más alta que con los de antes, en ninguna pantalla? Lo que no se sabe comparar, no. */
 	public static function shrinks( array $now, array $next ) {
 		try {
-			foreach ( self::VIEWS as $on => $views ) {
-				foreach ( $views as $view ) {
+			foreach ( array_keys( self::VIEWS ) as $on ) {
+				foreach ( self::views( $on ) as $view ) {
 					self::$view = $view;
 					$wide       = function ( array $set ) use ( $on, $view ) {
 						$width = self::at( $set, 'width', $on, array( 'unit' => 'px', 'size' => 640 ) );
@@ -107,6 +107,35 @@ final class Digitalisimo_AI_Popup_Bar {
 		}
 	}
 
+	/**
+	 * Desde qué ancho manda ese tamaño en este sitio: si su celular termina antes (en 480 px, por ejemplo), la tableta empieza antes y
+	 * lo de en medio también cuenta. Nunca más ancho que el de fábrica.
+	 */
+	private static function from( $on ) {
+		$own = 'mobile' === $on ? 0 : Digitalisimo_AI_Widget_Schema::screen_from( '' === $on ? 'desktop' : $on );
+		return $own > 0 ? max( 360, min( self::SCREENS[ $on ][0], $own ) ) : self::SCREENS[ $on ][0];
+	}
+
+	/** Las pantallas en las que se mide ese tamaño: VIEWS, y la más angosta de este sitio si es más chica. */
+	private static function views( $on ) {
+		$from = self::from( $on );
+		$own  = self::VIEWS[ $on ];
+		return $from < $own[0][0] ? array_merge( array( array( $from, $from < 768 ? 560 : $own[0][1] ) ), $own ) : $own;
+	}
+
+	/** Los ajustes de una ventana que sólo la pintan (a ella, a lo de atrás o a su botón): no cambian cuánto mide. */
+	const PAINT = '/^(?:overlay_background|background|close_button)_/';
+
+	/** Los ajustes de una ventana que pueden cambiar cuánto mide. */
+	private static function sized( array $settings ) {
+		foreach ( array( '__globals__', '__dynamic__' ) as $group ) {
+			if ( is_array( $settings[ $group ] ?? null ) ) {
+				$settings[ $group ] = self::sized( $settings[ $group ] );
+			}
+		}
+		return array_filter( $settings, function ( $key ) { return ! preg_match( self::PAINT, (string) $key ); }, ARRAY_FILTER_USE_KEY );
+	}
+
 	private static function read_kit() {
 		$kit       = function_exists( 'get_option' ) ? (int) get_option( 'elementor_active_kit', 0 ) : 0;
 		$kit       = $kit ? get_post_meta( $kit, '_elementor_page_settings', true ) : array();
@@ -120,11 +149,9 @@ final class Digitalisimo_AI_Popup_Bar {
 	public static function room( array $settings, array $tree, $on ) {
 		$out = array();
 		// Con su propio CSS, o con un ajuste que no se conoce, el ancho que dice puede no ser el que tiene.
-		$sure = self::known( 'popup', $settings ) && ! self::styled( $tree );
-		foreach ( self::VIEWS[ $on ] as $view ) {
-			$width = self::at( $settings, 'width', $on, array( 'unit' => 'px', 'size' => 640 ) );
-			$wide  = is_array( $width ) && is_numeric( $width['size'] ?? '' ) ? ( in_array( $width['unit'] ?? '', array( 'vw', '%' ), true ) ? $view[0] * $width['size'] / 100 : self::px( $width ) ) : INF;
-			if ( $wide <= $view[0] - self::ROOM ) {
+		$sure = self::known( 'popup', self::sized( $settings ) ) && ! self::styled( $tree );
+		foreach ( self::views( $on ) as $view ) {
+			if ( self::beside( $settings, $on, $view ) ) {
 				$out[] = $sure ? 'yes' : '';
 				continue;
 			}
@@ -134,11 +161,36 @@ final class Digitalisimo_AI_Popup_Bar {
 		return 1 === count( array_unique( $out ) ) ? $out[0] : '';
 	}
 
+	/** ¿Por el ancho que dice, sobra espacio a los lados en esa pantalla? */
+	private static function beside( array $settings, $on, array $view ) {
+		$width = self::at( $settings, 'width', $on, array( 'unit' => 'px', 'size' => 640 ) );
+		$wide  = is_array( $width ) && is_numeric( $width['size'] ?? '' ) ? ( in_array( $width['unit'] ?? '', array( 'vw', '%' ), true ) ? $view[0] * $width['size'] / 100 : self::px( $width ) ) : INF;
+		return $wide <= $view[0] - self::ROOM;
+	}
+
+	/**
+	 * Cuánto ocupa en cada una de esas pantallas, para comparar antes y después: si sobra espacio a los lados, su alto (hasta donde
+	 * llega la pantalla) y cuántas cosas no se saben medir.
+	 *
+	 * @param string[] $on
+	 * @return array<string,array[]>
+	 */
+	public static function gauge( array $settings, array $tree, array $on ) {
+		$out = array();
+		foreach ( $on as $screen ) {
+			foreach ( self::views( $screen ) as $view ) {
+				list( $high, $unknown ) = self::weigh( $settings, $tree, $screen, $view );
+				$out[ $screen ][]       = array( self::beside( $settings, $screen, $view ), min( $high, $view[1] ), $unknown );
+			}
+		}
+		return $out;
+	}
+
 	/** El alto de la ventana en esa pantalla contando lo que se sabe medir, y cuántas cosas suyas no se saben. @return array{0:float,1:int} */
-	public static function weigh( array $settings, array $tree, $on = 'mobile', array $view = self::VIEWS['mobile'][0] ) {
+	private static function weigh( array $settings, array $tree, $on, array $view ) {
 		self::read_kit();
 		self::$view    = $view;
-		self::$unknown = self::known( 'popup', $settings ) ? 0 : 1;
+		self::$unknown = self::known( 'popup', self::sized( $settings ) ) ? 0 : 1;
 		try {
 			$type = self::at( $settings, 'height_type', $on, 'auto' );
 			if ( 'fit_to_screen' === $type ) {
@@ -176,7 +228,7 @@ final class Digitalisimo_AI_Popup_Bar {
 		if ( ! in_array( self::at( $settings, 'vertical_position', $on, 'center' ), array( 'top', 'bottom' ), true ) || ! in_array( $type, array( 'auto', 'custom' ), true ) ) {
 			return INF;
 		}
-		$screen = self::SCREENS[ $on ][0];
+		$screen = self::from( $on );
 		$width  = self::at( $settings, 'width', $on, array( 'unit' => 'px', 'size' => 640 ) );
 		$unit   = is_array( $width ) ? (string) ( $width['unit'] ?? 'px' ) : '';
 		$size   = is_array( $width ) && is_numeric( $width['size'] ?? '' ) ? (float) $width['size'] : 0;

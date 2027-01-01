@@ -713,6 +713,9 @@ $r      = wp_get_ability( $TOOL )->execute( $k_ask( $k_mid ) + array( 'confirm_c
 check( is_array( $r ) && ! empty( $r['ok'] ), 'KP: con el código se cambia: ' . t_json( $r ) );
 $r      = Digitalisimo_AI_Classic_Content::execute( $k_ask( 'Otra vez corta' ) );
 $k_card = Digitalisimo_AI_Classic_Content::card_filter( null, $TOOL, array( 'action' => 'undo', 'change_id' => $r['change_id'] ?? '' ) );
-check( ! empty( $k_card['ack'] ) && false !== strpos( $k_card['text'], 'No pude saber' ), 'KP: deshacer hacia el largo también pregunta: ' . t_json( $k_card ) );
+check( $k_card && empty( $k_card['ack'] ), 'KP: deshacer hacia el largo que ya estaba encendido, sin volver a preguntar: ' . t_json( $k_card ) );
+$GLOBALS['meta'][ $k_win2 ]['_elementor_page_settings']['width'] = array( 'unit' => 'vw', 'size' => 100 );
+$k_card = Digitalisimo_AI_Classic_Content::card_filter( null, $TOOL, array( 'action' => 'undo', 'change_id' => $r['change_id'] ?? '' ) );
+check( ! empty( $k_card['ack'] ) && false !== strpos( $k_card['text'], 'No pude saber' ), 'KP: si después la hicieron más ancha, ya no vuelve a lo mismo: pregunta: ' . t_json( $k_card ) );
 
 echo "OK: $checks comprobaciones\n";

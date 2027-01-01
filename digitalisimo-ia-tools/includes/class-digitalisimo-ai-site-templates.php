@@ -1090,10 +1090,11 @@ final class Digitalisimo_AI_Site_Templates extends Digitalisimo_AI_Content_Tool 
 			$plan['ack']   = 'Sí, sé que esa ventana no se podrá cerrar.';
 			$trap          = '';
 		}
-		$doubt = $popup ? self::doubt( $post, $plan, $a, $b ) : ( $a['on'] !== $b['on'] ? Digitalisimo_AI_Popup_Rules::doubt( $post->ID, array( 'on' => $b['on'] ) ) : '' );
+		$doubt = $popup ? self::doubt( $post, $plan, $a, $b ) : ( $a['on'] !== $b['on'] ? Digitalisimo_AI_Popup_Rules::doubt( $post->ID, array( 'on' => $b['on'] ), $plan['held'] ?? array() ) : '' );
 		if ( '' !== $doubt ) {
 			$plan['text'] .= ' Ojo: ' . $doubt;
 			$plan['ack']   = $plan['ack'] ? $plan['ack'] : Digitalisimo_AI_Popup_Rules::UNSURE_ACK;
+			$plan['asks']  = true;
 		}
 		if ( $popup && $b['on'] && 'barra' === self::way( $post, $plan['write'] ) && ( ! $a['on'] || 'barra' !== self::way( $post, $plan['was'] ) ) ) {
 			$plan['text'] .= ' No tendrá botón para cerrarla: es una barra baja, y quien visite tu sitio la verá todo el tiempo mientras esté en la página.';
@@ -1224,8 +1225,13 @@ final class Digitalisimo_AI_Site_Templates extends Digitalisimo_AI_Content_Tool 
 	}
 
 	/** Cómo se cerraría esa ventana con esos campos (lo que no traen, como está). */
-	private static function way( $post, array $fields, &$where = null ) {
-		return Digitalisimo_AI_Popup_Rules::way_out( self::looks( $post, $fields ), self::tree( $post->ID ), array_key_exists( 'popup', $fields ) ? $fields['popup'] : get_post_meta( $post->ID, Digitalisimo_AI_Popup_Rules::META, true ), $where );
+	private static function way( $post, array $fields ) {
+		return Digitalisimo_AI_Popup_Rules::way_out( self::looks( $post, $fields ), self::tree( $post->ID ), self::rules_of( $post, $fields ) );
+	}
+
+	/** Las reglas de una ventana con esos campos (lo que no traen, como están). */
+	private static function rules_of( $post, array $fields ) {
+		return array_key_exists( 'popup', $fields ) ? $fields['popup'] : get_post_meta( $post->ID, Digitalisimo_AI_Popup_Rules::META, true );
 	}
 
 	/** Los ajustes de una plantilla con esos campos (lo que no traen, como está). */
@@ -1236,16 +1242,13 @@ final class Digitalisimo_AI_Site_Templates extends Digitalisimo_AI_Content_Tool 
 
 	/** Lo que hay que preguntar si queda encendida y sólo se quita tocando fuera, sin saber si en la pantalla queda dónde; '' si nada. */
 	private static function doubt( $post, array $plan, array $a, array $b ) {
-		$was  = (array) ( $plan['was'] ?? array() );
-		$next = (array) ( $plan['write'] ?? array() );
-		if ( ! $b['on'] || 'quizá' !== self::way( $post, $next, $where ) ) {
+		$R    = 'Digitalisimo_AI_Popup_Rules';
+		$look = function ( array $fields ) use ( $post, $R ) { return $R::look( self::looks( $post, $fields ), self::tree( $post->ID ), self::rules_of( $post, $fields ) ); };
+		if ( ! $b['on'] || 'quizá' !== ( $now = $look( (array) ( $plan['write'] ?? array() ) ) )['way'] || $R::is_held( $plan['held'] ?? array(), $post->ID, $now ) ) {
 			return '';
 		}
-		$tree = self::tree( $post->ID );
-		if ( $a['on'] && in_array( self::way( $post, $was ), array( '', 'quizá' ), true ) && ! Digitalisimo_AI_Popup_Rules::grew( Digitalisimo_AI_Popup_Bar::weigh( self::looks( $post, $was ), $tree ), Digitalisimo_AI_Popup_Bar::weigh( self::looks( $post, $next ), $tree ) ) ) {
-			return '';
-		}
-		return Digitalisimo_AI_Popup_Rules::unsure( self::named( $post ), $where );
+		$had = $look( (array) ( $plan['was'] ?? array() ) );
+		return $a['on'] && in_array( $had['way'], array( '', 'quizá' ), true ) && ! $R::grew( $had, $now ) ? '' : $R::unsure( self::named( $post ), $now['where'] );
 	}
 
 	/** Una ventana que quien la ve no podría cerrar: por qué, o ''. Sólo si este cambio la deja así o la enciende así. */
@@ -1838,7 +1841,7 @@ final class Digitalisimo_AI_Site_Templates extends Digitalisimo_AI_Content_Tool 
 			return $done ? array( 'ok' => true, 'hecho' => 'Borré para siempre ' . $name . '.' ) : self::error( 'write', 'No pude borrar ' . $name . '.', 500 );
 		}
 		$bin   = 'trash' === $action || 'restore' === $action;
-		$entry = array( 'action' => $action, 'post' => $id, 'name' => self::named( $post ), 'before' => $plan['was'], 'want' => self::want( $plan['write'] ), 'design' => self::design_of( $id ) );
+		$entry = array( 'action' => $action, 'post' => $id, 'name' => self::named( $post ), 'before' => $plan['was'], 'want' => self::want( $plan['write'] ), 'design' => self::design_of( $id ), 'held' => empty( $plan['asks'] ) ? Digitalisimo_AI_Popup_Rules::held( $id ) : array() );
 		if ( $bin ) {
 			$entry['marks'] = self::marks( $id );
 		}
@@ -2147,7 +2150,7 @@ final class Digitalisimo_AI_Site_Templates extends Digitalisimo_AI_Content_Tool 
 			'restore'    => 'Voy a regresar a la papelera ' . self::named( $post ) . '.',
 		);
 		$before = (array) $entry['before'];
-		return self::with_effects( array( 'action' => (string) $entry['action'], 'post' => $post, 'was' => $was, 'write' => $before, 'text' => $says[ $entry['action'] ] ), self::seen( $post->ID, $was ), self::seen( $post->ID, $before ), false );
+		return self::with_effects( array( 'action' => (string) $entry['action'], 'post' => $post, 'was' => $was, 'write' => $before, 'held' => $entry['held'] ?? array(), 'text' => $says[ $entry['action'] ] ), self::seen( $post->ID, $was ), self::seen( $post->ID, $before ), false );
 	}
 
 	private static function undo_insert( array $entry, $since ) {

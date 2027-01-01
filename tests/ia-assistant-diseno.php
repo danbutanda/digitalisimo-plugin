@@ -909,7 +909,7 @@ $r   = $D::execute( array( 'action' => 'set', 'post_id' => $win, 'settings' => a
 get_post( $win )->post_status = 'publish';
 $z   = $D::execute( array( 'action' => 'undo', 'change_id' => $r['change_id'] ?? '' ) );
 check( ! is_wp_error( $r ) && 409 === $stat( $z ) && 'yes' === $GLOBALS['meta'][ $win ]['_elementor_page_settings']['close_button'], 'D23: deshacer cuando ya está encendida, si la deja sin cierre, no: ' . $msg( $z ) );
-// Si no se puede saber (una foto adentro), se pregunta: casilla y, por el MCP, segundo paso; también al deshacer.
+// Si no se puede saber (una foto adentro), se pregunta: casilla y, por el MCP, segundo paso; también al deshacer, si no vuelve justo a como estaba.
 $DES = 'digitalisimo-ia/builder-design';
 $GLOBALS['meta'][ $win ]['_elementor_data'] = json_encode( array( array( 'id' => 'im00001', 'elType' => 'widget', 'widgetType' => 'image', 'settings' => array( 'image' => array( 'url' => 'https://x.test/a.jpg' ) ), 'elements' => array() ) ) );
 $GLOBALS['meta'][ $win ]['_elementor_page_settings'] = array( 'close_button' => 'yes', 'overlay' => 'yes', 'hide_title' => 'yes' );
@@ -925,7 +925,11 @@ $c2  = $D::card( array( 'action' => 'set', 'post_id' => $win, 'settings' => arra
 check( $c2 && empty( $c2['ack'] ), 'D23: otro ajuste después no vuelve a preguntar: ' . t_json( $c2 ) );
 $r   = $D::execute( array( 'action' => 'set', 'post_id' => $win, 'settings' => array( 'close_button' => true ) ) );
 $c2  = $D::card_filter( null, $DES, array( 'action' => 'undo', 'change_id' => $r['change_id'] ?? '' ) );
-check( ! empty( $c2['ack'] ) && false !== strpos( $c2['text'], 'No pude saber' ), 'D23: deshacer el que le puso su botón, también pregunta: ' . $msg( $r ) . t_json( $c2 ) );
+check( $c2 && empty( $c2['ack'] ), 'D23: deshacer el que le puso su botón sólo vuelve a como ya estaba encendida, y ese cambio no preguntó: sin casilla: ' . $msg( $r ) . t_json( $c2 ) );
+// Si entre tanto cambió la ventana, ya no vuelve a lo mismo: pregunta.
+$GLOBALS['meta'][ $win ]['_elementor_data'] = str_replace( '}]', '},{"id":"im00002","elType":"widget","widgetType":"image","settings":{"image":{"url":"https://x.test/b.jpg"}},"elements":[]}]', $GLOBALS['meta'][ $win ]['_elementor_data'] );
+$c2  = $D::card_filter( null, $DES, array( 'action' => 'undo', 'change_id' => $r['change_id'] ?? '' ) );
+check( ! empty( $c2['ack'] ) && false !== strpos( $c2['text'], 'No pude saber' ), 'D23: con otra foto puesta después, deshacer ese cambio sí pregunta: ' . t_json( $c2 ) );
 foreach ( glob( $GLOBALS['d_up'] . '/*' ) as $f ) unlink( $f );
 rmdir( $GLOBALS['d_up'] );
 @unlink( sys_get_temp_dir() . '/digi-fuera-' . getmypid() . '.woff' );
