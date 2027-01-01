@@ -13,6 +13,12 @@ final class Digitalisimo_AI_Popup_Marks {
 	const SMALL = 20;
 	/** Ajustes que no cambian cuánto mide una pieza. */
 	const PAINT = '/color|opacity|shadow|radius|transition|animation|css_filters|text_align|font_(?:family|weight|style)|text_decoration|(?:^|_)link$|^(?:align|_id|id|alt|source|label|aria_label|html_tag|_title|close_button.*|overlay_background.*|background_(?!size).*)$/i';
+	/** Ni los de lo que hace un formulario o un enlace. */
+	const DOES  = '/^(?:email_(?:to|to_cc|to_bcc|from|from_name|reply_to|subject|content|content_type)(?:_2)?|redirect_to|submit_actions|form_name|required|link_to)$/';
+	/** Las clases pueden traer cualquier medida de una hoja de estilos: cuentan completas. */
+	const CLASSES = '/^_?(?:css_)?classes$/';
+	/** Campos que se pintan como texto, además de Digitalisimo_AI_Widget_Schema::PAINTED. Lo que no esté aquí puede ser una medida. */
+	const TEXTS = '/^(?:editor|html|paragraph|excerpt|field_(?:label|html|value)|label|placeholder|(?:next|step_next|step_previous|password|hotspot|chat_aria|contact_aria)_label|(?:user|password)_placeholder|acceptance_text|(?:success|error|server|invalid|required_field|coupon_success|no_headings|nothing_found|load_more_no_posts|load_more_no_posts_custom)_message|message_after_expire|message_bubble_(?:body|name)|blockquote_content|author_name|hotspot_tooltip_content|inner_tab_(?:title|content)_[12]|(?:cta|read_more|icon|submit_button|send_button|coupon_button|cta_section_button|tweet_button|cta_link|contact_cta|rotating)_text|rotating_text|custom_text|contact_(?:title|description|tooltip)|top_bar_(?:title|subtitle)|event_(?:title|description|location)|product_name|playlist_title)$/';
 	/** Y lo mismo en CSS. */
 	const CSS   = '/^(?:-webkit-|-moz-)?(?:[\w-]*color|background(?!-size)[\w-]*|opacity|(?:box|text)-shadow|text-(?:align|decoration)[\w-]*|font-(?:weight|style|family)|cursor|transition[\w-]*|border(?:-[a-z]+)*-radius|outline[\w-]*|fill|stroke|filter|z-index|user-select|pointer-events)$/i';
 	const SPACE = '/margin|padding|(?:^|[-_])gap|spacing|indent|border/i';
@@ -51,10 +57,10 @@ final class Digitalisimo_AI_Popup_Marks {
 		foreach ( $depth < 24 ? $set : array() as $key => $value ) {
 			// El editor nuevo guarda cada dato con su tipo: `{"$$type":"string","value":…}`. Manda el nombre del de afuera.
 			$own = is_int( $key ) || ( '' !== $name && in_array( $key, array( 'value', 'content', '$$type', 'size', 'unit', 'variants', 'props' ), true ) ) ? $name : (string) $key;
-			if ( null === $value || '' === $value || array() === $value || false === $value || ( ! is_int( $key ) && preg_match( self::PAINT, $key ) ) || ( preg_match( self::SPACE, $own ) && self::is_small( $value ) ) ) {
+			if ( null === $value || '' === $value || array() === $value || false === $value || ( ! is_int( $key ) && ( preg_match( self::PAINT, $key ) || preg_match( self::DOES, $key ) ) ) || ( preg_match( self::SPACE, $own ) && self::is_small( $value ) ) ) {
 				continue;
 			}
-			$value = is_array( $value ) ? self::walk( $value, $own, $depth + 1 ) : ( is_string( $value ) ? self::text( $value, $own ) : $value );
+			$value = is_array( $value ) ? self::walk( $value, $own, $depth + 1 ) : ( is_string( $value ) && ! in_array( $key, array( 'size', 'unit' ), true ) ? self::text( $value, $own ) : $value );
 			if ( '' !== $value && array() !== $value ) {
 				$out[ $key ] = $value;
 			}
@@ -66,10 +72,14 @@ final class Digitalisimo_AI_Popup_Marks {
 		if ( 'custom_css' === $name ) {
 			return self::css( $value );
 		}
-		if ( preg_match( '/<[a-z!\/]|\[[a-z]/i', $value ) ) {
+		if ( preg_match( self::CLASSES, $name ) ) {
+			return trim( (string) preg_replace( '/\s+/', ' ', $value ) );
+		}
+		$text = preg_match( Digitalisimo_AI_Widget_Schema::PAINTED, $name ) || preg_match( self::TEXTS, $name );
+		if ( preg_match( '/<[a-z!\/]/i', $value ) || ( $text && preg_match( '/\[[a-z]/i', $value ) ) ) {
 			return self::html( $value );
 		}
-		if ( preg_match( Digitalisimo_AI_Widget_Schema::PAINTED, $name ) || 'paragraph' === $name || preg_match( '/\s|[\x80-\xff]/', trim( $value ) ) && ! preg_match( '#^(?:https?:)?//\S|^(?:clamp|calc|min|max)\(#i', trim( $value ) ) ) {
+		if ( $text ) {
 			self::$chars += self::long( $value );
 			return '';
 		}

@@ -1114,6 +1114,9 @@ check( $R::UNSURE_ACK === $card_of( array( 'action' => 'turn_on', 'template_id' 
 /* ---------------- T47: en una que ya estaba en la duda, cambiar lo que no se sabe medir ---------------- */
 $html = function ( $code ) use ( $w ) { return $w( 'html', array( 'html' => $code ) ); };
 $foto = function ( array $more = array(), $url = 'https://x.test/a.jpg' ) use ( $w ) { return $w( 'image', array( 'image' => array( 'url' => $url, 'id' => 5 ) ) + $more ); };
+$form = function ( array $more, array $labels = array( 'Correo' ), $must = '' ) use ( $w ) {
+	return $w( 'form', $more + array( 'form_fields' => array_map( function ( $label, $i ) use ( $must ) { return array( '_id' => 'f' . $i, 'field_type' => 'text', 'field_label' => $label, 'required' => $must ); }, $labels, array_keys( $labels ) ) ) );
+};
 $rich = function ( $text, $more = '' ) use ( $w ) { return $w( 'text-editor', array( 'editor' => '<p>' . $text . '</p><img src="https://x.test/b.jpg" alt="b">' . $more ) ); };
 $atom = function ( $color, $tall, $pad, $text = 'Hola' ) use ( $w ) {
 	$size = function ( $n ) { return array( '$$type' => 'size', 'value' => array( 'size' => $n, 'unit' => 'px' ) ); };
@@ -1133,6 +1136,21 @@ foreach ( array(
 	'la misma foto otra vez'                  => array( array( $foto() ), array(), array( $foto(), $foto() ), array(), true ),
 	'una foto con un margen de 500 px'        => array( array( $foto() ), array(), array( $foto( array( '_margin' => array( 'unit' => 'px', 'top' => '500' ) ) ) ), array(), true ),
 	'una pieza del editor nuevo, más alta'    => array( array( $atom( '#111111', 50, 10 ) ), array(), array( $atom( '#111111', 1500, 10 ) ), array(), true ),
+	// Una medida no es un texto, aunque lleve espacios (estos fallan con 1a6bfea3).
+	'las clases de la ventana'                => array( array( $h( 'x' ) ), array( 'classes' => 'a chica' ), array( $h( 'x' ) ), array( 'classes' => 'a grande' ), true ),
+	'las clases de una pieza'                 => array( array( $foto( array( '_css_classes' => 'a chica' ) ) ), array(), array( $foto( array( '_css_classes' => 'a grande' ) ) ), array(), true ),
+	'las clases de un contenedor'             => array( array( $w( 'html', array( 'html' => '<b>x</b>', 'css_classes' => 'a chica' ) ) ), array(), array( $w( 'html', array( 'html' => '<b>x</b>', 'css_classes' => 'a grande' ) ) ), array(), true ),
+	'una medida con var()'                    => array( array( $foto( array( 'alto_raro' => 'var(--a, 10px)' ) ) ), array(), array( $foto( array( 'alto_raro' => 'var(--a, 900px)' ) ) ), array(), true ),
+	'una medida con !important'               => array( array( $foto( array( 'alto_raro' => '10px !important' ) ) ), array(), array( $foto( array( 'alto_raro' => '900px !important' ) ) ), array(), true ),
+	'las columnas de una cuadrícula'          => array( array( $foto( array( 'columnas' => '1fr 1fr' ) ) ), array(), array( $foto( array( 'columnas' => 'repeat(2, 900px)' ) ) ), array(), true ),
+	'y con nombres'                           => array( array( $foto( array( 'columnas' => '[uno] 10px [dos]' ) ) ), array(), array( $foto( array( 'columnas' => '[uno] 900px [dos]' ) ) ), array(), true ),
+	'el tamaño de algo que se llama como un texto' => array( array( $foto( array( 'placeholder' => array( 'unit' => 'custom', 'size' => 'var(--a, 10px)' ) ) ) ), array(), array( $foto( array( 'placeholder' => array( 'unit' => 'custom', 'size' => 'var(--a, 900px)' ) ) ) ), array(), true ),
+	'otro campo en el formulario'             => array( array( $form( array() ) ), array(), array( $form( array(), array( 'Correo', 'Mensaje' ) ) ), array(), true ),
+	// Lo que hace un formulario o un enlace, y cómo se llaman sus campos, no lo agranda.
+	'a dónde llega el formulario'             => array( array( $form( array( 'email_to' => 'a@x.test', 'submit_actions' => array( 'email' ), 'form_name' => 'Uno' ) ) ), array(), array( $form( array( 'email_to' => 'b@x.test', 'email_subject' => 'Te escribieron hoy', 'submit_actions' => array( 'email', 'redirect' ), 'redirect_to' => 'https://x.test/gracias', 'form_name' => 'Dos' ) ) ), array(), false ),
+	'el nombre de un campo, y que sea obligatorio' => array( array( $form( array() ) ), array(), array( $form( array(), array( 'Teléfono' ), 'true' ) ), array(), false ),
+	'a dónde lleva la foto'                   => array( array( $foto( array( 'link_to' => 'none' ) ) ), array(), array( $foto( array( 'link_to' => 'custom', 'link' => array( 'url' => 'https://x.test/c' ) ) ) ), array(), false ),
+	'las mismas clases con otro espacio'      => array( array( $h( 'x' ) ), array( 'classes' => 'a  chica' ), array( $h( 'x' ) ), array( 'classes' => 'a chica ' ), false ),
 	// Lo que no cambia si cabe.
 	'un color en el HTML'                     => array( array( $html( '<div style="height:50px;color:red">Hola</div>' ) ), array(), array( $html( '<div style="height:50px;color:#00f;background:#fff">Hola</div>' ) ), array(), false ),
 	'unas palabras del HTML'                  => array( array( $html( '<div style="height:50px">Hola <b>a todos</b></div>' ) ), array(), array( $html( '<div style="height:50px">Hola a todos, <a href="https://x.test/c">entren aquí</a></div>' ) ), array(), false ),
