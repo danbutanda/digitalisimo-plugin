@@ -1,6 +1,6 @@
 # DIGITALÍSIMO Elements 4.3.0.191
 
-- @NEXT_ELEMENTS@ (ningún archivo de `elementor/` se toca): guardar una página con el widget Entradas (`digitalisimo-posts` o el de archivo) reventaba («Controls_Stack::sanitize_settings(): … null given») si algo había leído antes los controles de ese widget en la misma petición, y la página se quedaba con su CSS viejo.
+- 4.3.0.241 (ningún archivo de `elementor/` se toca): guardar una página con el widget Entradas (`digitalisimo-posts` o el de archivo) reventaba («Controls_Stack::sanitize_settings(): … null given») si algo había leído antes los controles de ese widget en la misma petición, y la página se quedaba con su CSS viejo.
   - **Causa**: el núcleo guarda una sola piel por tipo de widget y la ata a la última instancia que registró sus controles. Leerlos de la instancia del tipo, que no tiene datos, la dejaba atada a ella; al guardar, `needs_script()` le pedía un ajuste y no había ninguno. Con dos listados en la página, además, el segundo decidía sus recursos con los ajustes del primero.
   - **Arreglo** (`modules/digitalisimo-loop/class-posts-base.php`): `get_current_skin()` ata la piel a su propio widget cada vez que se pide. Cubre Entradas, Entradas del archivo y el listado. Prueba: `tests/playground/ia-page-widgets.sh` e `ia-dynamic-list.sh`, con el constructor de verdad.
 
