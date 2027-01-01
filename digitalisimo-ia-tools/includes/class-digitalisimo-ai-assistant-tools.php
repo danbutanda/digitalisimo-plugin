@@ -2321,7 +2321,7 @@ final class Digitalisimo_AI_Assistant_Tools {
 	}
 
 	/** La dirección de un webhook es su clave: se dice a qué servidor va y nada más, esté escrita donde esté. */
-	private static function no_webhooks( $value ) {
+	public static function no_webhooks( $value ) {
 		require_once __DIR__ . '/class-digitalisimo-ai-widget-schema.php';
 		return Digitalisimo_AI_Widget_Schema::without_webhooks( $value, array( __CLASS__, 'webhook_words' ) );
 	}
@@ -2475,7 +2475,13 @@ final class Digitalisimo_AI_Assistant_Tools {
 	}
 
 	private static function card_walk( $value, array &$st, $depth, $key ) {
-		$value = 0 === $depth ? self::no_webhooks( $value ) : $value;
+		if ( 0 === $depth ) {
+			$whole = $value;
+			$value = self::no_webhooks( $whole );
+			if ( $value !== $whole ) {
+				self::inspect_covered( $whole, $value, $st );
+			}
+		}
 		if ( is_array( $value ) ) {
 			if ( $depth > 32 ) {
 				return $value;
@@ -2500,6 +2506,24 @@ final class Digitalisimo_AI_Assistant_Tools {
 			$st['amounts'][] = $key . ' = ' . $value;
 		}
 		return $value;
+	}
+
+	/** Lo arriesgado de un texto se dice aunque el texto salga tapado por llevar la dirección de un webhook. */
+	private static function inspect_covered( $whole, $shown, array &$st ) {
+		if ( is_array( $whole ) ) {
+			foreach ( $whole as $key => $one ) {
+				self::inspect_covered( $one, is_array( $shown ) ? ( $shown[ $key ] ?? null ) : null, $st );
+			}
+		} elseif ( is_string( $whole ) && $whole !== $shown ) {
+			$more = self::card_state();
+			self::inspect( $whole, '', $more );
+			$st['hosts'] += $more['hosts'];
+			$st['html']   = $st['html'] || $more['html'];
+			$st['code']   = $st['code'] || $more['code'];
+			if ( self::webhook_words( '', '…' ) === $shown ) {
+				$st['hidden']++;
+			}
+		}
 	}
 
 	/** ¿El valor de este dato se oculta en la tarjeta? */

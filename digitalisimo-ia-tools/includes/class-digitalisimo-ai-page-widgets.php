@@ -2862,8 +2862,8 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 				$names[]          = '«' . self::clip( '' !== $label ? $label : str_replace( '_', ' ', (string) $key ), 40 ) . '»';
 				$settings[ $key ] = self::GONE;
 			}
-			if ( is_array( $settings[ $key ] ) || ( is_string( $settings[ $key ] ) && preg_match( '/^\s*[\[{]/', $settings[ $key ] ) ) ) {
-				// La de un webhook que va con su tipo (el editor nuevo), como pareja {key, value} o dentro de un JSON escrito como texto.
+			if ( is_array( $settings[ $key ] ) || ( is_string( $settings[ $key ] ) && self::GONE !== $settings[ $key ] ) ) {
+				// La de un webhook que va con su tipo (el editor nuevo), como pareja {key, value} o dentro de un texto con datos o con código.
 				$settings[ $key ] = Digitalisimo_AI_Widget_Schema::without_webhooks( $settings[ $key ], function ( $url, $host, $inside = false ) use ( &$names ) {
 					if ( 0 === strpos( $url, self::GONE ) ) {
 						return $url;
@@ -2898,6 +2898,9 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		return '#' . substr( md5( $url ), 0, 8 );
 	}
 
+	/** @var string[] Los datos de un JSON que with_secrets() dejó vacíos: su clave ya no está. */
+	private static $blank = array();
+
 	/** La copia de una pieza con las claves que tiene AHORA en el mismo lugar; sin ellas, ese dato vacío. */
 	private static function with_secrets( $copy, $now, $key = '' ) {
 		if ( is_array( $copy ) ) {
@@ -2915,7 +2918,8 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			return $copy;
 		}
 		if ( is_string( $copy ) && self::GONE !== $copy && false !== strpos( $copy, self::GONE ) ) {
-			// Dentro de un JSON escrito como texto: cada una, si sigue ahí; en lugar de la que ya no está, la que hay ahora de más, en orden.
+			// Dentro de un JSON escrito como texto: cada una, si sigue ahí. La que ya no está queda vacía: otra en su lugar mandaría los
+			// datos de uno al servicio de otro.
 			$urls = array();
 			foreach ( array( $key, 'webhook' ) as $name ) {
 				if ( ! $urls ) {
@@ -2931,16 +2935,41 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			$both = $copy . ( is_string( $now ) ? $now : '' );
 			$how  = ( false !== strpos( $both, '\\/' ) ? 0 : JSON_UNESCAPED_SLASHES ) | ( preg_match( '/\\\\u[0-9a-f]{4}/i', $both ) ? 0 : JSON_UNESCAPED_UNICODE );
 			$mark = '/' . preg_quote( self::GONE, '/' ) . '(#[0-9a-f]{8})?/';
-			preg_match_all( $mark, $copy, $m );
-			$more = array_diff_key( $urls, array_flip( $m[1] ) );
-			$put  = array();
-			return (string) preg_replace_callback( $mark, function ( $m ) use ( $urls, &$more, &$put, $how ) {
-				$tag = $m[1] ?? '';
-				$url = '' === $tag ? (string) array_shift( $more ) : ( $put[ $tag ] = $urls[ $tag ] ?? ( $put[ $tag ] ?? (string) array_shift( $more ) ) );
-				return substr( (string) wp_json_encode( $url, $how ), 1, -1 );
+			if ( 1 === count( $urls ) && 1 === preg_match_all( $mark, $copy, $m ) && '' === ( $m[1][0] ?? '' ) ) {
+				$urls[''] = reset( $urls ); // De antes de que cada una llevara su huella: si sólo hay una, es ésa.
+			}
+			self::$blank = array_merge( self::$blank, self::blanks( $copy, array_keys( $urls ) ) );
+			return (string) preg_replace_callback( $mark, function ( $m ) use ( $urls, $how ) {
+				return substr( (string) wp_json_encode( (string) ( $urls[ $m[1] ?? '' ] ?? '' ), $how ), 1, -1 );
 			}, $copy );
 		}
 		return self::GONE === $copy ? ( is_string( $now ) ? $now : '' ) : $copy;
+	}
+
+	/** Cómo se llaman los datos de ese JSON cuya clave no está entre las que hay: «leads › webhook». @param string[] $tags */
+	private static function blanks( $text, array $tags ) {
+		$out  = array();
+		$gone = function ( $one ) use ( $tags ) {
+			preg_match_all( '/' . preg_quote( self::GONE, '/' ) . '(#[0-9a-f]{8})?/', $one, $m );
+			return (bool) array_diff( $m[1], $tags );
+		};
+		$walk = function ( $value, array $path ) use ( &$walk, &$out, $gone ) {
+			foreach ( $value as $key => $one ) {
+				$here = is_string( $key ) ? array_merge( $path, array( $key ) ) : $path;
+				if ( is_array( $one ) ) {
+					$walk( $one, $here );
+				} elseif ( is_string( $one ) && $gone( $one ) ) {
+					$out[] = '«' . self::clip( $here ? implode( ' › ', $here ) : 'webhook', 60 ) . '»';
+				}
+			}
+		};
+		$data = json_decode( $text, true );
+		if ( is_array( $data ) ) {
+			$walk( $data, array() );
+		} elseif ( $gone( $text ) ) {
+			$out[] = '«webhook»';
+		}
+		return array_values( array_unique( $out ) );
 	}
 
 	/**
@@ -3434,10 +3463,17 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 				return $changed;
 			}
 			// Las claves que no se copiaron siguen como estén ahora en la pieza.
-			$before = self::with_secrets( $entry['before'], $here['node'] );
+			self::$blank = array();
+			$before      = self::with_secrets( $entry['before'], $here['node'] );
 			$after  = self::put_node( $tree, $element, $before );
 			$touch  = array_merge( self::ids_of( $here['node'] ), self::ids_of( $before ) );
-			$secret = ! empty( $entry['hidden'] ) ? 'Lo que tenía antes en ' . self::join( (array) $entry['hidden'] ) . ' (la clave de un servicio) no se guardó para deshacer: queda lo que tiene ahora.' : '';
+			$other  = self::$blank ? array_diff( (array) ( $entry['hidden'] ?? array() ), array( '«webhook»' ) ) : (array) ( $entry['hidden'] ?? array() );
+			if ( self::hash( $before ) !== (string) ( $entry['node_was'] ?? '' ) ) {
+				$secret = implode( ' ', array_filter( array(
+					self::$blank ? 'La dirección que tenía antes ' . self::join( array_unique( self::$blank ) ) . ' no se guardó para deshacer y ya no está en la página: ese dato queda vacío y hay que volver a escribirlo.' : '',
+					$other ? 'Lo que tenía antes en ' . self::join( $other ) . ' (la clave de un servicio) no se guardó para deshacer: queda lo que tiene ahora.' : '',
+				) ) );
+			}
 		} else {
 			$from   = is_array( $entry['from'] ?? null ) ? $entry['from'] : array( 'parent' => '', 'index' => 0 );
 			$parent = (string) ( $from['parent'] ?? '' );
@@ -3881,6 +3917,9 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 
 	/** Un valor de hoy en la tarjeta: sin claves; los correos, enteros para la persona y tapados en lo que vuelve al modelo. */
 	private static function told( $key, $value, $control = null ) {
+		if ( is_string( $value ) && ! Digitalisimo_AI_Widget_Schema::live_secret( $key, $value, $control ) ) {
+			$value = Digitalisimo_AI_Widget_Schema::covered( $key, $value, $control );
+		}
 		if ( is_string( $value ) && ! Digitalisimo_AI_Widget_Schema::live_secret( $key, $value, $control ) && class_exists( 'Digitalisimo_AI_Users' ) && method_exists( 'Digitalisimo_AI_Users', 'shown_text' ) ) {
 			return Digitalisimo_AI_Users::shown_text( $value );
 		}
@@ -3890,7 +3929,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 	/** Un valor nuevo en la tarjeta: de un webhook, a qué servidor van los datos; lo demás de su dirección es una clave. */
 	private static function new_words( $key, $value, $control = null, $max = 60 ) {
 		$host = Digitalisimo_AI_Widget_Schema::webhook_host( $key, $value, $control );
-		return '' !== $host ? '«' . self::clip( $host, 120 ) . '/…» (el resto de la dirección lleva su clave: no se muestra)' : self::value_words( $value, Digitalisimo_AI_Widget_Schema::is_secret( $key, $control ), $max );
+		return '' !== $host ? '«' . self::clip( $host, 120 ) . '/…» (el resto de la dirección lleva su clave: no se muestra)' : self::value_words( Digitalisimo_AI_Widget_Schema::covered( $key, $value, $control ), Digitalisimo_AI_Widget_Schema::is_secret( $key, $control ), $max );
 	}
 
 	/** Lo que un dato pierde: los correos o las acciones que ya no están. */
@@ -4010,6 +4049,9 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		}
 		if ( 'yes' === $value ) {
 			return 'sí';
+		}
+		if ( Digitalisimo_AI_Assistant_Tools::webhook_words( '', '…' ) === $value ) {
+			return 'un texto que lleva la dirección secreta de un webhook (no se muestra)';
 		}
 		if ( is_scalar( $value ) ) {
 			return '«' . self::clip( trim( $max > 60 ? (string) $value : wp_strip_all_tags( (string) $value ) ), $max ) . '»';

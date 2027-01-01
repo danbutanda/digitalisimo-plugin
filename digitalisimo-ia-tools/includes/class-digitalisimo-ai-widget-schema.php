@@ -513,7 +513,13 @@ final class Digitalisimo_AI_Widget_Schema {
 		if ( self::is_secret( $key, $control ) ) {
 			return Digitalisimo_AI_Assistant_Tools::MASK;
 		}
-		return self::without_people( $key, $value );
+		return self::without_people( $key, self::covered( $key, $value, $control ) );
+	}
+
+	/** Un valor con las direcciones secretas que lleve adentro tapadas: en una lista, o en un JSON escrito como texto. */
+	public static function covered( $key, $value, $control = null ) {
+		$text = self::is_typed( $control ) || in_array( (string) ( $control['type'] ?? '' ), array( 'code', 'wysiwyg' ), true );
+		return is_array( $value ) || ( is_string( $value ) && $text ) ? self::without_webhooks( $value, array( 'Digitalisimo_AI_Assistant_Tools', 'webhook_words' ), (string) $key ) : $value;
 	}
 
 	/** ¿Ese ajuste lleva puesta una clave viva (de un servicio, o la dirección secreta de un webhook)? */
@@ -549,7 +555,8 @@ final class Digitalisimo_AI_Widget_Schema {
 	/**
 	 * Un dato con la dirección secreta de cada webhook cambiada por lo que diga `$with( dirección, servidor )`, venga como venga:
 	 * suelta, en una lista, con su tipo (`{"$$type":"string","value":…}`, el editor nuevo), como pareja (`{"key":"webhooks","value":…}`)
-	 * o dentro de un JSON escrito como texto (ahí `$with` recibe además true).
+	 * o dentro de un JSON escrito como texto, también el de un `<script>` (ahí `$with` recibe además true). Un texto que parece llevar
+	 * una y no se puede leer con seguridad (una clave repetida, una coma de más, un programa) se cambia entero: servidor «…».
 	 *
 	 * @param string $key Cómo se llama el dato (o el que lo lleva adentro).
 	 */
@@ -571,18 +578,69 @@ final class Digitalisimo_AI_Widget_Schema {
 		if ( ! is_string( $value ) || '' === $value ) {
 			return $value;
 		}
-		if ( false !== stripos( $value, 'webhook' ) && preg_match( '/^\s*[\[{]/', $value ) && is_array( json_decode( $value, true ) ) ) {
+		$says = false !== stripos( self::unescaped( $value ), 'webhook' ) || false !== stripos( (string) $key, 'webhook' );
+		$data = $says && preg_match( '/^\s*[\[{]/', $value );
+		if ( $data && is_array( json_decode( $value, true ) ) ) {
 			$found = array();
 			self::without_webhooks( json_decode( $value, true ), function ( $url ) use ( &$found ) { $found[ $url ] = ''; return ''; }, $key, $depth + 1 );
 			foreach ( $found as $url => $none ) {
 				$found[ $url ] = (string) call_user_func( $with, (string) $url, self::webhook_host( 'webhook', (string) $url ), true );
 			}
-			$hidden = $found ? self::replace_in_json( $value, $found ) : $value;
-			return null === $hidden ? call_user_func( $with, $value, '…' ) : $hidden; // No se pudo seguro: se tapa el texto entero.
+			$hidden = $found || ! self::reads_whole( $value ) ? self::replace_in_json( $value, $found ) : $value;
+			return null === $hidden && ( $found || self::may_hide( $value, true ) ) ? call_user_func( $with, $value, '…' ) : ( $hidden ?? $value ); // No se pudo seguro: se tapa el texto entero.
+		}
+		if ( $says ) {
+			// Los datos que van en un `<script>`, uno por uno; si en lo demás puede haber otra, el texto entero.
+			$rest = '';
+			$at   = 0;
+			$out  = '';
+			preg_match_all( '#<script\b(?:[^>"\']|"[^"]*"|\'[^\']*\')*>(.*?)</script\s*>#is', $value, $m, PREG_OFFSET_CAPTURE );
+			foreach ( $m[1] as list( $inside, $from ) ) {
+				if ( ! preg_match( '/^\s*[\[{]/', $inside ) || ! is_array( json_decode( $inside, true ) ) ) {
+					continue;
+				}
+				$new = self::without_webhooks( $inside, function ( $url, $host, $in = false ) use ( $with, &$whole ) { $whole = $whole || ! $in; return call_user_func( $with, $url, $host, true ); }, '', $depth + 1 );
+				if ( ! empty( $whole ) ) {
+					return call_user_func( $with, $value, '…' );
+				}
+				$rest .= substr( $value, $at, $from - $at );
+				$out  .= substr( $value, $at, $from - $at ) . $new;
+				$at    = $from + strlen( $inside );
+			}
+			if ( self::may_hide( $rest . substr( $value, $at ), $data ) ) {
+				return call_user_func( $with, $value, '…' );
+			}
+			if ( $at ) {
+				return $out . substr( $value, $at );
+			}
 		}
 		// El nombre exacto de un webhook, con cualquier dirección; uno parecido (`webhook_label`), sólo si es una dirección completa.
-		$host = self::is_webhook( $key ) || ( false !== stripos( (string) $key, 'webhook' ) && preg_match( '#^\s*(?:[a-z][a-z0-9+.-]*:)?[/\\\\]{2}#i', $value ) ) ? self::webhook_host( 'webhook', $value ) : '';
+		$host = self::is_webhook( $key ) || ( false !== stripos( (string) $key, 'webhook' ) && preg_match( '#^\s*(?:(?:[a-z][a-z0-9+.-]*:)?[/\\\\]{2}|[a-z0-9.-]+\.[a-z]{2,}(?::\d+)?/\S+\s*$)#i', $value ) ) ? self::webhook_host( 'webhook', $value ) : '';
 		return '' !== $host ? call_user_func( $with, $value, $host ) : $value;
+	}
+
+	/** Un texto sin las formas de esconder una letra en un JSON o en un atributo: `\u0068`, `\/`, `\"`, `&quot;`. */
+	private static function unescaped( $text ) {
+		if ( false !== strpos( $text, '\\' ) ) {
+			$text = (string) preg_replace_callback( '/\\\\+u00([2-7][0-9a-f])/i', function ( $m ) { return chr( hexdec( $m[1] ) ); }, $text );
+			$text = (string) preg_replace( '#\\\\+(["\'/])#', '$1', $text );
+		}
+		return false !== strpos( $text, '&' ) ? html_entity_decode( $text, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) : $text;
+	}
+
+	/** ¿Ese texto, que no se puede leer como datos, puede llevar la dirección de un webhook? Su nombre puesto como dato y una dirección. */
+	private static function may_hide( $text, $data = false ) {
+		$text = self::unescaped( $text );
+		return ( $data || preg_match( '#webhook[\w$.-]*(?:["\']\s*[:=]\s*(?:["\'`\[{]|(?:[a-z]+:)?//)|\s*[:=]\s*["\'`\[{]|\s*=\s*(?:[a-z]+:)?//)|[\[{(,:=]\s*["\'][\w$.-]*webhook[\w$.-]*["\']\s*[,}\])]#i', $text ) )
+			&& preg_match( '#//[^\s"\'<>/]|[a-z0-9-]\.[a-z]{2,}(?::\d+)?/[^\s"\'<>]#i', $text );
+	}
+
+	/** Los textos de un JSON, con sus comillas. */
+	const QUOTED = '/"(?:[^"\\\\]++|\\\\.)*+"/s';
+
+	/** ¿Al leer ese JSON se ve todo? Con una clave repetida sólo se ve la última, y la otra se quedaría a la vista. */
+	private static function reads_whole( $json ) {
+		return preg_match_all( self::QUOTED, $json ) === preg_match_all( self::QUOTED, (string) wp_json_encode( json_decode( $json ) ) );
 	}
 
 	/**
@@ -590,14 +648,12 @@ final class Digitalisimo_AI_Widget_Schema {
 	 * igual que otra o escrita con otros escapes. Lo demás queda byte por byte. null si no se puede asegurar que no quede ninguna.
 	 */
 	private static function replace_in_json( $json, array $swap ) {
-		$text = '/"(?:[^"\\\\]++|\\\\.)*+"/s';
-		// Una clave repetida: al leerlo sólo se ve la última, y la otra se quedaría a la vista.
-		if ( preg_match_all( $text, $json ) !== preg_match_all( $text, (string) wp_json_encode( json_decode( $json ) ) ) ) {
+		if ( ! self::reads_whole( $json ) ) {
 			return null;
 		}
 		// Dentro de otro texto, sólo lo que es largo: un dato corto sale en cualquier parte.
 		$long = array_filter( $swap, function ( $one ) { return strlen( (string) $one ) > 8; }, ARRAY_FILTER_USE_KEY );
-		return preg_replace_callback( $text, function ( $m ) use ( $swap, $long ) {
+		return preg_replace_callback( self::QUOTED, function ( $m ) use ( $swap, $long ) {
 			$was = json_decode( $m[0] );
 			if ( ! is_string( $was ) ) {
 				return $m[0];
@@ -1012,6 +1068,10 @@ final class Digitalisimo_AI_Widget_Schema {
 				$errors[] = '«' . self::cut( $key, 60 ) . '»: eso es el valor recortado que diste por leído, no el entero: se perdería el resto. Léelo completo (action get con control ' . self::cut( $key, 60 ) . ', y desde) y mándalo entero.';
 				continue;
 			}
+			if ( self::brings_cover( $value, $out[ $key ] ?? null, $key, $control ) ) {
+				$errors[] = '«' . self::cut( $key, 60 ) . '»: eso trae «' . Digitalisimo_AI_Assistant_Tools::MASK . '», que es donde te tapé la dirección secreta de un webhook: si lo guardo así, la de verdad se pierde. Pídele a la persona la dirección completa, o que lo cambie en el editor.';
+				continue;
+			}
 			$done = self::value( $control, $value, $out[ $key ] ?? null, $key );
 			if ( is_string( $done ) ) {
 				$errors[] = $done;
@@ -1038,6 +1098,12 @@ final class Digitalisimo_AI_Widget_Schema {
 			}
 		}
 		return array( 'settings' => $out, 'errors' => $errors, 'changed' => array_values( array_unique( $changed ) ), 'unknown' => array_keys( $unknown ), 'freed' => $freed );
+	}
+
+	/** ¿Un valor nuevo trae la tapa con la que se dio a leer el que hay? */
+	private static function brings_cover( $new, $old, $key, array $control ) {
+		$has = function ( $value ) { return false !== strpos( (string) wp_json_encode( $value, JSON_UNESCAPED_UNICODE ), Digitalisimo_AI_Assistant_Tools::MASK ); };
+		return $has( $new ) && ! $has( $old ) && $has( self::seen( $key, $old, $control ) );
 	}
 
 	/** ¿Un texto nuevo es la lectura recortada del que hay («…»)? Guardarlo borraría lo que no se vio. */

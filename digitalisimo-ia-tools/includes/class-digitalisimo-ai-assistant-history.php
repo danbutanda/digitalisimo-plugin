@@ -179,7 +179,7 @@ final class Digitalisimo_AI_Assistant_History {
 
 	public static function save( array $conv ) {
 		global $wpdb;
-		$messages = self::trim( self::compact_stored( array_values( $conv['messages'] ) ) );
+		$messages = self::trim( self::compact_stored( self::without_webhooks( array_values( $conv['messages'] ), (array) $conv['pending'] ) ) );
 		$json = wp_json_encode( array( 'v' => 1, 'messages' => $messages, 'pending' => array_values( (array) $conv['pending'] ), 'provider' => (string) $conv['provider'], 'categories' => $conv['categories'], 'drafts' => array_values( array_map( 'intval', (array) ( $conv['drafts'] ?? array() ) ) ), 'resume' => $conv['resume'] ?? null, 'more_tools' => ! empty( $conv['more_tools'] ), 'tool_groups' => array_values( array_map( 'strval', (array) ( $conv['tool_groups'] ?? array() ) ) ) ), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
 		if ( ! is_string( $json ) || '' === $json ) {
 			return false; // Nunca se guarda una conversación vacía en lugar de la que había.
@@ -188,6 +188,30 @@ final class Digitalisimo_AI_Assistant_History {
 		// La fecha de modificación ordena el historial. Sin wp_update_post: no dispara save_post en los demás plugins.
 		$wpdb->update( $wpdb->posts, array( 'post_modified' => current_time( 'mysql' ), 'post_modified_gmt' => current_time( 'mysql', true ) ), array( 'ID' => (int) $conv['id'] ) );
 		clean_post_cache( (int) $conv['id'] );
+	}
+
+	/**
+	 * La dirección de un webhook es su clave: en lo que el modelo ya pidió y ya tuvo respuesta se guarda sólo su servidor. Lo que
+	 * espera un «Sí», o todavía no corre, va entero: hace falta para hacerlo.
+	 */
+	private static function without_webhooks( array $messages, array $pending ) {
+		$done = array();
+		foreach ( $messages as $m ) {
+			if ( 'tool' === ( $m['role'] ?? '' ) && ! isset( $m['later'] ) ) {
+				$done[ (string) ( $m['call'] ?? '' ) ] = true;
+			}
+		}
+		foreach ( $pending as $action ) {
+			unset( $done[ (string) ( $action['call']['id'] ?? '' ) ] );
+		}
+		foreach ( $messages as $i => $m ) {
+			foreach ( is_array( $m['calls'] ?? null ) ? $m['calls'] : array() as $j => $call ) {
+				if ( isset( $done[ (string) ( $call['id'] ?? '' ) ] ) && is_array( $call['input'] ?? null ) ) {
+					$messages[ $i ]['calls'][ $j ]['input'] = Digitalisimo_AI_Assistant_Tools::no_webhooks( $call['input'] );
+				}
+			}
+		}
+		return $messages;
 	}
 
 	/**

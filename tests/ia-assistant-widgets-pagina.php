@@ -45,7 +45,9 @@
  *   W32 qué cuenta como la clave de un servicio (una condición de visibilidad, no); W33 publicar lo confirmado; W34 lo confirmado que el constructor no ve; W35 «se ve igual» por tipo de control; W36 más claves; W37 qué dato dinámico admite un ajuste que no lo dice;
  *   W39 el contenido de la página dentro de ella misma sale vacío y se avisa; W40 el secreto de un webhook nuevo no sale en la tarjeta;
  *   W38 sin HTML libre, lo que el cambio no toca queda byte por byte, y lo nuevo se sigue saneando; W43 varias claves de webhook
- *   en un JSON escrito como texto: cada una a su lugar.
+ *   en un JSON escrito como texto: cada una a su lugar. Fallan con a897257a: W44 un texto del que no se lee bien la dirección se
+ *   tapa entero; W45 al leer, al proponer y al confirmar tampoco se muestra, y lo tapado no se guarda; W46 al deshacer, la que ya
+ *   no está queda vacía y se dice cuál, nunca con otra.
  * Falla con el código de main 3ea26843 (IA Tools 1.0.113): la herramienta no existe. Uso: php tests/ia-assistant-widgets-pagina.php
  */
 $tool = 'page-widgets';
@@ -1436,5 +1438,96 @@ t_yes( t_ask( $NAME, array( 'action' => 'undo' ), 'deshazlo' ) );
 $node = w_find( w_tree( $jp ), 'hj00001' );
 check( $node && array( 'webhook' => '', 'otro' => array( 'webhook' => '' ) ) === json_decode( $node['settings']['html'], true ), 'W43: vuelve, con ese dato vacío: ' . json_encode( $node, $flat ) );
 check( false !== strpos( $said = t_json( t_sent() ), 'volvió, pero sin la clave' ) && false === strpos( $said, 'Esa pieza quedó como' ), 'W43: y no dice que quedó igual: ' . $said );
+
+/* ---------------- W44: un texto del que no se lee bien la dirección se tapa entero ---------------- */
+$S     = 'Digitalisimo_AI_Widget_Schema';
+$dark  = array(
+	'clave repetida, la última vacía'   => '{"webhook":"' . $sec . '","webhook":"","t":"x"}',
+	'clave escapada'                    => '{"web\\u0068ook":"' . $sec . '","t":"x"}',
+	'clave escapada y repetida'         => '{"web\\u0068ook":"' . $sec . '","web\\u0068ook":"","t":"x"}',
+	'una coma de más'                   => '{"webhook":"' . $sec . '","t":"x",}',
+	'una coma de más y clave escapada'  => '{"web\\u0068ook":"' . str_replace( '/', '\\u002f', $sec ) . '","t":"x",}',
+	'sin «https://» y una coma de más'  => '{"webhook":"' . substr( $sec, 8 ) . '",}',
+	'en un <script> de datos'           => '<p>Hola</p><script type="application/json">{"webhook":"' . $sec . '","t":"x"}</script>',
+	'en un <script>, con coma de más'   => '<script type="application/json">{"webhook":"' . $sec . '",}</script>',
+	'en un <script>, repetida'          => '<script type="application/json">{"webhook":"' . $sec . '","webhook":""}</script>',
+	'en un programa'                    => '<script>const webhookUrl = "' . $sec . '"; enviar( webhookUrl );</script>',
+	'en un atributo'                    => '<div data-ajustes="{&quot;webhook&quot;:&quot;' . $sec . '&quot;}">x</div>',
+	'como pareja, con una coma de más'  => '[{"key":"webhooks","value":"' . $sec . '"},]',
+	'un JSON roto dentro de otro'       => json_encode( array( 'datos' => '{"webhook":"' . $sec . '",}' ), $flat ),
+);
+$inner = array(
+	'un JSON que no dice «webhook»'     => '{"url":"' . $sec . '","activo":true}',
+	'y con una coma de más'             => '{"url":"' . $sec . '","activo":true,}',
+	'y una lista'                       => '["' . $sec . '"]',
+	'y sin «https://»'                  => '{"url":"' . substr( $sec, 8 ) . '"}',
+);
+foreach ( array( 'html' => $dark, 'webhook_config' => $inner ) as $key => $cases ) foreach ( $cases as $what => $text ) {
+	$set   = array( $key => $text );
+	$names = array();
+	$copy  = $hide->invokeArgs( null, array( $set, array(), &$names ) );
+	check( ! $leaks( $copy ) && $names, "W44: $key, $what: no va en la copia: " . json_encode( $copy, $flat ) );
+	check( ! $leaks( $A::mask( $set ) ) && ! $leaks( $A::card_values( $set ) ) && ! $leaks( $S::seen( $key, $text ) ), "W44: $key, $what: ni en la bitácora, ni en la tarjeta, ni al leerla: " . json_encode( array( $A::mask( $set ), $S::seen( $key, $text ) ), $flat ) );
+	check( $set === $back->invoke( null, $copy, $set ), "W44: $key, $what: si sigue ahí, al deshacer queda igual: " . json_encode( $back->invoke( null, $copy, $set ), $flat ) );
+	check( ! preg_match( '/clave_no_copiada/', json_encode( $back->invoke( null, $copy, array() ) ) ), "W44: $key, $what: y si no, nunca queda la tapa" );
+}
+check( '<p>Hola</p><script type="application/json">{"webhook":"https://hooks.test/' . $A::MASK . '","t":"x"}</script>' === $S::seen( 'html', $dark['en un <script> de datos'] ), 'W44: si se lee bien, sólo se tapa la dirección: ' . $S::seen( 'html', $dark['en un <script> de datos'] ) );
+// Lo que no lleva ninguna se ve entero y se copia entero.
+foreach ( array(
+	'un artículo que habla de eso'   => '<p>Un webhook avisa solo. Lee <a href="https://x.test/guia/webhook">la guía</a> o «webhook», y https://x.test/a.</p>',
+	'una clase con ese nombre'       => '<div class="webhook-lista" id="webhook"><a href="https://x.test/a">x</a></div>',
+	'un JSON repetido sin dirección' => '{"webhook":"","webhook":"","t":"x"}',
+	'un JSON con una dirección de paso' => '{"link":"https://x.test/webhook","t":"x"}',
+	'un JSON roto de otra cosa'      => '{"foto":"https://x.test/a.jpg",}',
+	'un código corto'                => '[aviso texto="Hola"]',
+	'un programa sin dirección'      => '<script>var webhook = "apagado";</script>',
+) as $what => $text ) {
+	$names = array();
+	check( $text === $S::seen( 'html', $text ) && array( 'html' => $text ) === $hide->invokeArgs( null, array( array( 'html' => $text ), array(), &$names ) ) && ! $names, "W44: $what no se tapa: " . json_encode( $S::seen( 'html', $text ), $flat ) );
+}
+// Lo riesgoso de un texto tapado se sigue diciendo en la tarjeta.
+$st = $A::card_stats( array( 'html' => '<script>robar()</script><i data-webhook="https://otro.test/x/y"></i>' ) );
+check( $st['code'] && isset( $st['hosts']['otro.test'] ) && $st['hidden'], 'W44: tapar un texto no esconde que lleva código: ' . t_json( $st ) );
+
+/* ---------------- W45: ni al leer, ni al proponer, ni al confirmar; y lo tapado no se guarda ---------------- */
+$json45 = function ( $url, $t ) use ( $flat ) { return json_encode( array( 'webhook' => $url, 't' => $t ), $flat ); };
+$p45    = w_page( 'Con avisos', array( $C( 'cw00001', array( $W( 'hw00001', 'html', array( 'html' => $json45( $sec, 'viejo' ) ) ) ) ) ), 'draft' );
+$at45   = array( 'post_id' => $p45, 'element_id' => 'hw00001' );
+foreach ( array( 'get' => $run( array( 'action' => 'get' ) + $at45 ), 'get con control' => $run( array( 'action' => 'get', 'control' => 'html' ) + $at45 ) ) as $what => $got ) check( is_array( $got ) && ! $leaks( $got ) && false !== strpos( t_json( $got ), $A::MASK ), "W45: $what por el MCP no la muestra: " . t_json( $got ) );
+$in45 = array( 'action' => 'configure', 'settings' => array( 'html' => $json45( $sec, 'nuevo' ) . '<script>uno()</script>' ) ) + $at45;
+$r    = $run( $in45 );
+check( ! empty( $r['needs_confirmation'] ) && ! $leaks( $r ), 'W45: el texto del segundo paso no la muestra: ' . t_json( $r ) );
+$in45['settings']['html'] = $json45( $sec, 'nuevo' );
+$ev = t_ask( $NAME, $in45 );
+check( t_card( $ev ) && ! $leaks( t_card( $ev ) ), 'W45: ni la tarjeta: ' . t_json( t_card( $ev ) ) );
+t_yes( $ev );
+check( $json45( $sec, 'nuevo' ) === w_find( w_tree( $p45 ), 'hw00001' )['settings']['html'] && ! $leaks( $GLOBALS['options'] ), 'W45: se guarda bien y ni el registro ni la bitácora la llevan' );
+$chat = array_filter( $GLOBALS['meta'], function ( $m ) { return false !== strpos( (string) json_encode( $m['_digitalisimo_ai_chat'] ?? '' ), 'hw00001' ); } );
+check( 1 === count( $chat ) && ! $leaks( array_column( $chat, '_digitalisimo_ai_chat' ) ), 'W45: ni la conversación guardada' );
+$old = w_raw( $p45 );
+$r   = $raw( array( 'action' => 'configure', 'settings' => array( 'html' => $json45( 'https://hooks.test/' . $A::MASK, 'otro' ) ) ) + $at45 );
+check( is_wp_error( $r ) && false !== strpos( w_msg( $r ), 'la de verdad se pierde' ) && $old === w_raw( $p45 ), 'W45: devolver el texto con la tapa no se guarda: ' . w_msg( $r ) );
+
+/* ---------------- W46: al deshacer, la que ya no está queda vacía, nunca con otra ---------------- */
+$two = function ( $set ) use ( $flat ) { return json_encode( $set, $flat ); };
+$u1  = $sec . 'a';
+$u2  = $sec . 'b';
+$u3  = $sec . 'c';
+foreach ( array(
+	'se quita una y se cambia la otra' => array( array( 'leads' => array( 'webhook' => $u1 ), 'ventas' => array( 'webhook' => $u2 ) ), array( 'ventas' => array( 'webhook' => $u3 ) ), array( 'leads' => array( 'webhook' => '' ), 'ventas' => array( 'webhook' => '' ) ), array( 'leads › webhook', 'ventas › webhook' ) ),
+	'se cambia una de dos'             => array( array( 'leads' => array( 'webhook' => $u1 ), 'ventas' => array( 'webhook' => $u2 ) ), array( 'leads' => array( 'webhook' => $u1 ), 'ventas' => array( 'webhook' => $u3 ) ), array( 'leads' => array( 'webhook' => $u1 ), 'ventas' => array( 'webhook' => '' ) ), array( 'ventas › webhook' ) ),
+	'se cambia la única'               => array( array( 'webhook' => $u1 ), array( 'webhook' => $u3 ), array( 'webhook' => '' ), array( '«webhook»' ) ),
+	'cambia otra cosa'                 => array( array( 'webhook' => $u1, 't' => 'a' ), array( 'webhook' => $u1, 't' => 'b' ), array( 'webhook' => $u1, 't' => 'a' ), array() ),
+) as $what => $case ) {
+	$p46 = w_page( 'Dos servicios', array( $C( 'cd00001', array( $W( 'hd00001', 'html', array( 'html' => $two( $case[0] ) ) ) ) ) ), 'draft' );
+	t_yes( t_ask( $NAME, array( 'action' => 'configure', 'post_id' => $p46, 'element_id' => 'hd00001', 'settings' => array( 'html' => $two( $case[1] ) ) ), 'cámbiala' ) );
+	check( $two( $case[1] ) === w_find( w_tree( $p46 ), 'hd00001' )['settings']['html'], "W46: $what: se cambió: " . t_json( t_sent() ) );
+	t_yes( t_ask( $NAME, array( 'action' => 'undo' ), 'deshazlo' ) );
+	$got  = w_find( w_tree( $p46 ), 'hd00001' )['settings']['html'];
+	$said = t_json( t_sent() );
+	check( $two( $case[2] ) === $got, "W46: $what: " . $got );
+	foreach ( $case[3] as $name ) check( false !== strpos( $said, $name ) && false !== strpos( $said, 'queda vacío' ), "W46: $what: dice que «{$name}» quedó vacío: " . $said );
+	check( $case[3] ? false === strpos( $said, 'queda lo que tiene ahora' ) : false === strpos( $said, '"avisos"' ) && false === strpos( $said, 'webhook' ), "W46: $what: y nada que no sea: " . $said );
+}
 
 echo "OK: $checks comprobaciones\n";
