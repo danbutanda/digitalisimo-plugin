@@ -687,7 +687,7 @@ for ( const [ name, run ] of parts ) {
 if ( browser ) {
 	const dir = browser.close();
 	await wait( 1500 );
-	fs.rmSync( dir, { recursive: true, force: true } );
+	fs.rmSync( dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 } );
 }
 const last = await photo();
 expect( ! last.fuera, 'nada salió a internet', last.fuera );
