@@ -2339,12 +2339,20 @@ Lo que las revisiones dejaron anotado sin que perdiera datos, cerrado en una sol
   alto en cada tamaño donde sale, desde un celular de 360 × 560. Si lo que se sabe medir ya lo llena, se niega. Si no se puede saber
   (una foto, un widget ajeno, CSS propio, o cabe en unos celulares y en otros no) no se niega: la respuesta es «quizá» y se pregunta
   con casilla o segundo paso (`doubt()`), también en `publish-document` y `update-page-settings` (`Confirm::wrap()` con `$when`). Ya
-  contestada y encendida, no se vuelve a preguntar mientras no crezca. Angosta o con alto fijo también es «quizá» si trae CSS propio (en
+  contestada y encendida, no se vuelve a preguntar mientras no crezca: `grew()` compara, en cada pantalla de la duda, si dejó de sobrar
+  espacio a los lados, el alto y cuántas cosas no se saben medir, y pregunta si sale una pantalla que antes se sabía. Antes se comparaba
+  sólo el alto en un celular: una ventana de 250 px con CSS propio pasaba a `100vw`, y una de 640 px a 1600, sin preguntar. Angosta o con alto fijo también es «quizá» si trae CSS propio (en
   la ventana, en una pieza o en una plantilla enlazada) o un ajuste que no se conoce. La pregunta nombra las pantallas de la duda
-  (`unsure()`), y las que el sitio no usa no cuentan (`Widget_Schema::has_screen()`).
+  (`unsure()`), y las que el sitio no usa no cuentan (`Widget_Schema::has_screen()`). Si el celular de un sitio termina antes de lo de
+  fábrica (en 480 px), la tableta se mide también desde ahí (`Popup_Bar::views()`, `Widget_Schema::screen_from()`). Lo que sólo pinta
+  (el fondo, lo de atrás, los colores del botón de cerrar: `Popup_Bar::PAINT`) no es una duda.
+- **Deshacer no pregunta por volver a lo mismo.** La entrada del cambio guarda cómo estaba cada ventana encendida con esa duda
+  (`held()`), sólo si ese cambio no la preguntó; si al deshacer queda justo así, no lleva casilla por eso. Si entre tanto cambió (otra
+  persona, los puntos de quiebre), se pregunta. El código que regresa se pregunta siempre, aparte.
 - **Por el MCP, `update-page-settings` llega ya combinado.** Elements lo envuelve por fuera (`Settings_Merge`): junta lo pedido con lo
   guardado y quita los `null`. `publish_args()` comprueba y pregunta sólo por lo que cambia (lo quitado, como `null`) y guarda lo
-  combinado. Quien mire ahí `settings` como «lo que pidieron» se equivoca.
+  combinado. Quien mire ahí `settings` como «lo que pidieron» se equivoca. Sin HTML libre, lo que la petición no toca conserva sus
+  caracteres (`selector > p`): `Settings_Merge::shield()`, en `docs/ELEMENTS_MCP_CSS.md`.
 - **Un cierre escondido no cuenta donde está escondido** (`closing()`): ni él, ni la caja o la plantilla que lo lleva. Se mira en los
   dispositivos donde la ventana sale; si además se abre con un clic (`open_selector`), en todos.
 - **Lo que lee la persona no lleva nombres de herramientas**: `SHUT` va en llano y `HOW` (con qué se arregla) sólo en los errores que
@@ -2369,22 +2377,36 @@ Lo que las revisiones dejaron anotado sin que perdiera datos, cerrado en una sol
   versiones de la página y widgets de barra lateral); un correo entre «<» y «>» no es código, pero el navegador lo oculta y la tarjeta lo
   avisa; y el registro ocupado se espera 12 segundos por
   petición, no por escritura. Un código que hoy está dormido (en un `<textarea>`, `<template>`, `<noscript>`, `<style>` o `<plaintext>`, o
-  un `@import` escrito en un párrafo) no cuenta como que ya estaba; un `<title>` duerme lo suyo sólo fuera de un `<svg>`.
+  un `@import` escrito en un párrafo) no cuenta como que ya estaba; un `<title>` duerme lo suyo sólo fuera de un `<svg>`. Se lee en
+  una sola pasada (`each_asleep()`): con 3000 `<style>` tardaba 13 segundos.
 - **Sin HTML libre, un patrón no se borra ni se saca de la papelera si con eso perdería algo**: WordPress lo guarda otra vez y lo limpia.
   Se niega si se pierde código o algo que se ve (un mapa, un formulario); que lo escriba de otra forma (`<hr/>` por `<hr>`, «&» por
-  `&amp;`, los atributos en otro orden) no es perder (`Content_Parts::strips()`). WordPress cambia el motivo de un permiso negado por
+  `&amp;`, los atributos en otro orden) no es perder (`Content_Parts::strips()`). El CSS guardado en los datos de un bloque
+  (`style.css`) se compara sin decodificar, porque ahí `&gt;` sí lo rompe. Una foto que sólo trae `srcset` y los datos para buscadores
+  (`itemscope`, `itemtype`, `itemprop`) cuentan como algo que se pierde; `srcset` y `sizes` no, si la foto conserva su `src`. WordPress cambia el motivo de un permiso negado por
   una frase genérica: por el MCP, `content-blocks` lo contesta al ejecutar, por fuera del segundo paso (`outer()`).
 - **«cuenta N»**: si otra persona se llama justo así, todas las herramientas preguntan. Con arroba es siempre el número: si esa cuenta
   no existe o no sirve para ese papel, lo dicen y no buscan a nadie que se llame así.
 - **La dirección de un webhook es su clave**, con o sin `https://`, con usuario delante o en la ruta: en la tarjeta, sus avisos, la
   bitácora y lo que vuelve al modelo sólo sale el servidor, y no se copia para deshacer. También si va con su tipo (`$$type`, editor
   nuevo), como pareja `{key, value}` o dentro de un JSON escrito como texto (`Widget_Schema::without_webhooks()`). Ahí se cambia valor por
-  valor, no buscando en el texto, y cada tapa lleva una huella corta para volver a su lugar; con una clave repetida se tapa todo el texto.
-  Si al deshacer la pieza vuelve sin su clave, la nota lo dice.
+  valor, no buscando en el texto, y cada tapa lleva una huella corta para volver a su lugar. **Ante la duda se tapa el texto entero**: una
+  clave repetida, un JSON dentro de un `<script>` o que no se puede leer (una coma de más) y que nombra un webhook, también escrito con
+  escapes (`web\u0068ook`), y cualquier JSON guardado en un ajuste que se llama webhook. Vale igual en la tarjeta, en lo que se lee, en la
+  respuesta por el MCP y en la conversación guardada (`Assistant_History::without_webhooks()`: lo que espera tu respuesta va entero,
+  porque con eso se ejecuta, y se tapa en cuanto se contesta). La tarjeta sigue diciendo que el texto lleva código y a qué sitios llama.
+  Como lo leído sale tapado, guardar de vuelta un texto con «••••» se niega (`brings_cover()`): borraría la clave.
+- **Al deshacer, cada clave vuelve sólo a donde estaba.** Si la que había ya no está en la página, ese dato queda vacío y la nota dice
+  cuál («leads › webhook»); nunca se rellena con la de otro.
 
 Sin hacer, y por qué: que quien no tiene HTML libre ponga un enlace NUEVO con «&» (habría que dejar pasar un dato sin sanear); corregir
 el nombre de la fuente en el propio constructor, o que ponga comillas al de una pieza atómica (es de Elements, no de IA Tools): elegir ahí
 una fuente vieja como `L'Amour` sigue rompiendo esos estilos.
+
+Límite conocido del código dormido: se reconocen las formas comunes de tenerlo apagado (la lista de arriba), no todas. Quedan fuera las
+rebuscadas: lo escrito dentro de un `<iframe>`, lo que va en un `<foreignObject>` o tras una etiqueta que saca al navegador del `<svg>`,
+y un `@import` dentro de un comentario de CSS. Ahí la casilla al deshacer puede faltar o sobrar. Es un aviso, no un permiso: quien no
+tiene HTML libre no puede guardar ese código de ninguna forma.
 
 Lo que una barra sin cierre no puede saber: el CSS propio del sitio, del tema o de un complemento, ni que después alguien cambie el diseño
 general o una fuente. Se mide lo que ella trae.
