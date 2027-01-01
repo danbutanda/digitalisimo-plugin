@@ -102,6 +102,30 @@ final class Digitalisimo_AI_Content_Blocks extends Digitalisimo_AI_Content_Tool 
 		return current_user_can( 'edit_posts' ) || current_user_can( 'edit_pages' );
 	}
 
+	/** @var WP_Error|null Por qué no se puede el cambio que se acaba de pedir por el MCP. */
+	private static $refused = null;
+
+	/**
+	 * Por el MCP, WordPress cambia cualquier motivo de un permiso negado por una frase genérica: aquí sólo se niega a quien no edita
+	 * contenido, y por qué no se puede ese cambio lo contesta la herramienta, antes de preguntar nada. En el chat, como siempre: antes
+	 * de la tarjeta.
+	 */
+	public static function permission( $input = null ) {
+		$can           = parent::permission( $input );
+		self::$refused = is_wp_error( $can ) && ! ( class_exists( 'Digitalisimo_AI_Assistant_Context', false ) && Digitalisimo_AI_Assistant_Context::allows( self::NAME ) ) ? $can : null;
+		return self::$refused ? true : $can;
+	}
+
+	/** Cómo se registra, con ese motivo por fuera del segundo paso: lo que no se puede no se pregunta. */
+	protected static function outer( array $definition ) {
+		$run                            = $definition['execute_callback'];
+		$definition['execute_callback'] = static function ( $input = null ) use ( $run ) {
+			list( $no, self::$refused ) = array( self::$refused, null );
+			return $no ? $no : call_user_func( $run, $input );
+		};
+		return $definition;
+	}
+
 	/* ------------------------------------------------------------------ */
 	/* El árbol de bloques como secuencia de textos y bloques.              */
 	/* ------------------------------------------------------------------ */
@@ -869,8 +893,9 @@ final class Digitalisimo_AI_Content_Blocks extends Digitalisimo_AI_Content_Tool 
 			if ( ! current_user_can( 'delete_post', (int) $post->ID ) ) {
 				return self::forbidden( 'Tu usuario no puede borrar ese patrón.' );
 			}
-			if ( self::bin_on() && self::bin_alters( $post ) ) {
-				return self::error( 'filtered', 'El patrón «' . self::clip( $post->post_title ) . '» tiene código que tu usuario no puede guardar: al mandarlo a la papelera, el sitio se lo quitaría y no se podría regresar igual. No cambié nada. Que lo borre quien administra el sitio.', 403 );
+			$lost = self::bin_on() ? self::bin_alters( $post ) : '';
+			if ( '' !== $lost ) {
+				return self::error( 'filtered', 'El patrón «' . self::clip( $post->post_title ) . '» tiene ' . $lost . ' que tu usuario no puede guardar: al mandarlo a la papelera, el sitio se lo quitaría y no se podría regresar igual. No cambié nada. Que lo borre quien administra el sitio.', 403 );
 			}
 			return $plan + array( 'trash' => self::bin_on() );
 		}
@@ -977,14 +1002,24 @@ final class Digitalisimo_AI_Content_Blocks extends Digitalisimo_AI_Content_Tool 
 		return $out;
 	}
 
-	/** Mandar a la papelera o sacar de ella guarda el contenido otra vez: ¿a esta persona el sitio se lo cambiaría? */
+	/**
+	 * Mandar a la papelera o sacar de ella guarda el contenido otra vez: qué perdería con esta persona, dicho; '' si nada. Que
+	 * WordPress lo escriba de otra forma (una foto, un separador, un «&») no es perder algo.
+	 */
 	private static function bin_alters( $post ) {
+		$out = '';
 		foreach ( array( 'post_content', 'post_title', 'post_excerpt' ) as $column ) {
-			if ( self::would_save( $column, (string) ( $post->$column ?? '' ), (int) $post->ID ) !== (string) ( $post->$column ?? '' ) ) {
-				return true;
+			$was  = (string) ( $post->$column ?? '' );
+			$is   = self::would_save( $column, $was, (int) $post->ID );
+			$lost = Digitalisimo_AI_Content_Parts::strips( $was, $is );
+			if ( 'code' === $lost ) {
+				return 'código';
+			}
+			if ( 'seen' === $lost && '' === $out ) {
+				$out = 'contenido' . ( preg_match( '/^ Se quita: (.+?)\.(?: Se agrega: |$)/s', Digitalisimo_AI_Content_Parts::words( $was, $is ), $m ) ? ' (' . $m[1] . ')' : '' );
 			}
 		}
-		return false;
+		return $out;
 	}
 
 	protected static function took_effect( array $entry ) {
@@ -1007,8 +1042,9 @@ final class Digitalisimo_AI_Content_Blocks extends Digitalisimo_AI_Content_Tool 
 			if ( 'trash' !== (string) $post->post_status ) {
 				return self::error( 'gone', self::ucfirst( $what ) . ' ya no está en la papelera.', 412 );
 			}
-			if ( self::bin_alters( $post ) ) {
-				return self::error( 'filtered', self::ucfirst( $what ) . ' tiene código que tu usuario no puede guardar: al sacarlo de la papelera, el sitio se lo quitaría. No cambié nada. Que lo deshaga quien administra el sitio.', 403 );
+			$lost = self::bin_alters( $post );
+			if ( '' !== $lost ) {
+				return self::error( 'filtered', self::ucfirst( $what ) . ' tiene ' . $lost . ' que tu usuario no puede guardar: al sacarlo de la papelera, el sitio se lo quitaría. No cambié nada. Que lo deshaga quien administra el sitio.', 403 );
 			}
 			return current_user_can( 'delete_post', (int) $post->ID ) ? array( 'post' => $post, 'what' => $what ) : self::forbidden( 'Tu usuario no puede deshacer ese cambio.' );
 		}

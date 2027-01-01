@@ -50,7 +50,12 @@ abstract class Digitalisimo_AI_Change_Tool {
 		if ( ! function_exists( 'wp_register_ability' ) || ( function_exists( 'wp_has_ability' ) && wp_has_ability( static::NAME ) ) ) {
 			return;
 		}
-		wp_register_ability( static::NAME, Digitalisimo_AI_Confirm::wrap( static::NAME, static::definition() ) );
+		wp_register_ability( static::NAME, static::outer( Digitalisimo_AI_Confirm::wrap( static::NAME, static::definition() ) ) );
+	}
+
+	/** Lo que una herramienta ponga por fuera del segundo paso. */
+	protected static function outer( array $definition ) {
+		return $definition;
 	}
 
 	/** La definición de la Ability (etiqueta, descripción con la guía para el modelo, esquema, anotaciones). */

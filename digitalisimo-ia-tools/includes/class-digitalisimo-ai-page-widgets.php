@@ -181,8 +181,47 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		if ( ! is_array( $args ) || ! in_array( $name, array( 'elementor/publish-document', 'elementor/update-page-settings' ), true ) || ! is_callable( $args['execute_callback'] ?? null ) ) {
 			return self::guarded_args( $args, $name );
 		}
-		// Si con eso una ventana encendida quizá no se pueda cerrar en un celular, se pregunta: la casilla o, por MCP, el segundo paso.
-		return Digitalisimo_AI_Confirm::wrap( $name, self::guarded_args( $args, $name ), static function ( array $in ) use ( $name ) { return self::asked_doubt( $name, $in ); } );
+		// Si con eso una ventana encendida quizá no se pueda cerrar en una pantalla donde sale, se pregunta: la casilla o, por MCP, el segundo paso.
+		$args = Digitalisimo_AI_Confirm::wrap( $name, self::guarded_args( $args, $name ), static function ( array $in ) use ( $name ) { return self::asked_doubt( $name, $in ); } );
+		if ( 'elementor/update-page-settings' !== $name ) {
+			return $args;
+		}
+		// Elements combina lo pedido con lo guardado antes de llegar aquí, y lo que se quita (null) ya no viene: se comprueba y se
+		// pregunta por lo que cambia, y se guarda lo combinado.
+		$run                      = $args['execute_callback'];
+		$args['execute_callback'] = static function ( $input = null ) use ( $run ) {
+			$post_id = is_array( $input ) && is_scalar( $input['post_id'] ?? null ) ? (int) $input['post_id'] : 0;
+			if ( $post_id <= 0 || empty( $input['settings'] ) || ! is_array( $input['settings'] ) || ! self::comes_merged() || ! current_user_can( 'edit_post', $post_id ) ) {
+				return call_user_func( $run, $input );
+			}
+			self::$merged      = $input['settings'];
+			$input['settings'] = self::settings_changed( $post_id, $input['settings'] );
+			try {
+				return call_user_func( $run, $input );
+			} finally {
+				self::$merged = null;
+			}
+		};
+		return $args;
+	}
+
+	/** @var array|null Los ajustes ya combinados por Elements de la llamada en curso: los que se guardan. */
+	private static $merged = null;
+
+	const MERGER = 'Digitalisimo\\Elements\\Mcp\\Settings_Merge';
+
+	/** ¿Elements combina los ajustes antes de que lleguen aquí? Su envoltorio es siempre el de afuera (PHP_INT_MAX). */
+	private static function comes_merged() {
+		return class_exists( self::MERGER, false ) && function_exists( 'has_filter' ) && has_filter( 'wp_register_ability_args', array( self::MERGER, 'wrap_ability' ) );
+	}
+
+	/** De unos ajustes ya combinados, lo que cambia: lo que no está igual guardado y, con null, lo que se quita. */
+	private static function settings_changed( $post_id, array $merged ) {
+		$set  = get_post_meta( (int) $post_id, '_elementor_page_settings', true );
+		// Lo que Elements nunca manda si no se pidió (el título, el estado…) no es algo que se quite.
+		$set  = array_diff_key( is_array( $set ) ? $set : array(), array_flip( array_merge( constant( self::MERGER . '::POST_FIELDS' ), constant( self::MERGER . '::SIDE_KEYS' ) ) ) );
+		$same = array_filter( $merged, function ( $value, $key ) use ( $set ) { return array_key_exists( $key, $set ) && $set[ $key ] === $value; }, ARRAY_FILTER_USE_BOTH );
+		return array_diff_key( $merged, $same ) + array_fill_keys( array_keys( array_diff_key( $set, $merged ) ), null );
 	}
 
 	private static function guarded_args( $args, $name ) {
@@ -248,6 +287,9 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 				$trap    = $post_id && current_user_can( 'edit_post', $post_id ) && is_array( $params[0]['settings'] ?? null ) ? self::trap_words( Digitalisimo_AI_Popup_Rules::traps( $post_id, self::settings_next( $post_id, $params[0]['settings'] ) ) ) : '';
 				if ( '' !== $trap ) {
 					return self::error( 'no_way_out', $trap, 409 );
+				}
+				if ( null !== self::$merged ) {
+					$params[0]['settings'] = self::$merged;
 				}
 				$result  = call_user_func_array( $inner, $params );
 				if ( $had && is_array( $result ) ) {
@@ -2822,9 +2864,12 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			}
 			if ( is_array( $settings[ $key ] ) || ( is_string( $settings[ $key ] ) && preg_match( '/^\s*[\[{]/', $settings[ $key ] ) ) ) {
 				// La de un webhook que va con su tipo (el editor nuevo), como pareja {key, value} o dentro de un JSON escrito como texto.
-				$settings[ $key ] = Digitalisimo_AI_Widget_Schema::without_webhooks( $settings[ $key ], function ( $url ) use ( &$names ) {
-					$names[] = self::GONE === $url ? '' : '«webhook»';
-					return self::GONE;
+				$settings[ $key ] = Digitalisimo_AI_Widget_Schema::without_webhooks( $settings[ $key ], function ( $url, $host, $inside = false ) use ( &$names ) {
+					if ( 0 === strpos( $url, self::GONE ) ) {
+						return $url;
+					}
+					$names[] = '«webhook»';
+					return self::GONE . ( $inside ? self::tag_of( $url ) : '' );
 				}, (string) $key );
 			}
 		}
@@ -2848,8 +2893,13 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 	/** Lo que va en el registro en lugar de una clave viva. */
 	const GONE = '__digitalisimo_clave_no_copiada__';
 
+	/** Dentro de un JSON escrito como texto puede haber varias: con esto se sabe cuál es cuál, sin poder leerla. */
+	private static function tag_of( $url ) {
+		return '#' . substr( md5( $url ), 0, 8 );
+	}
+
 	/** La copia de una pieza con las claves que tiene AHORA en el mismo lugar; sin ellas, ese dato vacío. */
-	private static function with_secrets( $copy, $now ) {
+	private static function with_secrets( $copy, $now, $key = '' ) {
 		if ( is_array( $copy ) ) {
 			foreach ( $copy as $k => $one ) {
 				$there = is_array( $now ) ? ( $now[ $k ] ?? null ) : null;
@@ -2860,16 +2910,35 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 						}
 					}
 				}
-				$copy[ $k ] = self::with_secrets( $one, $there );
+				$copy[ $k ] = self::with_secrets( $one, $there, is_string( $k ) ? $k : $key );
 			}
 			return $copy;
 		}
 		if ( is_string( $copy ) && self::GONE !== $copy && false !== strpos( $copy, self::GONE ) ) {
-			// Dentro de un JSON escrito como texto: la que tiene ahora en el mismo orden.
+			// Dentro de un JSON escrito como texto: cada una, si sigue ahí; en lugar de la que ya no está, la que hay ahora de más, en orden.
 			$urls = array();
-			Digitalisimo_AI_Widget_Schema::without_webhooks( array( 'webhook' => $now ), function ( $url ) use ( &$urls ) { $urls[] = $url; return ''; } );
-			$how = false !== strpos( $copy . ( is_string( $now ) ? $now : '' ), '\\/' ) ? 0 : JSON_UNESCAPED_SLASHES;
-			return (string) preg_replace_callback( '/' . preg_quote( self::GONE, '/' ) . '/', function () use ( &$urls, $how ) { return $urls ? substr( (string) wp_json_encode( array_shift( $urls ), $how ), 1, -1 ) : ''; }, $copy );
+			foreach ( array( $key, 'webhook' ) as $name ) {
+				if ( ! $urls ) {
+					Digitalisimo_AI_Widget_Schema::without_webhooks( array( $name => $now ), function ( $url ) use ( &$urls, $name, $key ) {
+						// Sin saber cómo se llama el ajuste, sólo lo que es una dirección completa.
+						if ( $name === $key || false !== strpos( $url, '//' ) ) {
+							$urls[ self::tag_of( $url ) ] = $url;
+						}
+						return '';
+					} );
+				}
+			}
+			$both = $copy . ( is_string( $now ) ? $now : '' );
+			$how  = ( false !== strpos( $both, '\\/' ) ? 0 : JSON_UNESCAPED_SLASHES ) | ( preg_match( '/\\\\u[0-9a-f]{4}/i', $both ) ? 0 : JSON_UNESCAPED_UNICODE );
+			$mark = '/' . preg_quote( self::GONE, '/' ) . '(#[0-9a-f]{8})?/';
+			preg_match_all( $mark, $copy, $m );
+			$more = array_diff_key( $urls, array_flip( $m[1] ) );
+			$put  = array();
+			return (string) preg_replace_callback( $mark, function ( $m ) use ( $urls, &$more, &$put, $how ) {
+				$tag = $m[1] ?? '';
+				$url = '' === $tag ? (string) array_shift( $more ) : ( $put[ $tag ] = $urls[ $tag ] ?? ( $put[ $tag ] ?? (string) array_shift( $more ) ) );
+				return substr( (string) wp_json_encode( $url, $how ), 1, -1 );
+			}, $copy );
 		}
 		return self::GONE === $copy ? ( is_string( $now ) ? $now : '' ) : $copy;
 	}
@@ -3501,7 +3570,9 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			// La página ENTERA contra la de antes del cambio, no sólo la pieza.
 			$was  = (string) ( $entry['tree_was'] ?? '' );
 			$same = self::hash( $saved ) === $was;
-			$out  = array( 'ok' => true, 'donde' => (string) $entry['where'], 'nota' => $same ? 'La página quedó como estaba antes de ese cambio.' : 'Esa pieza quedó como estaba antes de ese cambio.' );
+			$piece = $fresh['kept_secrets'] ? self::locate( $fresh['after'], (string) ( $entry['removed']['id'] ?? ( $entry['element'] ?? '' ) ) ) : null;
+			$whole = ! $piece || self::hash( $piece['node'] ) === (string) ( $entry['node_was'] ?? '' );
+			$out   = array( 'ok' => true, 'donde' => (string) $entry['where'], 'nota' => $same ? 'La página quedó como estaba antes de ese cambio.' : ( $whole ? 'Esa pieza quedó como estaba antes de ese cambio.' : 'Esa pieza volvió, pero sin la clave que dice el aviso: lo demás quedó como estaba antes de ese cambio.' ) );
 			if ( self::hash( $saved ) !== self::hash( $fresh['after'] ) ) {
 				$warn[] = 'Al guardar, el constructor dejó algo distinto de como estaba: revísalo en la vista previa.';
 			} elseif ( ! $same && '' !== $was && (string) ( $entry['tree_now'] ?? '' ) !== $fresh['tree_hash'] ) {

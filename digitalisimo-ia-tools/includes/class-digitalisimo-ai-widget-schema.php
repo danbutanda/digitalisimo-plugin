@@ -542,7 +542,7 @@ final class Digitalisimo_AI_Widget_Schema {
 	/**
 	 * Un dato con la dirección secreta de cada webhook cambiada por lo que diga `$with( dirección, servidor )`, venga como venga:
 	 * suelta, en una lista, con su tipo (`{"$$type":"string","value":…}`, el editor nuevo), como pareja (`{"key":"webhooks","value":…}`)
-	 * o dentro de un JSON escrito como texto.
+	 * o dentro de un JSON escrito como texto (ahí `$with` recibe además true).
 	 *
 	 * @param string $key Cómo se llama el dato (o el que lo lleva adentro).
 	 */
@@ -566,19 +566,42 @@ final class Digitalisimo_AI_Widget_Schema {
 		}
 		if ( false !== stripos( $value, 'webhook' ) && preg_match( '/^\s*[\[{]/', $value ) && is_array( json_decode( $value, true ) ) ) {
 			$found = array();
-			self::without_webhooks( json_decode( $value, true ), function ( $url ) use ( &$found ) { $found[] = $url; return ''; }, $key, $depth + 1 );
-			foreach ( $found as $url ) {
-				$hide  = (string) call_user_func( $with, $url, self::webhook_host( 'webhook', $url ) );
-				$value = str_replace( array_map( function ( $how ) use ( $url ) { return substr( (string) wp_json_encode( $url, $how ), 1, -1 ); }, array( 0, JSON_UNESCAPED_SLASHES, JSON_UNESCAPED_UNICODE, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) ), $hide, $value, $n );
-				if ( ! $n ) {
-					return call_user_func( $with, $value, '…' ); // Escrita con otras claves de escape: se tapa el texto entero.
-				}
+			self::without_webhooks( json_decode( $value, true ), function ( $url ) use ( &$found ) { $found[ $url ] = ''; return ''; }, $key, $depth + 1 );
+			foreach ( $found as $url => $none ) {
+				$found[ $url ] = (string) call_user_func( $with, (string) $url, self::webhook_host( 'webhook', (string) $url ), true );
 			}
-			return $value;
+			$hidden = $found ? self::replace_in_json( $value, $found ) : $value;
+			return null === $hidden ? call_user_func( $with, $value, '…' ) : $hidden; // No se pudo seguro: se tapa el texto entero.
 		}
 		// El nombre exacto de un webhook, con cualquier dirección; uno parecido (`webhook_label`), sólo si es una dirección completa.
 		$host = self::is_webhook( $key ) || ( false !== stripos( (string) $key, 'webhook' ) && preg_match( '#^\s*(?:[a-z][a-z0-9+.-]*:)?[/\\\\]{2}#i', $value ) ) ? self::webhook_host( 'webhook', $value ) : '';
 		return '' !== $host ? call_user_func( $with, $value, $host ) : $value;
+	}
+
+	/**
+	 * Un JSON escrito como texto con esos textos cambiados donde estén, uno por uno: la misma dirección dos veces, una que empieza
+	 * igual que otra o escrita con otros escapes. Lo demás queda byte por byte. null si no se puede asegurar que no quede ninguna.
+	 */
+	private static function replace_in_json( $json, array $swap ) {
+		$text = '/"(?:[^"\\\\]++|\\\\.)*+"/s';
+		// Una clave repetida: al leerlo sólo se ve la última, y la otra se quedaría a la vista.
+		if ( preg_match_all( $text, $json ) !== preg_match_all( $text, (string) wp_json_encode( json_decode( $json ) ) ) ) {
+			return null;
+		}
+		// Dentro de otro texto, sólo lo que es largo: un dato corto sale en cualquier parte.
+		$long = array_filter( $swap, function ( $one ) { return strlen( (string) $one ) > 8; }, ARRAY_FILTER_USE_KEY );
+		return preg_replace_callback( $text, function ( $m ) use ( $swap, $long ) {
+			$was = json_decode( $m[0] );
+			if ( ! is_string( $was ) ) {
+				return $m[0];
+			}
+			$now = $swap[ $was ] ?? null;
+			if ( null === $now && preg_match( '/^\s*[\[{]/', $was ) && is_array( json_decode( $was, true ) ) ) {
+				$now = self::replace_in_json( $was, $swap ) ?? '';
+			}
+			$now = null === $now ? ( $long ? strtr( $was, $long ) : $was ) : $now;
+			return $now === $was ? $m[0] : wp_json_encode( $now, ( false === strpos( $m[0], '\\/' ) ? JSON_UNESCAPED_SLASHES : 0 ) | ( preg_match( '/\\\\u[0-9a-f]{4}/i', $m[0] ) ? 0 : JSON_UNESCAPED_UNICODE ) );
+		}, $json );
 	}
 
 	/**

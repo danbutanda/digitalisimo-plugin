@@ -15,6 +15,7 @@
  *       de otro complemento se inserta con aviso en la tarjeta;
  *   B8  una página clásica o del constructor no se cambia por bloques; un contenido que WordPress reescribiría lo avisa;
  *       la tarjeta va sellada; deshacer se niega si alguien cambió después; lo que WordPress quitaría aborta;
+ *   B17 sin HTML libre, mandar un patrón a la papelera sólo se niega si se pierde algo de verdad, y por el MCP se dice por qué;
  *   B9  patrones: crear (sincronizado o suelto), listar, insertar (referencia o copia), editar (dice dónde se verá),
  *       borrar (a la papelera, con casilla si se usa) y sus deshacer.
  * Falla con el código de 91306381 (la herramienta no existe). Uso: php tests/ia-assistant-contenido-bloques.php
@@ -33,7 +34,14 @@ function wp_update_post( $data, $err = false ) {
 	$GLOBALS['updated_posts'][] = $data;
 	return $id;
 }
-function sanitize_post_field( $field, $value, $id, $context ) { return current_user_can( 'unfiltered_html' ) ? $value : preg_replace( array( '#<script\b.*?</script>#is', '#<[a-z0-9]+[.@][^>]*>#i' ), '', (string) $value ); }
+function sanitize_post_field( $field, $value, $id, $context ) {
+	// `como_wp`: además, como wp_kses_post() de WordPress 7.2: quita el <iframe>, ordena los atributos, cierra a su modo y escapa los «&».
+	if ( ! empty( $GLOBALS['como_wp'] ) && ! current_user_can( 'unfiltered_html' ) ) {
+		$value = preg_replace( array( '#</?(?:iframe|form|input)\b[^>]*>#i', '#&(?!\#?\w+;)#' ), array( '', '&amp;' ), wp_unslash( (string) $value ) );
+		$value = wp_slash( preg_replace_callback( '#<([a-z0-9]+)((?:\s+[a-z-]+="[^"]*")+)\s*/?>#i', function ( $m ) { preg_match_all( '#[a-z-]+="[^"]*"#', $m[2], $own ); sort( $own[0] ); return '<' . $m[1] . ' ' . implode( ' ', $own[0] ) . '>'; }, $value ) );
+	}
+	return current_user_can( 'unfiltered_html' ) ? $value : preg_replace( array( '#<script\b.*?</script>#is', '#<[a-z0-9]+[.@][^>]*>#i' ), '', (string) $value );
+}
 function post_type_supports( $type, $what ) { return true; }
 function post_type_exists( $type ) { return true; }
 function wp_save_post_revision( $id ) { $GLOBALS['revisions'][] = (int) $id; return 900; }
@@ -379,4 +387,37 @@ $GLOBALS['users'][1]['caps'] = array_values( array_diff( $caps, array( 'unfilter
 $ev   = t_ask( $NAME, array( 'action' => 'undo', 'change_id' => $hecho ) );
 check( ! t_card( $ev ) && false !== strpos( $said(), 'al sacarlo de la papelera' ) && 'trash' === $GLOBALS['posts'][ $pc ]->post_status && $raro === $C( $pc ), 'B16: ni sacarlo de la papelera sin ese permiso: ' . $said() );
 $GLOBALS['users'][1]['caps'] = $caps;
+// B17: que WordPress lo escriba de otra forma no es perderlo; y por el MCP, el motivo (falla con 554b343e).
+$GLOBALS['como_wp'] = true;
+$GLOBALS['users'][1]['caps'] = array_values( array_diff( $caps, array( 'unfiltered_html' ) ) );
+$sobre = "<!-- wp:html -->\n%s\n<!-- /wp:html -->";
+foreach ( array(
+	'una foto'                 => array( "<!-- wp:image {\"id\":1} -->\n<figure class=\"wp-block-image\"><img src=\"https://x.test/a.jpg\" alt=\"\" class=\"wp-image-1\"/></figure>\n<!-- /wp:image -->", '' ),
+	'un separador'             => array( "<!-- wp:separator -->\n<hr class=\"wp-block-separator\"/>\n<!-- /wp:separator -->", '' ),
+	'un «&»'                   => array( $par( 'Pan & café, <a href="https://x.test/?a=1&b=2">ver</a>' ), '' ),
+	'un programa'              => array( sprintf( $sobre, '<p>Hola</p><script>uno()</script>' ), 'tiene código que tu usuario no puede guardar' ),
+	'un mapa, que se ve'       => array( sprintf( $sobre, '<p>Hola</p><iframe src="https://mapa.test/x"></iframe>' ), 'tiene contenido (' ),
+	'un formulario, que se ve' => array( sprintf( $sobre, '<form action="/x"><input name="a"></form>' ), 'tiene contenido' ),
+) as $what => $case ) {
+	$p17 = $mk( array( 'post_type' => 'wp_block', 'post_title' => 'Con ' . $what, 'post_content' => $case[0] ) );
+	$ev  = t_ask( $NAME, array( 'action' => 'pattern_delete', 'pattern' => (string) $p17 ) );
+	$mcp = wp_get_ability( $AB );
+	if ( '' === $case[1] ) {
+		check( (bool) t_card( $ev ), "B17: con $what, se propone: " . $said() );
+		t_yes( $ev );
+		check( 'trash' === $GLOBALS['posts'][ $p17 ]->post_status, "B17: con $what, se borra: " . $said() );
+		$hecho = t_sent()['datos']['change_id'] ?? '';
+		t_yes( t_ask( $NAME, array( 'action' => 'undo', 'change_id' => $hecho ) ) );
+		check( 'trash' !== $GLOBALS['posts'][ $p17 ]->post_status, "B17: con $what, y se saca de la papelera: " . $said() );
+		continue;
+	}
+	check( ! t_card( $ev ) && false !== strpos( $said(), $case[1] ) && 'publish' === $GLOBALS['posts'][ $p17 ]->post_status, "B17: con $what, no, y se dice por qué: " . $said() );
+	$r = $mcp->execute( array( 'action' => 'pattern_delete', 'pattern' => (string) $p17 ) );
+	check( is_wp_error( $r ) && false !== strpos( $r->get_error_message(), $case[1] ) && 'publish' === $GLOBALS['posts'][ $p17 ]->post_status && $case[0] === $C( $p17 ), "B17: con $what, por el MCP llega el motivo, no «sin permiso»: " . ( is_wp_error( $r ) ? $r->get_error_message() : t_json( $r ) ) );
+}
+$GLOBALS['users'][1]['caps'] = array( 'read' );
+$r = wp_get_ability( $AB )->execute( array( 'action' => 'pattern_delete', 'pattern' => (string) $p17 ) );
+check( is_wp_error( $r ) && 'publish' === $GLOBALS['posts'][ $p17 ]->post_status, 'B17: a quien no edita contenido se le sigue negando' );
+$GLOBALS['users'][1]['caps'] = $caps;
+unset( $GLOBALS['como_wp'] );
 echo "OK ia-assistant-contenido-bloques: {$GLOBALS['checks']} comprobaciones\n";

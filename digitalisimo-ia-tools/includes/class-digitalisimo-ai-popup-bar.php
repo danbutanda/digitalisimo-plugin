@@ -119,11 +119,13 @@ final class Digitalisimo_AI_Popup_Bar {
 	 */
 	public static function room( array $settings, array $tree, $on ) {
 		$out = array();
+		// Con su propio CSS, o con un ajuste que no se conoce, el ancho que dice puede no ser el que tiene.
+		$sure = self::known( 'popup', $settings ) && ! self::styled( $tree );
 		foreach ( self::VIEWS[ $on ] as $view ) {
 			$width = self::at( $settings, 'width', $on, array( 'unit' => 'px', 'size' => 640 ) );
 			$wide  = is_array( $width ) && is_numeric( $width['size'] ?? '' ) ? ( in_array( $width['unit'] ?? '', array( 'vw', '%' ), true ) ? $view[0] * $width['size'] / 100 : self::px( $width ) ) : INF;
 			if ( $wide <= $view[0] - self::ROOM ) {
-				$out[] = 'yes';
+				$out[] = $sure ? 'yes' : '';
 				continue;
 			}
 			list( $high, $unknown ) = self::weigh( $settings, $tree, $on, $view );
@@ -145,7 +147,7 @@ final class Digitalisimo_AI_Popup_Bar {
 			if ( 'custom' === $type ) {
 				// Con su propio alto, lo que no cabe se recorre por dentro: no la hace crecer.
 				$high = self::px( self::at( $settings, 'height', $on, array( 'unit' => 'px', 'size' => 380 ) ) );
-				return array( is_finite( $high ) ? min( $high, $view[1] ) : 0, is_finite( $high ) ? 0 : 1 );
+				return array( is_finite( $high ) ? min( $high, $view[1] ) : 0, self::$unknown + ( self::styled( $tree ) ? 1 : 0 ) + ( is_finite( $high ) ? 0 : 1 ) );
 			}
 			$width = self::at( $settings, 'width', $on, array( 'unit' => 'px', 'size' => 640 ) );
 			$width = min( $view[0], is_array( $width ) && is_numeric( $width['size'] ?? '' ) ? ( in_array( $width['unit'] ?? '', array( 'vw', '%' ), true ) ? $view[0] * $width['size'] / 100 : self::px( $width ) ) : $view[0] );
@@ -155,6 +157,17 @@ final class Digitalisimo_AI_Popup_Bar {
 		} finally {
 			self::$view = null;
 		}
+	}
+
+	/** ¿Alguna de sus piezas trae CSS propio? Desde adentro también se puede agrandar la ventana. */
+	private static function styled( array $tree, $depth = 0 ) {
+		foreach ( array_filter( $tree, 'is_array' ) as $el ) {
+			$set = is_array( $el['settings'] ?? null ) ? $el['settings'] : array();
+			if ( $depth > 32 || ! self::blank( $set['custom_css'] ?? '' ) || false !== stripos( (string) wp_json_encode( $set ), '<style' ) || self::styled( (array) ( $el['elements'] ?? array() ), $depth + 1 ) || self::styled( (array) Digitalisimo_AI_Popup_Rules::linked( $el ), $depth + 8 ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/** El alto de la ventana en ese tamaño de pantalla; INF si no se sabe o no va pegada a la orilla. */

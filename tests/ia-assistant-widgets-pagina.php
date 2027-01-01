@@ -44,7 +44,8 @@
  *   W31 las listas guardadas sin _id, y un error con qué lograrlo a la segunda;
  *   W32 qué cuenta como la clave de un servicio (una condición de visibilidad, no); W33 publicar lo confirmado; W34 lo confirmado que el constructor no ve; W35 «se ve igual» por tipo de control; W36 más claves; W37 qué dato dinámico admite un ajuste que no lo dice;
  *   W39 el contenido de la página dentro de ella misma sale vacío y se avisa; W40 el secreto de un webhook nuevo no sale en la tarjeta;
- *   W38 sin HTML libre, lo que el cambio no toca queda byte por byte, y lo nuevo se sigue saneando.
+ *   W38 sin HTML libre, lo que el cambio no toca queda byte por byte, y lo nuevo se sigue saneando; W43 varias claves de webhook
+ *   en un JSON escrito como texto: cada una a su lugar.
  * Falla con el código de main 3ea26843 (IA Tools 1.0.113): la herramienta no existe. Uso: php tests/ia-assistant-widgets-pagina.php
  */
 $tool = 'page-widgets';
@@ -1342,6 +1343,14 @@ foreach ( array(
 	'en un template'                                   => array( '<script>uno()</script>', '<template data-a="x>y"><script>uno()</script></template>', true ),
 	'en un noscript'                                   => array( '<script>uno()</script>', '<noscript><script>uno()</script></noscript>', true ),
 	'en un textarea sin cerrar'                        => array( '<script>uno()</script>', '<textarea><script>uno()</script>', true ),
+	'en un estilo'                                     => array( '<script>uno()</script>', '<style><script>uno()</script></style>', true ),
+	'en un plaintext, que no se cierra'                => array( '<script>uno()</script>', '<p>Hola</p><plaintext><script>uno()</script>', true ),
+	'un title que vuelve adentro de un dibujo'         => array( '<svg><title><script>uno()</script></title></svg>', '<title><script>uno()</script></title>', true ),
+	'una hoja de otro sitio que hoy sólo es texto'     => array( '<style>@import "https://uno.test/a.css";</style>', '<p>@import "https://uno.test/a.css";</p>', true ),
+	'y una que es texto antes y ahora'                 => array( '<p>Hola</p><p>@import "https://uno.test/a.css";</p>', '<p>Adiós</p><p>@import "https://uno.test/a.css";</p>', false ),
+	'un estilo que lleva un programa escrito, igual'   => array( '<p>Hola</p><style>p{color:red}<script>uno()</script></style>', '<p>Adiós</p><style>p{color:red}<script>uno()</script></style>', false ),
+	'un dibujo con su título, igual'                   => array( '<p>Hola</p><svg><title>Logo</title></svg>', '<p>Adiós</p><svg><title>Logo</title></svg>', false ),
+	'una hoja que se carga antes y ahora'              => array( '<p>Hola</p><style>@import "https://uno.test/a.css";</style>', '<p>Adiós</p><style>@import "https://uno.test/a.css";</style>', false ),
 	'el que no corría antes ni ahora'                  => array( '<p>Hola</p><textarea><script>uno()</script></textarea>', '<p>Adiós</p><textarea><script>uno()</script></textarea>', false ),
 ) as $why => $case ) check( $case[2] === ! empty( ( $card = $swap( $case[0], $case[1] ) )['ack'] ) && $card, "W38: $why: casilla " . ( $case[2] ? 'sí' : 'no' ) . ': ' . t_json( $card ) );
 
@@ -1383,5 +1392,49 @@ $shared = new class( $skin ) {
 };
 $got = $S::controls( $shared );
 check( isset( $got['title'] ) && $skin->parent instanceof Digi_PW_Element, 'W42: la piel queda atada a una pieza con datos, no a la del tipo, que no tiene' );
+
+/* ---------------- W43: varias direcciones secretas en un JSON escrito como texto ---------------- */
+$long  = $sec . '-larga/secreto-viva-10';
+$flat  = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE;
+$texts = array(
+	'la misma dos veces'               => json_encode( array( 'webhook' => $sec, 'otro' => array( 'webhook' => $sec ) ), $flat ),
+	'una empieza igual que la otra'    => json_encode( array( array( 'key' => 'webhooks', 'value' => $sec ), array( 'key' => 'webhooks', 'value' => $long ) ), $flat ),
+	'la larga primero'                 => json_encode( array( array( 'key' => 'webhooks', 'value' => $long ), array( 'key' => 'webhooks', 'value' => $sec ) ) ),
+	'y la misma en un enlace a la vista' => json_encode( array( 'webhook' => $sec, 'nota' => 'Va a ' . $sec . ' cada día' ), $flat ),
+	'con acentos sin escapar'          => json_encode( array( 'título' => 'Canción', 'webhook' => $sec . '/ñandú' ), $flat ),
+	'escrita de dos formas'            => '{"webhook":"' . $sec . '","b":{"webhook":"' . str_replace( '/', '\\/', $sec ) . '"}}',
+	'con una clave repetida'           => '{"webhook":"' . $sec . '","webhook":"https://hooks.test/otra"}',
+	'un JSON dentro de otro'           => json_encode( array( 'webhook' => $sec, 'datos' => json_encode( array( 'webhook' => $long ) ) ) ),
+);
+// Con dos escapes distintos en el mismo texto, o uno dentro de otro, lo que vale es que diga lo mismo.
+$means = function ( $v ) use ( &$means ) { $v = is_string( $v ) && is_array( json_decode( $v, true ) ) ? json_decode( $v, true ) : $v; return is_array( $v ) ? array_map( $means, $v ) : $v; };
+$loose = array( 'escrita de dos formas', 'un JSON dentro de otro' );
+foreach ( $texts as $what => $json ) {
+	$set   = array( 'settings' => $json );
+	$names = array();
+	$copy  = $hide->invokeArgs( null, array( $set, array(), &$names ) );
+	check( ! $leaks( $copy ) && $names, "W43: $what: la clave no va en la copia: " . json_encode( array( $copy, $names ), $flat ) );
+	check( ! $leaks( $A::mask( $set ) ) && ! $leaks( $A::card_values( $set ) ), "W43: $what: ni en la bitácora ni en la tarjeta: " . json_encode( array( $A::mask( $set ), $A::card_values( $set ) ), $flat ) );
+	$got   = $back->invoke( null, $copy, $set );
+	check( in_array( $what, $loose, true ) ? $means( $set ) === $means( $got ) : $set === $got, "W43: $what: al deshacer queda igual: " . json_encode( $got, $flat ) );
+	check( ! preg_match( '/clave_no_copiada/', json_encode( $back->invoke( null, $copy, array() ) ) ), "W43: $what: y si ya no está, queda vacía, nunca la tapa" );
+}
+// Cada una vuelve a su lugar aunque hoy estén en otro orden.
+$copy = $hide->invokeArgs( null, array( array( 'settings' => $texts['la larga primero'] ), array(), &$names ) );
+$got  = $back->invoke( null, $copy, array( 'settings' => $texts['una empieza igual que la otra'] ) );
+check( json_decode( $texts['la larga primero'], true ) === json_decode( $got['settings'], true ), 'W43: cada clave vuelve a donde estaba, no en el orden de ahora: ' . json_encode( $got, $flat ) );
+// Por el chat: cambiar y deshacer deja idéntico; quitarla y deshacer, lo dice si volvió sin su clave.
+$jp = w_page( 'Con dos avisos', array( $C( 'cj00001', array( $W( 'hj00001', 'html', array( 'html' => $texts['la misma dos veces'] ) ), $W( 'tj00001', 'heading', array( 'title' => 'Hola' ) ) ) ) ), 'draft' );
+$was = w_raw( $jp );
+t_yes( t_ask( $NAME, array( 'action' => 'move', 'post_id' => $jp, 'element_id' => 'hj00001', 'place' => array( 'after' => 'tj00001' ) ), 'muévela' ) );
+check( $was !== w_raw( $jp ), 'W43: se movió: ' . t_json( t_sent() ) );
+t_yes( t_ask( $NAME, array( 'action' => 'undo' ), 'deshazlo' ) );
+check( $was === w_raw( $jp ), 'W43: mover y deshacer la deja byte por byte: ' . t_json( t_sent() ) );
+t_yes( t_ask( $NAME, array( 'action' => 'remove', 'post_id' => $jp, 'element_id' => 'hj00001' ), 'quítala' ) );
+check( null === w_find( w_tree( $jp ), 'hj00001' ) && ! $leaks( $GLOBALS['options'] ), 'W43: se quitó y el registro no lleva la clave: ' . t_json( t_sent() ) );
+t_yes( t_ask( $NAME, array( 'action' => 'undo' ), 'deshazlo' ) );
+$node = w_find( w_tree( $jp ), 'hj00001' );
+check( $node && array( 'webhook' => '', 'otro' => array( 'webhook' => '' ) ) === json_decode( $node['settings']['html'], true ), 'W43: vuelve, con ese dato vacío: ' . json_encode( $node, $flat ) );
+check( false !== strpos( $said = t_json( t_sent() ), 'volvió, pero sin la clave' ) && false === strpos( $said, 'Esa pieza quedó como' ), 'W43: y no dice que quedó igual: ' . $said );
 
 echo "OK: $checks comprobaciones\n";

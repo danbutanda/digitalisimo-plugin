@@ -30,6 +30,8 @@
  * De los pendientes menores (2026-12-31): T27 ventanas que sí se pueden cerrar o que no tapan; T28 selectores válidos;
  *   T29 lo que la tarjeta callaba; T30 insertar sin HTML libre donde hay enlaces con «&». De su revisión: T31 una barra sin
  *   cierre es sólo lo conocido y bajo; T32 nada deja sin cierre una ventana encendida; T33 qué la hace más insistente.
+ * De la segunda tanda de menores (2027-01-01, fallan con 554b343e): T39 quitar un ajuste con null por el MCP; T40 esa pregunta
+ *   cuenta sólo lo que cambia; T41 con su alto o angosta y CSS propio, casilla; T42 la duda nombra la pantalla.
  * Falla con el código de 5c80765a: la herramienta no existe. Uso: php tests/ia-assistant-plantillas.php
  */
 $tool = 'content-tool';
@@ -927,5 +929,95 @@ check( $has( $msg( $pub( array( 'post_id' => $low2 ) ) ), 'settings {"close_butt
 check( false !== strpos( mb_substr( $msg( $pub( array( 'post_id' => $low2 ) ) ), 0, 390 ), 'settings {"close_button": "yes"}' ), 'T38: y eso cabe en lo que el chat le pasa (recorta a 400 letras)' );
 $c = $card_of( array( 'action' => 'insert', 'template_id' => $make( 'section', 'Muy alta', array( $ed( str_repeat( 'Mucho texto. ', 250 ) ) ), 'publish' ), 'post_id' => $low2, 'place' => array( 'at' => 'end' ) ) );
 check( $has( $c['text'], 'así no se podrá publicar' ) && ! preg_match( '/digitalisimo-ia|[{}]/', $c['text'] ), 'T38: la tarjeta de insertar, en llano: ' . $c['text'] );
+
+/* ---------------- T39: por el MCP, quitar un ajuste (null) cuenta como lo que es ---------------- */
+// Elements combina lo pedido con lo guardado, le quita los null y lo manda completo: su envoltorio es siempre el de afuera.
+$merge_src = (string) file_get_contents( dirname( __DIR__ ) . '/digitalisimo-elements/modules/digitalisimo-mcp/class-settings-merge.php' );
+check( false !== strpos( $merge_src, "add_filter( 'wp_register_ability_args', array( __CLASS__, 'wrap_ability' ), PHP_INT_MAX" ) && false !== strpos( $merge_src, 'const POST_FIELDS' ) && false !== strpos( $merge_src, 'const SIDE_KEYS' ), 'T39: lo que se sabe de Elements sigue siendo así' );
+class Digi_Merge {
+	const POST_FIELDS = array( 'post_title', 'post_status', 'template' );
+	const SIDE_KEYS   = array( 'variants' );
+	public static function wrap_ability( $args ) {
+		$inner = $args['execute_callback'];
+		$args['execute_callback'] = function ( $in ) use ( $inner ) {
+			$in['settings'] = array_filter( array_merge( (array) get_post_meta( $in['post_id'], '_elementor_page_settings', true ), $in['settings'] ), function ( $one ) { return null !== $one; } );
+			return $inner( $in );
+		};
+		return $args;
+	}
+}
+class_alias( 'Digi_Merge', 'Digitalisimo\\Elements\\Mcp\\Settings_Merge' );
+if ( ! function_exists( 'has_filter' ) ) { function has_filter( $hook, $cb = false ) { return in_array( $cb, $GLOBALS['hooks'][ $hook ] ?? array(), true ); } }
+add_filter( 'wp_register_ability_args', array( 'Digitalisimo\\Elements\\Mcp\\Settings_Merge', 'wrap_ability' ), PHP_INT_MAX, 2 );
+$core_set = function ( $in ) { $GLOBALS['meta'][ $in['post_id'] ]['_elementor_page_settings'] = $in['settings']; return array( 'ok' => true ); };
+$merged   = Digi_Merge::wrap_ability( Digitalisimo_AI_Page_Widgets::publish_args( array( 'execute_callback' => $core_set ), 'elementor/update-page-settings' ) )['execute_callback'];
+$of       = function ( $id ) { return $GLOBALS['meta'][ $id ]['_elementor_page_settings']; };
+$alone    = $make( 'popup', 'Se cierra sola', array( $h( 'Promo' ) ), 'publish', array( 'include/general' ) );
+$set39    = array( 'close_button' => '', 'overlay' => 'yes', 'prevent_close_on_background_click' => 'yes', 'prevent_close_on_esc_key' => 'yes', 'height_type' => 'fit_to_screen', 'close_automatically' => 5, 'post_status' => 'publish' );
+foreach ( array( 'null' => null, 'vacío' => '', 'cero' => 0 ) as $what => $value ) {
+	$GLOBALS['meta'][ $alone ]['_elementor_page_settings'] = $set39;
+	$r = $merged( array( 'post_id' => $alone, 'settings' => array( 'close_automatically' => $value ) ) );
+	check( is_wp_error( $r ) && $has( $msg( $r ), 'quedaría encendida sin cómo cerrarla' ) && $set39 === $of( $alone ), "T39: quitarle con $what lo único que la cierra, no: " . $msg( $r ) . t_json( $of( $alone ) ) );
+}
+$r = $merged( array( 'post_id' => $alone, 'settings' => array( 'close_automatically' => null, 'close_button' => 'yes' ) ) );
+check( ! is_wp_error( $r ) && array_diff_key( array_merge( $set39, array( 'close_button' => 'yes' ) ), array( 'close_automatically' => 1 ) ) === $of( $alone ), 'T39: con su botón sí, y se guarda todo lo demás: ' . $msg( $r ) . t_json( $of( $alone ) ) );
+
+/* ---------------- T40: esa pregunta cuenta sólo lo que cambia ---------------- */
+$five = $make( 'popup', 'Con cinco ajustes', array( $pic ), 'publish', array( 'include/general' ) );
+$set40 = array( 'close_button' => '', 'overlay' => 'yes', 'width' => $px( 250 ), 'entrance_animation' => 'fadeIn', 'horizontal_position' => 'center' );
+$GLOBALS['meta'][ $five ]['_elementor_page_settings'] = $set40;
+$r = $merged( array( 'post_id' => $five, 'settings' => array( 'width' => $px( 700 ) ) ) );
+check( true === ( $r['needs_confirmation'] ?? null ) && $set40 === $of( $five ), 'T40: se pregunta y no se hace nada: ' . t_json( $r ) );
+check( $has( $r['text'], 'el ancho' ) && ! preg_match( '/otros? \d* ?datos?|\d+ datos/u', $r['text'] ), 'T40: pidiendo un dato, dice uno: ' . $r['text'] );
+$r = $merged( array( 'post_id' => $five, 'settings' => array( 'width' => $px( 700 ) ), 'confirm_code' => $r['confirm_code'] ) );
+check( ! is_wp_error( $r ) && array_merge( $set40, array( 'width' => $px( 700 ) ) ) === $of( $five ), 'T40: con el código se guarda, con los demás ajustes como estaban: ' . $msg( $r ) . t_json( $of( $five ) ) );
+
+/* ---------------- T41: con su alto o angosta, tampoco se sabe si trae CSS propio o algo que no se conoce ---------------- */
+$css  = array( 'custom_css' => 'selector .dialog-message{height:100vh !important;width:100vw !important}' );
+$side = $w( 'html', array( 'html' => '<style>.dialog-message{height:100vh !important}</style>' ) );
+$wrap = $make( 'section', 'Con estilos', array( $side ), 'publish' );
+$own  = array( 'height_type' => 'custom', 'height' => $px( 300 ) );
+$thin = array( 'width' => $px( 250 ) );
+foreach ( array(
+	'con su alto'                                    => array( $own, array( $h( 'Promo' ) ), 'fuera' ),
+	'angosta y alta'                                 => array( $thin, array( $sp( 900 ) ), 'fuera' ),
+	'con su alto y CSS propio'                       => array( $own + $css, array( $h( 'Promo' ) ), 'quizá' ),
+	'angosta y con CSS propio'                       => array( $thin + $css, array( $sp( 900 ) ), 'quizá' ),
+	'con su alto y un ajuste que no se conoce'       => array( $own + array( 'algo_de_otro' => 'alto' ), array( $h( 'Promo' ) ), 'quizá' ),
+	'angosta y con un ajuste que no se conoce'       => array( $thin + array( 'algo_de_otro' => 'ancho' ), array( $h( 'Promo' ) ), 'quizá' ),
+	'con su alto y una pieza que trae estilos'       => array( $own, array( $cont( array( $side ) ) ), 'quizá' ),
+	'angosta y una pieza con su CSS'                 => array( $thin, array( $h( 'Promo', $css ) ), 'quizá' ),
+	'con su alto y una plantilla que trae estilos'   => array( $own, array( $w( 'template', array( 'template_id' => (string) $wrap ) ) ), 'quizá' ),
+	'con su alto y una foto, que se recorre adentro' => array( $own, array( $pic ), 'fuera' ),
+) as $what => $case ) check( $case[2] === ( $got = $R::way_out( $case[0] + $dark, $case[1] ) ), "T41: con fondo, $what: «{$case[2]}», salió «{$got}»" );
+$own_css = $make( 'popup', 'Con su CSS', array( $h( 'Promo' ) ), 'draft', array( 'include/general' ) );
+$GLOBALS['meta'][ $own_css ]['_elementor_page_settings'] = $own + $css + $dark;
+$c = $card_of( array( 'action' => 'turn_on', 'template_id' => $own_css ) );
+check( $R::UNSURE_ACK === $c['ack'], 'T41: y encenderla pide la casilla: ' . t_json( $c ) );
+
+/* ---------------- T42: la duda nombra la pantalla, y sólo las que el sitio usa ---------------- */
+$where = null;
+foreach ( array(
+	'una foto en todas'          => array( array( 'width' => $px( 100, 'vw' ) ), array( $pic ), null, array( 'mobile', 'tablet', '' ) ),
+	'escondida en celular'       => array( array( 'width' => $px( 100, 'vw' ) ), array( $h( 'Promo' ), $hid( $pic, 'mobile' ) ), null, array( 'tablet', '' ) ),
+	'que sólo sale en tableta'   => array( array( 'width' => $px( 100, 'vw' ) ), array( $pic ), $only( 'tablet' ), array( 'tablet' ) ),
+	'con su botón a la vista'    => array( array( 'width' => $px( 100, 'vw' ) ), array( $pic, $quit ), null, array() ),
+) as $what => $case ) {
+	$got = $R::way_out( $case[0] + $dark, $case[1], $case[2], $where );
+	$where = (array) $where;
+	sort( $where );
+	sort( $case[3] );
+	check( $case[3] === $where && ( $case[3] ? 'quizá' : 'pieza' ) === $got, "T42: $what: " . t_json( array( $got, $where ) ) );
+}
+check( 'fuera' === ( $got = $R::way_out( array( 'width' => $px( 100, 'vw' ) ) + $dark, array( $h( 'Promo' ), $hid( $pic, 'mobile', 'tablet', 'desktop' ) ), null, $where ) ) && array() === $where, 'T42: un tamaño de pantalla que el sitio no usa no cuenta: ' . t_json( array( $got, $where ) ) );
+foreach ( array( array( array( 'tablet' ), 'en una tableta. No tiene' ), array( array( '', 'mobile' ), 'en un celular y en una computadora. No tiene' ), array( array( '', 'tablet', 'mobile' ), 'en un celular, en una tableta y en una computadora. No tiene' ) ) as $case ) check( $has( $R::unsure( 'la ventana «X»', $case[0] ), $case[1] ), 'T42: ' . $R::unsure( 'la ventana «X»', $case[0] ) );
+$big = $make( 'popup', 'Sólo en tableta', array( $pic ), 'draft', array( 'include/general' ) );
+$GLOBALS['meta'][ $big ]['_elementor_page_settings']          = array( 'width' => $px( 100, 'vw' ) ) + $dark;
+$GLOBALS['meta'][ $big ]['_elementor_popup_display_settings'] = $only( 'tablet' );
+$c = $card_of( array( 'action' => 'turn_on', 'template_id' => $big ) );
+check( '' !== $c['ack'] && $has( $c['text'], 'en una tableta. No tiene' ) && ! $has( $c['text'], 'celular' ) && ! $has( $c['ack'], 'celular' ), 'T42: la tarjeta no habla de un celular donde no sale: ' . t_json( $c ) );
+$GLOBALS['posts'][ $big ]->post_status = 'publish';
+$r = $merged( array( 'post_id' => $big, 'settings' => array( 'custom_css' => 'selector{color:red}' ) ) );
+check( $has( $r['text'] ?? '', 'en una tableta. No tiene' ), 'T42: ni la pregunta al cambiar sus ajustes: ' . t_json( $r ) );
 
 echo "OK: $checks comprobaciones\n";

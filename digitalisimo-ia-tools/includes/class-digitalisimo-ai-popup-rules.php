@@ -270,8 +270,10 @@ final class Digitalisimo_AI_Popup_Rules {
 	 * @param array $settings Los ajustes de la ventana.
 	 * @param array $tree     Sus piezas.
 	 * @param mixed $saved    Sus reglas guardadas (META): en qué dispositivos sale. Sin ellas, en todos.
+	 * @param array $where    Sale con las pantallas de la duda, si contesta «quizá»: lo que pide unsure().
 	 */
-	public static function way_out( array $settings, array $tree, $saved = null ) {
+	public static function way_out( array $settings, array $tree, $saved = null, &$where = null ) {
+		$where = array();
 		// Un botón que sale (o un cierre que llega) después de mucho rato es como si no estuviera.
 		$soon = function ( $key ) use ( $settings ) { return is_numeric( $settings[ $key ] ?? 0 ) && (float) ( $settings[ $key ] ?? 0 ) <= self::MAX_WAIT; };
 		if ( 'yes' === (string) ( $settings['close_button'] ?? 'yes' ) && ( empty( $settings['close_button_delay'] ) || $soon( 'close_button_delay' ) ) ) {
@@ -297,14 +299,17 @@ final class Digitalisimo_AI_Popup_Rules {
 			if ( 'no' === $room ) {
 				return '';
 			}
-			$way = '' === $room ? 'quizá' : $way;
+			if ( '' === $room ) {
+				$way     = 'quizá';
+				$where[] = $screen;
+			}
 		}
 		return $way;
 	}
 
-	/** En qué tamaños de pantalla (las claves de Popup_Bar::SCREENS) sale: los de su regla; si además se abre con un clic en algo de la página, todos. */
+	/** En qué tamaños de pantalla (las claves de Popup_Bar::SCREENS, sólo los que el sitio usa) sale: los de su regla; si además se abre con un clic en algo de la página, todos. */
 	private static function devices( array $settings, $saved ) {
-		$all  = array_keys( Digitalisimo_AI_Popup_Bar::SCREENS );
+		$all  = array_values( array_filter( array_keys( Digitalisimo_AI_Popup_Bar::SCREENS ), function ( $one ) { return Digitalisimo_AI_Widget_Schema::has_screen( '' === $one ? 'desktop' : $one ); } ) );
 		$data = is_array( $saved ) && is_array( $saved['timing'] ?? null ) ? $saved['timing'] : array();
 		$list = 'yes' === ( $data['devices'] ?? '' ) && is_array( $data['devices_devices'] ?? null ) ? $data['devices_devices'] : array();
 		$list = array_values( array_intersect( $all, array_map( function ( $one ) { return 'desktop' === $one ? '' : $one; }, $list ) ) );
@@ -382,12 +387,12 @@ final class Digitalisimo_AI_Popup_Rules {
 
 	/**
 	 * Lo que hay que preguntar antes de un cambio que se ve: la ventana encendida que sólo se cerraría tocando fuera, sin saber si en
-	 * un celular queda dónde. '' si se sabe, o si ya estaba así y no crece. Lleva casilla (ask()); por MCP, el segundo paso.
+	 * esa pantalla queda dónde. '' si se sabe, o si ya estaba así y no crece. Lleva casilla (ask()); por MCP, el segundo paso.
 	 */
 	public static function doubt( $id, array $next ) {
 		foreach ( self::windows( $id, $next ) as $one ) {
 			if ( 'quizá' === $one['way'] && ! ( $one['was_on'] && ( '' === $one['had'] || ( 'quizá' === $one['had'] && ! self::grew( $one['size'][0], $one['size'][1] ) ) ) ) ) {
-				return self::unsure( $one['name'] );
+				return self::unsure( $one['name'], $one['where'] );
 			}
 		}
 		return '';
@@ -398,11 +403,17 @@ final class Digitalisimo_AI_Popup_Rules {
 		return $now[0] > $was[0] + 40 || $now[1] > $was[1];
 	}
 
-	public static function unsure( $name ) {
-		return 'No pude saber cuánto ocupa ' . $name . ' en un celular. No tiene botón para cerrarla: sólo se quita tocando fuera, y si tapa toda la pantalla quien visite tu sitio no podría quitarla. Antes de decir que sí, ábrela en un celular, o ponle su botón para cerrar.';
+	/** Cómo se dice cada tamaño de pantalla, del más chico al más grande. */
+	const SCREEN_WORDS = array( 'mobile' => 'un celular', 'mobile_extra' => 'un celular grande', 'tablet' => 'una tableta', 'tablet_extra' => 'una tableta grande', 'laptop' => 'una laptop', '' => 'una computadora', 'widescreen' => 'una pantalla muy ancha' );
+
+	/** @param string[] $where En qué pantallas no se sabe (las claves de Popup_Bar::SCREENS), como salen de way_out(). */
+	public static function unsure( $name, array $where = array( 'mobile' ) ) {
+		$where = array_values( array_intersect_key( self::SCREEN_WORDS, array_flip( $where ) ) );
+		$last  = array_pop( $where );
+		return 'No pude saber cuánto ocupa ' . $name . ' en ' . ( $where ? implode( ', en ', $where ) . ' y en ' : '' ) . $last . '. No tiene botón para cerrarla: sólo se quita tocando fuera, y si tapa toda la pantalla quien visite tu sitio no podría quitarla. Antes de decir que sí, ábrela ahí, o ponle su botón para cerrar.';
 	}
 
-	const UNSURE_ACK = 'Sí, sé que hay que revisar que se pueda cerrar en un celular.';
+	const UNSURE_ACK = 'Sí, sé que hay que revisar que se pueda cerrar.';
 
 	/** Una tarjeta con esa pregunta y su casilla. */
 	public static function ask( array $card, $doubt ) {
@@ -417,7 +428,7 @@ final class Digitalisimo_AI_Popup_Rules {
 	 * Las ventanas que quedarían encendidas con ese cambio (esa misma, o las que enlazan esa plantilla), cómo se cerraban y cómo se
 	 * cerrarían.
 	 *
-	 * @return array[] `name`, `was_on`, `had`, `way` y `size` (Popup_Bar::weigh(), antes y después; sólo si hace falta).
+	 * @return array[] `name`, `was_on`, `had`, `way`, `where` (las pantallas de la duda) y `size` (Popup_Bar::weigh(), antes y después; sólo si hace falta).
 	 */
 	private static function windows( $id, array $next ) {
 		$id   = (int) $id;
@@ -435,9 +446,9 @@ final class Digitalisimo_AI_Popup_Rules {
 				return array();
 			}
 			$then = is_array( $next['settings'] ?? null ) ? $next['settings'] : $set( $id );
-			$way  = self::way_out( $then, $will['tree'], $when( $id ) );
+			$way  = self::way_out( $then, $will['tree'], $when( $id ), $where );
 			$size = 'quizá' === $way ? array( Digitalisimo_AI_Popup_Bar::weigh( $set( $id ), $was['tree'] ), Digitalisimo_AI_Popup_Bar::weigh( $then, $will['tree'] ) ) : array();
-			return array( array( 'name' => $name( $post->post_title ), 'was_on' => $was['on'], 'had' => self::way_out( $set( $id ), $was['tree'], $when( $id ) ), 'way' => $way, 'size' => $size ) );
+			return array( array( 'name' => $name( $post->post_title ), 'was_on' => $was['on'], 'had' => self::way_out( $set( $id ), $was['tree'], $when( $id ) ), 'way' => $way, 'where' => $where, 'size' => $size ) );
 		}
 		if ( $was === $will || ! function_exists( 'get_posts' ) ) {
 			return array();
@@ -449,8 +460,8 @@ final class Digitalisimo_AI_Popup_Rules {
 			}
 			$tree = self::stored( $popup->ID );
 			$look = function () use ( $popup, $tree, $set, $when ) {
-				$way = self::way_out( $set( $popup->ID ), $tree, $when( $popup->ID ) );
-				return array( $way, 'quizá' === $way ? Digitalisimo_AI_Popup_Bar::weigh( $set( $popup->ID ), $tree ) : array( 0, 0 ) );
+				$way = self::way_out( $set( $popup->ID ), $tree, $when( $popup->ID ), $where );
+				return array( $way, 'quizá' === $way ? Digitalisimo_AI_Popup_Bar::weigh( $set( $popup->ID ), $tree ) : array( 0, 0 ), $where );
 			};
 			$had           = $look();
 			self::$instead = array( $id => $will );
@@ -459,7 +470,7 @@ final class Digitalisimo_AI_Popup_Rules {
 			} finally {
 				self::$instead = array();
 			}
-			$out[] = array( 'name' => $name( $popup->post_title ) . ', que lleva esa plantilla,', 'was_on' => true, 'had' => $had[0], 'way' => $has[0], 'size' => array( $had[1], $has[1] ) );
+			$out[] = array( 'name' => $name( $popup->post_title ) . ', que lleva esa plantilla,', 'was_on' => true, 'had' => $had[0], 'way' => $has[0], 'where' => $has[2], 'size' => array( $had[1], $has[1] ) );
 		}
 		return $out;
 	}

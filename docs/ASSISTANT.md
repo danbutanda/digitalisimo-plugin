@@ -2339,7 +2339,12 @@ Lo que las revisiones dejaron anotado sin que perdiera datos, cerrado en una sol
   alto en cada tamaño donde sale, desde un celular de 360 × 560. Si lo que se sabe medir ya lo llena, se niega. Si no se puede saber
   (una foto, un widget ajeno, CSS propio, o cabe en unos celulares y en otros no) no se niega: la respuesta es «quizá» y se pregunta
   con casilla o segundo paso (`doubt()`), también en `publish-document` y `update-page-settings` (`Confirm::wrap()` con `$when`). Ya
-  contestada y encendida, no se vuelve a preguntar mientras no crezca.
+  contestada y encendida, no se vuelve a preguntar mientras no crezca. Angosta o con alto fijo también es «quizá» si trae CSS propio (en
+  la ventana, en una pieza o en una plantilla enlazada) o un ajuste que no se conoce. La pregunta nombra las pantallas de la duda
+  (`unsure()`), y las que el sitio no usa no cuentan (`Widget_Schema::has_screen()`).
+- **Por el MCP, `update-page-settings` llega ya combinado.** Elements lo envuelve por fuera (`Settings_Merge`): junta lo pedido con lo
+  guardado y quita los `null`. `publish_args()` comprueba y pregunta sólo por lo que cambia (lo quitado, como `null`) y guarda lo
+  combinado. Quien mire ahí `settings` como «lo que pidieron» se equivoca.
 - **Un cierre escondido no cuenta donde está escondido** (`closing()`): ni él, ni la caja o la plantilla que lo lleva. Se mira en los
   dispositivos donde la ventana sale; si además se abre con un clic (`open_selector`), en todos.
 - **Lo que lee la persona no lleva nombres de herramientas**: `SHUT` va en llano y `HOW` (con qué se arregla) sólo en los errores que
@@ -2363,13 +2368,19 @@ Lo que las revisiones dejaron anotado sin que perdiera datos, cerrado en una sol
   segundo paso, según CUÁL código regresa y no si ya había alguno (`Content_Parts::comes_back()`: también en `page-widgets`, patrones,
   versiones de la página y widgets de barra lateral); un correo entre «<» y «>» no es código, pero el navegador lo oculta y la tarjeta lo
   avisa; y el registro ocupado se espera 12 segundos por
-  petición, no por escritura. Un código que hoy está dormido (en un `<textarea>`, `<template>` o `<noscript>`) no cuenta como que ya
-  estaba. Y sin HTML libre un patrón con código no se borra ni se saca de la papelera: WordPress lo guarda otra vez y se lo quitaría.
+  petición, no por escritura. Un código que hoy está dormido (en un `<textarea>`, `<template>`, `<noscript>`, `<style>` o `<plaintext>`, o
+  un `@import` escrito en un párrafo) no cuenta como que ya estaba; un `<title>` duerme lo suyo sólo fuera de un `<svg>`.
+- **Sin HTML libre, un patrón no se borra ni se saca de la papelera si con eso perdería algo**: WordPress lo guarda otra vez y lo limpia.
+  Se niega si se pierde código o algo que se ve (un mapa, un formulario); que lo escriba de otra forma (`<hr/>` por `<hr>`, «&» por
+  `&amp;`, los atributos en otro orden) no es perder (`Content_Parts::strips()`). WordPress cambia el motivo de un permiso negado por
+  una frase genérica: por el MCP, `content-blocks` lo contesta al ejecutar, por fuera del segundo paso (`outer()`).
 - **«cuenta N»**: si otra persona se llama justo así, todas las herramientas preguntan. Con arroba es siempre el número: si esa cuenta
   no existe o no sirve para ese papel, lo dicen y no buscan a nadie que se llame así.
 - **La dirección de un webhook es su clave**, con o sin `https://`, con usuario delante o en la ruta: en la tarjeta, sus avisos, la
   bitácora y lo que vuelve al modelo sólo sale el servidor, y no se copia para deshacer. También si va con su tipo (`$$type`, editor
-  nuevo), como pareja `{key, value}` o dentro de un JSON escrito como texto (`Widget_Schema::without_webhooks()`).
+  nuevo), como pareja `{key, value}` o dentro de un JSON escrito como texto (`Widget_Schema::without_webhooks()`). Ahí se cambia valor por
+  valor, no buscando en el texto, y cada tapa lleva una huella corta para volver a su lugar; con una clave repetida se tapa todo el texto.
+  Si al deshacer la pieza vuelve sin su clave, la nota lo dice.
 
 Sin hacer, y por qué: que quien no tiene HTML libre ponga un enlace NUEVO con «&» (habría que dejar pasar un dato sin sanear); corregir
 el nombre de la fuente en el propio constructor, o que ponga comillas al de una pieza atómica (es de Elements, no de IA Tools): elegir ahí

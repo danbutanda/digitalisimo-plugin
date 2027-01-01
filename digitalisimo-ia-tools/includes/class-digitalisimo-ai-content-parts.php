@@ -191,7 +191,7 @@ final class Digitalisimo_AI_Content_Parts {
 		$marks = function ( $value ) {
 			$out  = array();
 			$add  = function ( $key, $name ) use ( &$out ) { $out[ $key ] = array( $name, ( $out[ $key ][1] ?? 0 ) + 1 ); };
-			$read = function ( $one ) use ( $add ) {
+			$read = function ( $one, $name = '' ) use ( $add ) {
 				$one = (string) $one;
 				if ( ! self::runs( $one ) ) {
 					return;
@@ -206,10 +206,18 @@ final class Digitalisimo_AI_Content_Parts {
 				if ( preg_match( '#^(javascript:|vbscript:|data:(text/|application/|image/svg))#i', $bare ) ) {
 					$add( md5( $bare ), 'dentro de un enlace' );
 				}
-				preg_match_all( '#@import[^;]*|expression\([^;}]*|(?<![a-z-])behavior:[^;}]*|-moz-binding[^;}]*#i', $bare, $css );
 				preg_match_all( '#<link\b[^>]*\bhref[^>]*#i', $one, $links );
-				foreach ( array_merge( $css[0], $links[0] ) as $hit ) {
-					$add( md5( $hit ), 'que se carga con los estilos («' . self::clip( $hit, 60 ) . '»)' );
+				$found = array( '' => $links[0] );
+				// Un `@import` escrito en un párrafo no carga nada y en un estilo sí: cuenta también dónde está.
+				foreach ( self::sheets( $one, $name ) as $place => $css ) {
+					$css = (string) preg_replace( '/[\x00-\x20]+/', '', html_entity_decode( $css, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+					preg_match_all( '#@import[^;]*|expression\([^;}]*|(?<![a-z-])behavior:[^;}]*|-moz-binding[^;}]*#i', $css, $hits );
+					$found[ $place ] = $hits[0];
+				}
+				foreach ( $found as $place => $hits ) {
+					foreach ( $hits as $hit ) {
+						$add( md5( $place . '|' . $hit ), 'que se carga con los estilos («' . self::clip( $hit, 60 ) . '»)' );
+					}
 				}
 			};
 			$walk = function ( $value ) use ( &$walk, $read ) {
@@ -217,7 +225,7 @@ final class Digitalisimo_AI_Content_Parts {
 					if ( is_string( $key ) ) {
 						$read( $key );
 					}
-					is_array( $one ) ? $walk( $one ) : ( is_string( $one ) ? $read( $one ) : null );
+					is_array( $one ) ? $walk( $one ) : ( is_string( $one ) ? $read( $one, is_string( $key ) ? $key : '' ) : null );
 				}
 			};
 			$walk( $value );
@@ -226,12 +234,72 @@ final class Digitalisimo_AI_Content_Parts {
 		return array_values( array_unique( self::minus( $marks( $back ), $marks( $now ) ) ) );
 	}
 
-	/** Donde un código está escrito y no corre: el navegador lo toma por texto o por plantilla. */
-	const ASLEEP = '#<(textarea|template|noscript|title|xmp|noembed|noframes)\b(?:[^>"\']|"[^"]*"|\'[^\']*\')*>.*?(?:</\1\s*>|$)#is';
+	/** Lo que un texto lleva de CSS, según dónde: en sus estilos, en lo demás que se lee, o todo él si no lleva etiquetas (`custom_css`). */
+	private static function sheets( $text, $name ) {
+		if ( ! preg_match( '#<[a-z/!]#i', $text ) ) {
+			return array( 'dato ' . $name => $text );
+		}
+		$css  = '';
+		$rest = (string) preg_replace_callback( '#<style\b[^>]*>(.*?)(?:</style\s*>|$)|\sstyle\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)#is', function ( $m ) use ( &$css ) { $css .= ( $m[2] ?? $m[1] ) . ';'; return ' '; }, $text );
+		return array( 'estilo' => $css, 'texto' => $rest );
+	}
+
+	/** Lo que un navegador usa para cargar o anunciar y no se ve: que se pierda no cambia la página. */
+	const UNSEEN = '/^(?:fetchpriority|decoding|loading|srcset|sizes|tabindex|role|aria-.*|item(?:prop|scope|type|id|ref))$/';
+
+	/**
+	 * ¿Qué se pierde si `$was` se guarda como `$is`? `code` si código o estilos; `seen` si algo que se ve (un mapa, un formulario, un
+	 * dibujo, palabras, un estilo); '' si es lo mismo escrito de otra forma: `<hr/>` por `<hr>`, «&» por `&amp;`, los atributos en
+	 * otro orden.
+	 */
+	public static function strips( $was, $is ) {
+		if ( (string) $was === (string) $is ) {
+			return '';
+		}
+		list( $a, $b ) = array( self::shape( $was ), self::shape( $is ) );
+		if ( $a === $b ) {
+			return '';
+		}
+		$code = function ( array $shape ) { return array_filter( $shape[0], function ( $tag ) { return in_array( $tag[0], array( 'script', 'style' ), true ); } ); };
+		return self::comes_back( array( (string) $is, $b[2] ), array( (string) $was, $a[2] ) ) || count( $code( $a ) ) > count( $code( $b ) ) ? 'code' : 'seen';
+	}
+
+	/** Un contenido sin la forma en que está escrito: sus etiquetas con sus atributos, su texto y los datos de sus bloques. @return array{0:array,1:string,2:array} */
+	private static function shape( $html, $depth = 0 ) {
+		$html = (string) $html;
+		$text = (string) preg_replace( '#</?[a-z](?:[^>"\']|"[^"]*"|\'[^\']*\')*>#i', '', self::scan( $html, $tags ) );
+		foreach ( $tags as $i => $tag ) {
+			$own = array();
+			foreach ( $tag[1] as list( $name, $value ) ) {
+				if ( ! isset( $own[ $name ] ) && ! preg_match( self::UNSEEN, $name ) ) {
+					$own[ $name ] = 'style' === $name ? array_values( array_filter( array_map( function ( $one ) { return (string) preg_replace( '/\s+/', '', $one ); }, explode( ';', $value ) ), 'strlen' ) ) : trim( (string) preg_replace( '/\s+/u', ' ', $value ) );
+				}
+			}
+			ksort( $own );
+			$tags[ $i ] = array( $tag[0], $own, in_array( $tag[0], array( 'script', 'style' ), true ) ? $tag[2] : '' );
+		}
+		$data = array();
+		$each = function ( $value ) use ( &$each, $depth ) {
+			if ( is_array( $value ) ) {
+				return array_map( $each, $value );
+			}
+			return is_string( $value ) && $depth < 3 ? ( false !== strpos( $value, '<' ) ? self::shape( $value, $depth + 1 ) : html_entity_decode( $value, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) : $value;
+		};
+		preg_match_all( '#<!--\s*(/?)wp:([a-z][a-z0-9_/-]*)\s*(\{.*?\})?\s*/?-->#s', $html, $blocks, PREG_SET_ORDER );
+		foreach ( $blocks as $one ) {
+			$data[] = array( $one[1] . $one[2], $each( json_decode( $one[3] ?? '', true ) ) );
+		}
+		return array( $tags, trim( (string) preg_replace( '/\s+/u', ' ', html_entity_decode( $text, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) ), $data );
+	}
+
+	/** Donde un código está escrito y no corre: el navegador lo toma por texto o por plantilla. Un `<plaintext>` no se cierra. */
+	const ASLEEP = '#<(textarea|template|noscript|title|xmp|noembed|noframes|style)\b(?:[^>"\']|"[^"]*"|\'[^\']*\')*>.*?(?:</\1\s*>|$)|<plaintext\b(?:[^>"\']|"[^"]*"|\'[^\']*\')*>.*$#is';
 
 	/**
 	 * Lo de hoy sin lo que está dormido (un programa dentro de un `<textarea>` no corre, y «ya estaba» no vale como respuesta), y lo que
-	 * volvería sin esos mismos trozos, idénticos: lo que seguiría dormido igual no regresa. Ante la duda, corre.
+	 * volvería sin esos mismos trozos, idénticos: lo que seguiría dormido igual no regresa. Dentro de un dibujo (`<svg>`) ésas son
+	 * etiquetas como cualquier otra, así que el mismo trozo adentro no es el de afuera. De un estilo se quedan sus reglas, que sí
+	 * corren, sin las etiquetas que lleve escritas. Ante la duda, corre.
 	 *
 	 * @return array{0:mixed,1:mixed}
 	 */
@@ -246,10 +314,25 @@ final class Digitalisimo_AI_Content_Parts {
 			}
 			return is_string( $value ) && false !== strpos( $value, '<' ) ? $do( $value ) : $value;
 		};
-		$now = $each( $now, function ( $text ) use ( &$same ) {
-			return (string) preg_replace_callback( self::ASLEEP, function ( $m ) use ( &$same ) { $same[ $m[0] ] = ''; return ''; }, $text );
+		$drawn = function ( $text, $at ) { return preg_match( '#^(?:.*<(/?)(?:svg|math)\b)#is', substr( $text, 0, $at ), $m ) && '' === $m[1] ? 'dentro' : 'fuera'; };
+		$now   = $each( $now, function ( $text ) use ( &$same, $drawn ) {
+			return (string) preg_replace_callback( self::ASLEEP, function ( $m ) use ( &$same, $drawn, $text ) {
+				$left = 'style' === strtolower( $m[1][0] ?? '' ) ? (string) preg_replace( '#(?!^)<(?=[a-z!?]|/(?!style))#i', ' ', $m[0][0] ) : '';
+				return $same[ $drawn( $text, $m[0][1] ) ][ $m[0][0] ] = $left;
+			}, $text, -1, $n, PREG_OFFSET_CAPTURE );
 		} );
-		return array( $now, $same ? $each( $back, function ( $text ) use ( $same ) { return strtr( $text, $same ); } ) : $back );
+		return array( $now, $same ? $each( $back, function ( $text ) use ( $same, $drawn ) {
+			$all = ( $same['dentro'] ?? array() ) + ( $same['fuera'] ?? array() );
+			uksort( $all, function ( $a, $b ) { return strlen( $b ) - strlen( $a ); } );
+			foreach ( array_keys( $all ) as $piece ) {
+				for ( $at = 0; false !== ( $at = strpos( $text, (string) $piece, $at ) ); ) {
+					$left = $same[ $drawn( $text, $at ) ][ $piece ] ?? $piece;
+					$text = substr_replace( $text, $left, $at, strlen( (string) $piece ) );
+					$at  += strlen( $left );
+				}
+			}
+			return $text;
+		} ) : $back );
 	}
 
 	/** «Se quita la imagen «a.jpg» y el formulario de 3 datos. Se agrega el enlace…», o '' si nada de eso cambia. */

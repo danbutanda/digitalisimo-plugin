@@ -1224,8 +1224,8 @@ final class Digitalisimo_AI_Site_Templates extends Digitalisimo_AI_Content_Tool 
 	}
 
 	/** Cómo se cerraría esa ventana con esos campos (lo que no traen, como está). */
-	private static function way( $post, array $fields ) {
-		return Digitalisimo_AI_Popup_Rules::way_out( self::looks( $post, $fields ), self::tree( $post->ID ), array_key_exists( 'popup', $fields ) ? $fields['popup'] : get_post_meta( $post->ID, Digitalisimo_AI_Popup_Rules::META, true ) );
+	private static function way( $post, array $fields, &$where = null ) {
+		return Digitalisimo_AI_Popup_Rules::way_out( self::looks( $post, $fields ), self::tree( $post->ID ), array_key_exists( 'popup', $fields ) ? $fields['popup'] : get_post_meta( $post->ID, Digitalisimo_AI_Popup_Rules::META, true ), $where );
 	}
 
 	/** Los ajustes de una plantilla con esos campos (lo que no traen, como está). */
@@ -1234,18 +1234,18 @@ final class Digitalisimo_AI_Site_Templates extends Digitalisimo_AI_Content_Tool 
 		return is_array( $set ) ? $set : array();
 	}
 
-	/** Lo que hay que preguntar si queda encendida y sólo se quita tocando fuera, sin saber si en un celular queda dónde; '' si nada. */
+	/** Lo que hay que preguntar si queda encendida y sólo se quita tocando fuera, sin saber si en la pantalla queda dónde; '' si nada. */
 	private static function doubt( $post, array $plan, array $a, array $b ) {
 		$was  = (array) ( $plan['was'] ?? array() );
 		$next = (array) ( $plan['write'] ?? array() );
-		if ( ! $b['on'] || 'quizá' !== self::way( $post, $next ) ) {
+		if ( ! $b['on'] || 'quizá' !== self::way( $post, $next, $where ) ) {
 			return '';
 		}
 		$tree = self::tree( $post->ID );
 		if ( $a['on'] && in_array( self::way( $post, $was ), array( '', 'quizá' ), true ) && ! Digitalisimo_AI_Popup_Rules::grew( Digitalisimo_AI_Popup_Bar::weigh( self::looks( $post, $was ), $tree ), Digitalisimo_AI_Popup_Bar::weigh( self::looks( $post, $next ), $tree ) ) ) {
 			return '';
 		}
-		return Digitalisimo_AI_Popup_Rules::unsure( self::named( $post ) );
+		return Digitalisimo_AI_Popup_Rules::unsure( self::named( $post ), $where );
 	}
 
 	/** Una ventana que quien la ve no podría cerrar: por qué, o ''. Sólo si este cambio la deja así o la enciende así. */
