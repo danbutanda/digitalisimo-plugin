@@ -16,6 +16,8 @@
  *   B8  una página clásica o del constructor no se cambia por bloques; un contenido que WordPress reescribiría lo avisa;
  *       la tarjeta va sellada; deshacer se niega si alguien cambió después; lo que WordPress quitaría aborta;
  *   B17 sin HTML libre, mandar un patrón a la papelera sólo se niega si se pierde algo de verdad, y por el MCP se dice por qué;
+ *       el CSS de un bloque, una foto que sólo viene en srcset y los datos para buscadores cuentan;
+ *   B18 buscar el código que regresa tarda según el tamaño del texto, también con miles de estilos;
  *   B9  patrones: crear (sincronizado o suelto), listar, insertar (referencia o copia), editar (dice dónde se verá),
  *       borrar (a la papelera, con casilla si se usa) y sus deshacer.
  * Falla con el código de 91306381 (la herramienta no existe). Uso: php tests/ia-assistant-contenido-bloques.php
@@ -35,9 +37,16 @@ function wp_update_post( $data, $err = false ) {
 	return $id;
 }
 function sanitize_post_field( $field, $value, $id, $context ) {
-	// `como_wp`: además, como wp_kses_post() de WordPress 7.2: quita el <iframe>, ordena los atributos, cierra a su modo y escapa los «&».
+	// `como_wp`: además, como wp_kses_post() de WordPress 7.2: quita el <iframe> y los atributos que no conoce, los ordena, cierra a
+	// su modo y escapa los «&»; y en los datos de un bloque, también los «>» (filter_block_kses()).
 	if ( ! empty( $GLOBALS['como_wp'] ) && ! current_user_can( 'unfiltered_html' ) ) {
 		$value = preg_replace( array( '#</?(?:iframe|form|input)\b[^>]*>#i', '#&(?!\#?\w+;)#' ), array( '', '&amp;' ), wp_unslash( (string) $value ) );
+		$value = preg_replace( '#\s(?:srcset|sizes|fetchpriority|itemtype|itemprop)="[^"]*"|\sitemscope\b#', '', $value );
+		$value = preg_replace_callback( '#(<!-- wp:[a-z/-]+ )(\{.*?\})(?= /?-->)#s', function ( $m ) {
+			$data = json_decode( $m[2], true );
+			array_walk_recursive( $data, function ( &$one ) { $one = is_string( $one ) ? str_replace( array( '&', '>' ), array( '&amp;', '&gt;' ), html_entity_decode( $one ) ) : $one; } );
+			return $m[1] . json_encode( $data, JSON_HEX_AMP | JSON_HEX_TAG | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
+		}, $value );
 		$value = wp_slash( preg_replace_callback( '#<([a-z0-9]+)((?:\s+[a-z-]+="[^"]*")+)\s*/?>#i', function ( $m ) { preg_match_all( '#[a-z-]+="[^"]*"#', $m[2], $own ); sort( $own[0] ); return '<' . $m[1] . ' ' . implode( ' ', $own[0] ) . '>'; }, $value ) );
 	}
 	return current_user_can( 'unfiltered_html' ) ? $value : preg_replace( array( '#<script\b.*?</script>#is', '#<[a-z0-9]+[.@][^>]*>#i' ), '', (string) $value );
@@ -395,6 +404,13 @@ foreach ( array(
 	'una foto'                 => array( "<!-- wp:image {\"id\":1} -->\n<figure class=\"wp-block-image\"><img src=\"https://x.test/a.jpg\" alt=\"\" class=\"wp-image-1\"/></figure>\n<!-- /wp:image -->", '' ),
 	'un separador'             => array( "<!-- wp:separator -->\n<hr class=\"wp-block-separator\"/>\n<!-- /wp:separator -->", '' ),
 	'un «&»'                   => array( $par( 'Pan & café, <a href="https://x.test/?a=1&b=2">ver</a>' ), '' ),
+	'una foto con más medidas' => array( sprintf( $sobre, '<img src="https://x.test/a.jpg" srcset="https://x.test/a-2.jpg 2x" sizes="100vw" alt="Foto" fetchpriority="high"/>' ), '' ),
+	'un «&» en los datos'      => array( "<!-- wp:group {\"metadata\":{\"name\":\"Pan & café\"}} -->\n<div class=\"wp-block-group\"></div>\n<!-- /wp:group -->", '' ),
+	'CSS en un bloque'         => array( "<!-- wp:paragraph {\"style\":{\"css\":\"color:red;color:blue\"}} -->\n<p class=\"has-custom-css\">Hola</p>\n<!-- /wp:paragraph -->", '' ),
+	// De aquí en adelante, lo que se pierde de verdad. Los tres primeros fallan con a897257a: los daba por iguales.
+	'CSS que se rompería'      => array( "<!-- wp:paragraph {\"style\":{\"css\":\"color:red; & > a{color:blue}\"}} -->\n<p class=\"has-custom-css\">Hola</p>\n<!-- /wp:paragraph -->", 'tiene código que tu usuario no puede guardar' ),
+	'una foto sólo en srcset'  => array( sprintf( $sobre, '<p>Hola</p><img srcset="https://x.test/a.jpg 1x" alt="Foto">' ), 'tiene contenido' ),
+	'datos para buscadores'    => array( sprintf( $sobre, '<div itemscope itemtype="https://schema.org/Product"><span itemprop="name">Uno</span></div>' ), 'tiene contenido' ),
 	'un programa'              => array( sprintf( $sobre, '<p>Hola</p><script>uno()</script>' ), 'tiene código que tu usuario no puede guardar' ),
 	'un mapa, que se ve'       => array( sprintf( $sobre, '<p>Hola</p><iframe src="https://mapa.test/x"></iframe>' ), 'tiene contenido (' ),
 	'un formulario, que se ve' => array( sprintf( $sobre, '<form action="/x"><input name="a"></form>' ), 'tiene contenido' ),
@@ -420,4 +436,23 @@ $r = wp_get_ability( $AB )->execute( array( 'action' => 'pattern_delete', 'patte
 check( is_wp_error( $r ) && 'publish' === $GLOBALS['posts'][ $p17 ]->post_status, 'B17: a quien no edita contenido se le sigue negando' );
 $GLOBALS['users'][1]['caps'] = $caps;
 unset( $GLOBALS['como_wp'] );
+// B18: buscar el código que regresa tarda según el tamaño del texto, no su cuadrado (con a897257a, 3000 estilos eran 13 segundos), y
+// un dibujo escrito en un trozo dormido, o ya cerrado, no confunde qué queda dormido.
+$CP   = 'Digitalisimo_AI_Content_Parts';
+$lap  = function ( $n ) use ( $CP ) {
+	$text = str_repeat( '<p>texto</p><style>.a{color:red}</style>', $n );
+	$from = microtime( true );
+	$got  = $CP::comes_back( $text, $text . '<script>uno()</script>' );
+	check( 1 === count( $got ), "B18: con $n estilos, encuentra el único que regresa: " . t_json( $got ) );
+	return microtime( true ) - $from;
+};
+$lap( 20 );
+$few  = max( 0.02, $lap( 500 ) );
+$many = $lap( 3000 );
+check( $many < 15 * $few, sprintf( 'B18: seis veces más estilos no tardan el cuadrado: %.2f s y %.2f s', $few, $many ) );
+$bad  = '<title><script>uno()</script></title>';
+check( array() === $CP::comes_back( $bad, '<p>Hola</p>' . $bad ), 'B18: dormido antes y después: no regresa nada' );
+check( array() !== $CP::comes_back( $bad, '<svg>' . $bad . '</svg>' ), 'B18: dentro de un dibujo sí corre' );
+check( array() !== $CP::comes_back( '<textarea><svg></textarea>' . $bad, '<svg>' . $bad . '</svg>' ), 'B18: un dibujo escrito en un <textarea> no abre ninguno' );
+check( array() !== $CP::comes_back( $bad, '<svg><svg></svg>' . $bad . '</svg>' ), 'B18: cerrar el dibujo de adentro no cierra el de afuera' );
 echo "OK ia-assistant-contenido-bloques: {$GLOBALS['checks']} comprobaciones\n";

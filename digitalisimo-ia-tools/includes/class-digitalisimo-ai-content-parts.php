@@ -244,8 +244,8 @@ final class Digitalisimo_AI_Content_Parts {
 		return array( 'estilo' => $css, 'texto' => $rest );
 	}
 
-	/** Lo que un navegador usa para cargar o anunciar y no se ve: que se pierda no cambia la página. */
-	const UNSEEN = '/^(?:fetchpriority|decoding|loading|srcset|sizes|tabindex|role|aria-.*|item(?:prop|scope|type|id|ref))$/';
+	/** Lo que un navegador usa para cargar o anunciar y no se ve: que se pierda no cambia la página. Los datos para buscadores (`itemprop`…) sí cuentan. */
+	const UNSEEN = '/^(?:fetchpriority|decoding|loading|tabindex|role|aria-.*)$/';
 
 	/**
 	 * ¿Qué se pierde si `$was` se guarda como `$is`? `code` si código o estilos; `seen` si algo que se ve (un mapa, un formulario, un
@@ -256,17 +256,18 @@ final class Digitalisimo_AI_Content_Parts {
 		if ( (string) $was === (string) $is ) {
 			return '';
 		}
-		list( $a, $b ) = array( self::shape( $was ), self::shape( $is ) );
+		list( $a, $b ) = array( self::shape( $was, 0, $rules ), self::shape( $is, 0, $left ) );
 		if ( $a === $b ) {
 			return '';
 		}
 		$code = function ( array $shape ) { return array_filter( $shape[0], function ( $tag ) { return in_array( $tag[0], array( 'script', 'style' ), true ); } ); };
-		return self::comes_back( array( (string) $is, $b[2] ), array( (string) $was, $a[2] ) ) || count( $code( $a ) ) > count( $code( $b ) ) ? 'code' : 'seen';
+		return self::comes_back( array( (string) $is, $b[2] ), array( (string) $was, $a[2] ) ) || count( $code( $a ) ) > count( $code( $b ) ) || $rules !== $left ? 'code' : 'seen';
 	}
 
-	/** Un contenido sin la forma en que está escrito: sus etiquetas con sus atributos, su texto y los datos de sus bloques. @return array{0:array,1:string,2:array} */
-	private static function shape( $html, $depth = 0 ) {
-		$html = (string) $html;
+	/** Un contenido sin la forma en que está escrito: sus etiquetas con sus atributos, su texto y los datos de sus bloques. En `$rules`, el CSS que va en esos datos. @return array{0:array,1:string,2:array} */
+	private static function shape( $html, $depth = 0, &$rules = array() ) {
+		$html  = (string) $html;
+		$rules = (array) $rules;
 		$text = (string) preg_replace( '#</?[a-z](?:[^>"\']|"[^"]*"|\'[^\']*\')*>#i', '', self::scan( $html, $tags ) );
 		foreach ( $tags as $i => $tag ) {
 			$own = array();
@@ -275,15 +276,27 @@ final class Digitalisimo_AI_Content_Parts {
 					$own[ $name ] = 'style' === $name ? array_values( array_filter( array_map( function ( $one ) { return (string) preg_replace( '/\s+/', '', $one ); }, explode( ';', $value ) ), 'strlen' ) ) : trim( (string) preg_replace( '/\s+/u', ' ', $value ) );
 				}
 			}
+			// Con otras medidas de la misma foto se ve igual; si es la única dirección que trae, no.
+			if ( 'img' === $tag[0] && '' !== ( $own['src'] ?? '' ) ) {
+				unset( $own['srcset'], $own['sizes'] );
+			}
 			ksort( $own );
 			$tags[ $i ] = array( $tag[0], $own, in_array( $tag[0], array( 'script', 'style' ), true ) ? $tag[2] : '' );
 		}
 		$data = array();
-		$each = function ( $value ) use ( &$each, $depth ) {
+		$each = function ( $value, $key = '' ) use ( &$each, &$rules, $depth ) {
 			if ( is_array( $value ) ) {
-				return array_map( $each, $value );
+				$out = array();
+				foreach ( $value as $name => $one ) {
+					$out[ $name ] = $each( $one, $name );
+				}
+				return $out;
 			}
-			return is_string( $value ) && $depth < 3 ? ( false !== strpos( $value, '<' ) ? self::shape( $value, $depth + 1 ) : html_entity_decode( $value, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) : $value;
+			// El CSS de un bloque (`style.css`) sale tal cual en una hoja de estilos: ahí un «&gt;» no es un «>», es una regla rota.
+			if ( is_string( $value ) && preg_match( '/css$/i', (string) $key ) ) {
+				return $rules[] = $value;
+			}
+			return is_string( $value ) && $depth < 3 ? ( false !== strpos( $value, '<' ) ? self::shape( $value, $depth + 1, $rules ) : html_entity_decode( $value, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) : $value;
 		};
 		preg_match_all( '#<!--\s*(/?)wp:([a-z][a-z0-9_/-]*)\s*(\{.*?\})?\s*/?-->#s', $html, $blocks, PREG_SET_ORDER );
 		foreach ( $blocks as $one ) {
@@ -312,27 +325,40 @@ final class Digitalisimo_AI_Content_Parts {
 				}
 				return $value;
 			}
-			return is_string( $value ) && false !== strpos( $value, '<' ) ? $do( $value ) : $value;
+			return is_string( $value ) && false !== strpos( $value, '<' ) ? self::each_asleep( $value, $do ) : $value;
 		};
-		$drawn = function ( $text, $at ) { return preg_match( '#^(?:.*<(/?)(?:svg|math)\b)#is', substr( $text, 0, $at ), $m ) && '' === $m[1] ? 'dentro' : 'fuera'; };
-		$now   = $each( $now, function ( $text ) use ( &$same, $drawn ) {
-			return (string) preg_replace_callback( self::ASLEEP, function ( $m ) use ( &$same, $drawn, $text ) {
-				$left = 'style' === strtolower( $m[1][0] ?? '' ) ? (string) preg_replace( '#(?!^)<(?=[a-z!?]|/(?!style))#i', ' ', $m[0][0] ) : '';
-				return $same[ $drawn( $text, $m[0][1] ) ][ $m[0][0] ] = $left;
-			}, $text, -1, $n, PREG_OFFSET_CAPTURE );
+		// El mismo trozo con su cierre o sin él (hasta el final del texto) está igual de dormido.
+		$open = function ( $piece, $name ) { return '' === $name ? $piece : (string) preg_replace( '#</' . $name . '\s*>$#i', '', $piece ); };
+		$now  = $each( $now, function ( $piece, $place, $name ) use ( &$same, $open ) {
+			return $same[ $place ][ $open( $piece, $name ) ] = 'style' === $name ? (string) preg_replace( '#(?!^)<(?=[a-z!?]|/(?!style))#i', ' ', $piece ) : '';
 		} );
-		return array( $now, $same ? $each( $back, function ( $text ) use ( $same, $drawn ) {
-			$all = ( $same['dentro'] ?? array() ) + ( $same['fuera'] ?? array() );
-			uksort( $all, function ( $a, $b ) { return strlen( $b ) - strlen( $a ); } );
-			foreach ( array_keys( $all ) as $piece ) {
-				for ( $at = 0; false !== ( $at = strpos( $text, (string) $piece, $at ) ); ) {
-					$left = $same[ $drawn( $text, $at ) ][ $piece ] ?? $piece;
-					$text = substr_replace( $text, $left, $at, strlen( (string) $piece ) );
-					$at  += strlen( $left );
-				}
-			}
+		return array( $now, $same ? $each( $back, function ( $piece, $place, $name ) use ( $same, $open ) { return $same[ $place ][ $open( $piece, $name ) ] ?? $piece; } ) : $back );
+	}
+
+	/**
+	 * Cambia cada trozo dormido de ese texto por lo que diga `$do( trozo, 'dentro' o 'fuera' de un dibujo, etiqueta )`, de una sola
+	 * pasada: lo que tarda crece con el texto, no con el texto por sus trozos. Si no se pudo leer, el texto queda como estaba.
+	 */
+	private static function each_asleep( $text, callable $do ) {
+		if ( ! preg_match_all( self::ASLEEP, $text, $found, PREG_SET_ORDER | PREG_OFFSET_CAPTURE ) ) {
 			return $text;
-		} ) : $back );
+		}
+		$out  = '';
+		$at   = 0;
+		$from = 0; // Desde dónde faltan por contar los dibujos que abren y cierran.
+		$deep = 0;
+		foreach ( $found as $m ) {
+			list( $piece, $start ) = $m[0];
+			preg_match_all( '#<(/?)(?:svg|math)(?=[\s/>])(?:[^>"\']|"[^"]*"|\'[^\']*\')*#i', substr( $text, $from, $start - $from ), $tags, PREG_SET_ORDER );
+			foreach ( $tags as $tag ) {
+				$deep = '' !== $tag[1] ? max( 0, $deep - 1 ) : $deep + ( '/' === substr( $tag[0], -1 ) ? 0 : 1 );
+			}
+			$end  = $start + strlen( $piece );
+			$from = $deep ? $start : $end; // Lo escrito en un trozo dormido no abre ningún dibujo.
+			$out .= substr( $text, $at, $start - $at ) . $do( $piece, $deep ? 'dentro' : 'fuera', strtolower( $m[1][0] ?? '' ) );
+			$at   = $end;
+		}
+		return $out . substr( $text, $at );
 	}
 
 	/** «Se quita la imagen «a.jpg» y el formulario de 3 datos. Se agrega el enlace…», o '' si nada de eso cambia. */
