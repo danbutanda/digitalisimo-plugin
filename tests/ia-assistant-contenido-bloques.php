@@ -425,12 +425,23 @@ foreach ( array(
 		$hecho = t_sent()['datos']['change_id'] ?? '';
 		t_yes( t_ask( $NAME, array( 'action' => 'undo', 'change_id' => $hecho ) ) );
 		check( 'trash' !== $GLOBALS['posts'][ $p17 ]->post_status, "B17: con $what, y se saca de la papelera: " . $said() );
+		// Y dice cómo volvió (falla con 1a6bfea3: siempre decía «como estaba»).
+		$same = $case[0] === $C( $p17 );
+		check( $same === ( false !== strpos( $said(), 'papelera, como estaba' ) ) && $same === ( false === strpos( $said(), 'se ve igual, aunque WordPress lo escribió de otra forma' ) ), "B17: con $what, dice si volvió " . ( $same ? 'como estaba' : 'escrito de otra forma' ) . ': ' . $said() );
+		check( ( 'una foto con más medidas' === $what ) === ( false !== strpos( $said(), 'Una foto perdió sus tamaños alternos' ) ), "B17: con $what, y si una foto perdió sus tamaños: " . $said() );
+		$notas[ (int) $same ] = true;
 		continue;
 	}
 	check( ! t_card( $ev ) && false !== strpos( $said(), $case[1] ) && 'publish' === $GLOBALS['posts'][ $p17 ]->post_status, "B17: con $what, no, y se dice por qué: " . $said() );
 	$r = $mcp->execute( array( 'action' => 'pattern_delete', 'pattern' => (string) $p17 ) );
 	check( is_wp_error( $r ) && false !== strpos( $r->get_error_message(), $case[1] ) && 'publish' === $GLOBALS['posts'][ $p17 ]->post_status && $case[0] === $C( $p17 ), "B17: con $what, por el MCP llega el motivo, no «sin permiso»: " . ( is_wp_error( $r ) ? $r->get_error_message() : t_json( $r ) ) );
 }
+check( isset( $notas[0] ), 'B17: el ensayo sí reescribe alguno' );
+$GLOBALS['users'][1]['caps'] = $caps;
+$p17b = $mk( array( 'post_type' => 'wp_block', 'post_title' => 'De quien administra', 'post_content' => $par( 'Pan & café' ) ) );
+t_yes( t_ask( $NAME, array( 'action' => 'pattern_delete', 'pattern' => (string) $p17b ) ) );
+t_yes( t_ask( $NAME, array( 'action' => 'undo', 'change_id' => t_sent()['datos']['change_id'] ?? '' ) ) );
+check( $par( 'Pan & café' ) === $C( $p17b ) && false !== strpos( $said(), 'papelera, como estaba' ), 'B17: con HTML libre vuelve como estaba, y eso dice: ' . $said() );
 $GLOBALS['users'][1]['caps'] = array( 'read' );
 $r = wp_get_ability( $AB )->execute( array( 'action' => 'pattern_delete', 'pattern' => (string) $p17 ) );
 check( is_wp_error( $r ) && 'publish' === $GLOBALS['posts'][ $p17 ]->post_status, 'B17: a quien no edita contenido se le sigue negando' );

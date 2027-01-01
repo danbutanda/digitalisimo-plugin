@@ -956,7 +956,7 @@ final class Digitalisimo_AI_Content_Blocks extends Digitalisimo_AI_Content_Tool 
 		$post = $plan['post'];
 		$id   = (int) $post->ID;
 		if ( 'pattern_delete' === $action ) {
-			$change = self::add( array( 'action' => $action, 'post' => $id, 'title' => (string) $post->post_title, 'before' => array( 'status' => (string) $post->post_status ), 'after' => '', 'final' => ! $plan['trash'] ) );
+			$change = self::add( array( 'action' => $action, 'post' => $id, 'title' => (string) $post->post_title, 'before' => array( 'status' => (string) $post->post_status, 'was' => md5( (string) $post->post_content ), 'sizes' => self::sizes( $post->post_content ) ), 'after' => '', 'final' => ! $plan['trash'] ) );
 			$done   = $plan['trash'] ? wp_trash_post( $id ) : wp_delete_post( $id, true );
 			if ( ! $done ) {
 				self::drop( $change );
@@ -1020,6 +1020,23 @@ final class Digitalisimo_AI_Content_Blocks extends Digitalisimo_AI_Content_Tool 
 			}
 		}
 		return $out;
+	}
+
+	/** Cuántas fotos traen otros tamaños para otras pantallas. */
+	private static function sizes( $html ) {
+		return (int) preg_match_all( '/<(?:img|source)\b[^>]*\ssrcset\s*=/i', (string) $html );
+	}
+
+	/** Cómo volvió de la papelera: WordPress pudo escribirlo de otra forma, al mandarlo o al sacarlo (bin_alters()). */
+	private static function back_words( array $before, $now ) {
+		if ( ! isset( $before['was'] ) ) {
+			return '.'; // De antes de que se anotara.
+		}
+		if ( md5( $now ) === $before['was'] ) {
+			return ', como estaba.';
+		}
+		$less = (int) ( $before['sizes'] ?? 0 ) - self::sizes( $now );
+		return ' y se ve igual, aunque WordPress lo escribió de otra forma.' . ( $less > 0 ? ' ' . ( 1 === $less ? 'Una foto perdió' : $less . ' fotos perdieron' ) . ' sus tamaños alternos (los que se cargan según la pantalla): si los necesitas, vuelve a poner la foto.' : '' );
 	}
 
 	protected static function took_effect( array $entry ) {
@@ -1094,7 +1111,7 @@ final class Digitalisimo_AI_Content_Blocks extends Digitalisimo_AI_Content_Tool 
 			if ( ! $now || (string) $now->post_status !== $status ) {
 				return self::error( 'undo_partial', 'El patrón salió de la papelera, pero no quedó como estaba (revísalo en tu escritorio).', 500 );
 			}
-			return array( 'ok' => true, 'titulo' => (string) $post->post_title, 'nota' => 'El patrón volvió de la papelera, como estaba.' );
+			return array( 'ok' => true, 'titulo' => (string) $post->post_title, 'nota' => 'El patrón volvió de la papelera' . self::back_words( (array) $entry['before'], (string) $now->post_content ) );
 		}
 		$data = array( 'ID' => $id );
 		foreach ( (array) $entry['before'] as $key => $value ) {
