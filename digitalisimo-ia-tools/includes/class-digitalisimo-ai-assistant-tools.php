@@ -1488,7 +1488,8 @@ final class Digitalisimo_AI_Assistant_Tools {
 			return false;
 		}
 		$code = (string) $error->get_error_code();
-		if ( in_array( $code, self::NOT_APPLIED, true ) ) {
+		// Una ventana que quedaría sin cómo cerrarla: nuestras herramientas lo revisan antes de escribir.
+		if ( in_array( $code, self::NOT_APPLIED, true ) || preg_match( '/^digitalisimo_ia_[a-z_]+_no_way_out$/', $code ) ) {
 			return true;
 		}
 		$data   = $error->get_error_data();

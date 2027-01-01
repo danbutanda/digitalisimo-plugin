@@ -698,6 +698,7 @@ get_post( $k_win )->post_status = 'publish';
 $k_raw  = get_post_meta( $k_win, '_elementor_data', true );
 $r      = Digitalisimo_AI_Classic_Content::execute( array( 'action' => 'undo', 'change_id' => $k_big['change_id'] ?? '' ) );
 check( is_wp_error( $r ) && 409 === $r->get_error_data()['status'] && false !== strpos( $r->get_error_message(), 'sin cómo cerrarla' ) && $k_raw === get_post_meta( $k_win, '_elementor_data', true ), 'KP: deshacer hacia el texto que la llenaba, encendida, no: ' . ( is_wp_error( $r ) ? $r->get_error_message() : t_json( $r ) ) );
+check( class_exists( 'Digitalisimo_AI_Assistant_Tools' ) && Digitalisimo_AI_Assistant_Tools::not_applied( $r ), 'KP: y el chat dice que no se aplicó nada, no «pudo haberse aplicado»: ' . ( is_wp_error( $r ) ? $r->get_error_code() : '' ) );
 $k_win2 = k_doc( 'popup', 'Con fondo', array( k_w( 'pp00002', 'heading', array( 'title' => 'Promo' ) + $k_px ) ), 'publish', 'elementor_library' );
 $GLOBALS['meta'][ $k_win2 ]['_elementor_page_settings'] = array( 'close_button' => '', 'overlay' => 'yes' );
 $k_ask  = function ( $text ) use ( $k_win2 ) { return array( 'action' => 'update', 'post_id' => $k_win2, 'element_id' => 'pp00002', 'changes' => array( array( 'key' => 'title', 'value' => $text ) ) ); };
