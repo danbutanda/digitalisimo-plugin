@@ -192,11 +192,24 @@ Si se borra la última clave, se borra la meta (el núcleo no guarda unos ajuste
 - **kses.** Para quien no tiene `unfiltered_html` (en una red, el administrador de cada sitio), `Document::save()` pasa
   kses por todos los ajustes, y el `sanitize_callback` de la meta (`Elementor_Post_Meta::sanitize_page_settings()`) otra
   vez. Lo que la petición deja idéntico y sólo cambió por kses (`.a > .b` → `.a &gt; .b` en el CSS) se guarda con sus
-  mismos caracteres: ya estaba en ese documento. Va como último saneado de la meta, sólo mientras dura ese guardado
-  (`shield()`, `keep_raw()`), y por eso también sale bien el CSS del kit; antes se devolvía después con otro
-  `update_metadata()`, que volvía a pasar por ese saneado y no servía. Lo nuevo o cambiado se limpia como siempre, y un
-  valor que no es el que ya estaba en esa misma clave (o en esa misma fila, por `_id`, de una lista del kit) no pasa.
-  Vale igual para las demás herramientas que combinan (abajo).
+  mismos caracteres: ya estaba en ese documento. Se hace al escribir la meta de ESE documento (`shield()`,
+  `before_meta()` en `update_post_metadata` / `add_post_metadata`), y por eso también sale bien el CSS del kit; antes iba en
+  el saneado, que no dice de qué documento es: otra página guardada en medio podía recibir ahí un valor sin limpiar. Lo
+  nuevo o cambiado se limpia como siempre, y un valor que no es el que ya estaba en esa misma clave (o en esa misma fila,
+  por `_id`, de una lista del kit) no pasa; con un `_id` repetido, la primera con la primera y la segunda con la segunda:
+  ninguna fila se pierde. Vale igual para las demás herramientas que combinan (abajo).
+- **Publicar lo pendiente no cambia el CSS.** `DB::copy_elementor_meta()` copia las metas de la entrada al autoguardado al
+  crearlo, y de vuelta al publicar, sin proteger sus barras: `update_metadata()` las quita. Con cualquier persona,
+  `content:"\201C"` quedaba `content:"201C"`, y sin `unfiltered_html` además `selector > p` quedaba `selector &gt; p`.
+  Mientras corre una herramienta del MCP (también por el chat del Asistente y por el proxy del editor), `copied()` reconoce
+  esa copia, porque lo que llega es justo el valor de origen sin sus barras y saneado, y escribe lo que debía:
+  en el autoguardado (o cualquier revisión), lo mismo que dice la entrada; en la entrada, sólo dentro de
+  `publish-document` y sólo desde el autoguardado de quien publica, lo que dice ese autoguardado. Si la persona no tiene
+  `unfiltered_html`, sólo lo que ya estaba publicado igual conserva sus caracteres; lo demás se sanea. Un autoguardado de
+  antes de este arreglo, con el CSS ya escapado por kses, cuenta como igual. Cubre todas las metas `_elementor*` menos
+  `_elementor_data`, que el núcleo copia bien. No cubre: publicar desde el editor ni restaurar una revisión en su
+  historial (ahí el núcleo copia como siempre), ni un autoguardado de antes que ya perdió sus barras cuando publica
+  alguien con HTML libre (no se distingue de haberlas quitado a propósito); un CSS ya dañado no se repara solo.
 - **Otras herramientas.** Auditadas: `build-composition`, `manage-elements` (guardan sólo `elements`; el autoguardado
   se crea copiando todas las metas), `manage-default-styles` (una entrada por etiqueta, combinada por punto de corte),
   `manage-global-variable` (lee y guarda la colección completa), `manage-site-parts` (reemplaza las condiciones sólo si

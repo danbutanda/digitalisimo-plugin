@@ -2340,15 +2340,21 @@ Lo que las revisiones dejaron anotado sin que perdiera datos, cerrado en una sol
   (una foto, un widget ajeno, CSS propio, o cabe en unos celulares y en otros no) no se niega: la respuesta es «quizá» y se pregunta
   con casilla o segundo paso (`doubt()`), también en `publish-document` y `update-page-settings` (`Confirm::wrap()` con `$when`). Ya
   contestada y encendida, no se vuelve a preguntar mientras no crezca: `grew()` compara, en cada pantalla de la duda, si dejó de sobrar
-  espacio a los lados, el alto y cuántas cosas no se saben medir, y pregunta si sale una pantalla que antes se sabía. Antes se comparaba
+  espacio a los lados, el alto y cuántas cosas no se saben medir, y pregunta si sale una pantalla que antes se sabía. También pregunta
+  si cambia una de las que no se saben medir: otra foto, un HTML de 50 a 1500 px, el CSS de la ventana a `100vh`. De cada una se guarda
+  una firma de lo que puede cambiar su tamaño y cuánto texto lleva (`Digitalisimo_AI_Popup_Marks`): un color, un enlace, unas palabras
+  (hasta unos 100 signos) o un margen de hasta 20 px no preguntan. Ponerle CSS a una que no traía pregunta aunque sea un color. Antes se comparaba
   sólo el alto en un celular: una ventana de 250 px con CSS propio pasaba a `100vw`, y una de 640 px a 1600, sin preguntar. Angosta o con alto fijo también es «quizá» si trae CSS propio (en
   la ventana, en una pieza o en una plantilla enlazada) o un ajuste que no se conoce. La pregunta nombra las pantallas de la duda
   (`unsure()`), y las que el sitio no usa no cuentan (`Widget_Schema::has_screen()`). Si el celular de un sitio termina antes de lo de
-  fábrica (en 480 px), la tableta se mide también desde ahí (`Popup_Bar::views()`, `Widget_Schema::screen_from()`). Lo que sólo pinta
+  fábrica (en 480 px), la tableta se mide también desde ahí; y si un tamaño empieza después (el celular grande en 768, la pantalla muy
+  ancha en 2400), desde donde empieza, sin las pantallas que son de otro (`Popup_Bar::views()`, `Widget_Schema::screen_from()`). Los
+  rellenos de los lados también ocupan: 250 px con 170 de cada lado miden 340 (`Popup_Bar::wide()`). Lo que sólo pinta
   (el fondo, lo de atrás, los colores del botón de cerrar: `Popup_Bar::PAINT`) no es una duda.
 - **Deshacer no pregunta por volver a lo mismo.** La entrada del cambio guarda cómo estaba cada ventana encendida con esa duda
-  (`held()`), sólo si ese cambio no la preguntó; si al deshacer queda justo así, no lleva casilla por eso. Si entre tanto cambió (otra
-  persona, los puntos de quiebre), se pregunta. El código que regresa se pregunta siempre, aparte.
+  (`held()`), sólo si ese cambio no la preguntó; si al deshacer queda justo así, no lleva casilla por eso. «Justo así» es literal: los
+  mismos ajustes, las mismas piezas, las mismas reglas y las mismas plantillas enlazadas, no sólo lo que se sabe medir. Si entre tanto
+  cambió algo de eso (otra persona, otro HTML, los puntos de quiebre), se pregunta. El código que regresa se pregunta siempre, aparte.
 - **Por el MCP, `update-page-settings` llega ya combinado.** Elements lo envuelve por fuera (`Settings_Merge`): junta lo pedido con lo
   guardado y quita los `null`. `publish_args()` comprueba y pregunta sólo por lo que cambia (lo quitado, como `null`) y guarda lo
   combinado. Quien mire ahí `settings` como «lo que pidieron» se equivoca. Sin HTML libre, lo que la petición no toca conserva sus
@@ -2389,16 +2395,23 @@ Lo que las revisiones dejaron anotado sin que perdiera datos, cerrado en una sol
   no existe o no sirve para ese papel, lo dicen y no buscan a nadie que se llame así.
 - **La dirección de un webhook es su clave**, con o sin `https://`, con usuario delante o en la ruta: en la tarjeta, sus avisos, la
   bitácora y lo que vuelve al modelo sólo sale el servidor, y no se copia para deshacer. También si va con su tipo (`$$type`, editor
-  nuevo), como pareja `{key, value}` o dentro de un JSON escrito como texto (`Widget_Schema::without_webhooks()`). Ahí se cambia valor por
-  valor, no buscando en el texto, y cada tapa lleva una huella corta para volver a su lugar. **Ante la duda se tapa el texto entero**: una
-  clave repetida, un JSON dentro de un `<script>` o que no se puede leer (una coma de más) y que nombra un webhook, también escrito con
-  escapes (`web\u0068ook`), y cualquier JSON guardado en un ajuste que se llama webhook. Vale igual en la tarjeta, en lo que se lee, en la
+  nuevo), como pareja `{key, value}` o dentro de un texto (`Widget_Schema::without_webhooks()` y `Digitalisimo_AI_Webhook_Text`).
+  **De un texto se cambia sólo cada dirección, y lo demás queda byte por byte**: un artículo que habla de webhooks no pierde nada, y en la
+  copia para deshacer cada dirección lleva una huella corta para volver a su lugar, escrita como estaba. Cuenta la que es el VALOR de un
+  webhook: `webhook: "…"`, `const WEBHOOK_URL = "…"`, `data-webhook="…"`, `{"type":"webhook","url":"…"}`, `<input name="webhook"
+  value="…">`, y todas las de un JSON guardado en un ajuste que se llama webhook; aunque el JSON esté roto, repita la clave o vaya con
+  escapes (`web\u0068ook`, `&quot;`). Un enlace cualquiera, no. Si esa misma dirección se repite en el texto, también se tapa ahí.
+  Vale igual en la tarjeta, en lo que se lee, en la
   respuesta por el MCP y en la conversación guardada (`Assistant_History::without_webhooks()`: lo que espera tu respuesta va entero,
   porque con eso se ejecuta, y se tapa en cuanto se contesta). La tarjeta sigue diciendo que el texto lleva código y a qué sitios llama.
   Como lo leído sale tapado, guardar de vuelta un texto con «••••» se niega (`brings_cover()`): borraría la clave.
 - **Al deshacer, cada clave vuelve sólo a donde estaba.** Si la que había ya no está en la página, ese dato queda vacío y la nota dice
-  cuál («leads › webhook»); nunca se rellena con la de otro. Si se tapó el texto entero, lo que no regresa es ese texto: la tarjeta lo dice
-  antes de cambiarlo o quitarlo («no se copia el texto de «HTML Code»…») y la nota, al deshacer.
+  cuál («leads › webhook»); nunca se rellena con la de otro. Si la dirección no se puede separar del texto (lleva letras de control, o PHP no
+  termina de buscar), se tapa el texto entero y no regresa: la tarjeta lo dice antes de cambiarlo o quitarlo, con casilla o segundo paso por el MCP.
+
+Límite conocido de los webhooks en un texto: no se reconoce la dirección suelta en un párrafo («nuestro webhook es https://…»), la que está
+guardada en una variable con otro nombre, la que se arma por partes (`"https://…" + clave`) ni la que va codificada dentro de otra
+dirección. Ahí sale completa en lo que se lee y en la copia para deshacer.
 
 Sin hacer, y por qué: que quien no tiene HTML libre ponga un enlace NUEVO con «&» (habría que dejar pasar un dato sin sanear); corregir
 el nombre de la fuente en el propio constructor, o que ponga comillas al de una pieza atómica (es de Elements, no de IA Tools): elegir ahí
