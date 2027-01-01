@@ -31,11 +31,18 @@ defined( 'ABSPATH' ) || exit;
  *   claves pedidas y las que cambiaron, porque `publish-document` lo promueve entero y desharía la actualización.
  *   kses: para quien no tiene `unfiltered_html`, el núcleo pasa kses por todos los ajustes dos veces (`Document::save()` y
  *   el `sanitize_callback` de la meta, `Elementor_Post_Meta::sanitize_page_settings()`); lo que la petición deja tal como
- *   estaba se guarda con sus mismos caracteres (ya estaba en ese documento; shield()). Vale para las dos combinaciones.
+ *   estaba se guarda con sus mismos caracteres (ya estaba en ese documento; shield()). Vale para las dos combinaciones, y sólo
+ *   para ese documento: otro que se guarde en medio pasa por el saneado de siempre.
  * - Cualquier otra herramienta del MCP (`elementor/…`, `digitalisimo-…`, también por el proxy del editor) que guarde un
  *   documento con `settings` (`manage-component` manda sólo `overridable_props`; al publicar, sólo el estado y el
  *   título, y el núcleo borraba los demás): `elementor/document/save/data` combina esos ajustes sobre los guardados del
  *   documento (o del autoguardado) que se guarda, sin borrar nada.
+ * - Las copias de metas entre una entrada y sus revisiones durante una herramienta (`DB::copy_elementor_meta()`: al crear el
+ *   autoguardado y al publicarlo): el núcleo entrega el valor sin proteger sus barras y WordPress se las quita
+ *   (`content:"\\201C"` quedaba `content:"201C"` con cualquier persona) y, sin `unfiltered_html`, kses lo escapaba otra vez.
+ *   El autoguardado recibe lo que dice la entrada tal cual; al publicar, la entrada recibe lo del autoguardado: entero si la
+ *   persona tiene HTML libre y, si no, lo que ya estaba publicado igual y lo demás saneado (copied()). Fuera de una
+ *   herramienta, el editor copia como siempre.
  * En las dos combinaciones, `overridable_props` y `variants` guardados no se vuelven a mandar si no vienen: son la
  * copia vieja de las metas propias de un componente, y el `after_save` del núcleo las reescribiría con ella.
  */
@@ -86,14 +93,20 @@ final class Settings_Merge {
 	/** @var array<string, true> Claves que trae la petición de `update-page-settings` en curso. */
 	private static $sent = array();
 
+	/** La herramienta que copia el autoguardado a la entrada. */
+	const PUBLISH = 'elementor/publish-document';
+
 	/** @var int Petición del proxy del editor en curso (`spl_object_id`), o 0. */
 	private static $proxy = 0;
 
-	/** @var array{0:array,1:array}|null Los ajustes guardados y los combinados del guardado en curso (shield()). */
+	/** @var bool ¿Esa petición es la de publicar? */
+	private static $proxy_publish = false;
+
+	/** @var array{0:int,1:array,2:array}|null El documento, sus ajustes guardados y los combinados del guardado en curso (shield()). */
 	private static $shield = null;
 
-	/** @var string[] Los ganchos que puso shield(). */
-	private static $shield_hooks = array();
+	/** @var array{0:string,1:mixed}|null La meta que se está escribiendo tal cual (write_raw()) y su valor. */
+	private static $raw = null;
 
 	/** @var int Documento de `update-page-settings` en curso: sus autoguardados no se borran. */
 	private static $keep = 0;
@@ -106,6 +119,9 @@ final class Settings_Merge {
 		self::$initialized = true;
 		add_filter( 'wp_register_ability_args', array( __CLASS__, 'wrap_ability' ), PHP_INT_MAX, 2 );
 		add_filter( 'elementor/document/save/data', array( __CLASS__, 'complete_settings' ), PHP_INT_MIN, 2 );
+		foreach ( array( 'update_post_metadata', 'add_post_metadata' ) as $hook ) {
+			add_filter( $hook, array( __CLASS__, 'before_meta' ), PHP_INT_MAX, 4 );
+		}
 		add_filter( 'rest_request_before_callbacks', array( __CLASS__, 'before_rest' ), 10, 3 );
 		add_filter( 'rest_request_after_callbacks', array( __CLASS__, 'after_rest' ), 10, 3 );
 	}
@@ -116,14 +132,16 @@ final class Settings_Merge {
 	 * pasar por `after_rest`, en un proceso que sigue vivo no queda abierto.
 	 */
 	public static function before_rest( $response, $handler = null, $request = null ) {
-		self::$proxy = self::is_proxy( $request ) ? spl_object_id( $request ) : 0;
+		self::$proxy         = self::is_proxy( $request ) ? spl_object_id( $request ) : 0;
+		self::$proxy_publish = self::$proxy && method_exists( $request, 'get_param' ) && false !== strpos( (string) $request->get_param( 'tool' ), 'publish-document' );
 		self::unshield();
 		return $response;
 	}
 
 	/** `rest_request_after_callbacks`: lo cierra. */
 	public static function after_rest( $response = null, $handler = null, $request = null ) {
-		self::$proxy = 0;
+		self::$proxy         = 0;
+		self::$proxy_publish = false;
 		self::unshield();
 		return $response;
 	}
@@ -515,6 +533,8 @@ final class Settings_Merge {
 		self::$keep        = 0;
 		self::$proxy       = 0;
 		self::unshield();
+		self::$proxy_publish = false;
+		self::$raw           = null;
 	}
 
 	/** Para las pruebas. */
@@ -608,59 +628,143 @@ final class Settings_Merge {
 
 	/**
 	 * Para quien no tiene `unfiltered_html`: mientras se guardan los ajustes de ese documento, lo que la petición deja tal como
-	 * estaba conserva sus caracteres (kses volvía `a > b` en `a &gt; b` en el CSS que escribió alguien con permiso). Va en el
-	 * saneado de la meta, después del del núcleo: devolverlo con otro `update_metadata()` lo volvía a pasar por él, y el CSS del
-	 * kit ya se había generado con lo dañado.
+	 * estaba conserva sus caracteres (kses volvía `a > b` en `a &gt; b` en el CSS que escribió alguien con permiso). Lo hace
+	 * before_meta() al escribir la meta de ESE documento: devolverlo con otro `update_metadata()` lo volvía a pasar por kses, y el
+	 * CSS del kit ya se había generado con lo dañado; en el saneado no se sabe de qué documento es.
 	 */
 	private static function shield( int $id, array $before, array $merged ): void {
 		self::unshield();
-		if ( array() === $before || current_user_can( 'unfiltered_html' ) || ! class_exists( 'Elementor\\Utils', false ) || ! method_exists( 'Elementor\\Utils', 'kses_post_deep' ) ) {
-			return;
+		if ( array() !== $before && self::restricted() ) {
+			self::$shield = array( $id, $before, $merged );
 		}
-		self::$shield = array( $before, $merged );
+	}
+
+	private static function unshield(): void {
+		self::$shield = null;
+	}
+
+	/** ¿A quien llama se le sanean los ajustes? */
+	private static function restricted(): bool {
+		return ! current_user_can( 'unfiltered_html' ) && class_exists( 'Elementor\\Utils', false ) && method_exists( 'Elementor\\Utils', 'kses_post_deep' );
+	}
+
+	/**
+	 * `update_post_metadata` / `add_post_metadata` (con el valor ya saneado): durante una herramienta del MCP, los ajustes que
+	 * protege shield() y las copias entre una entrada y sus revisiones se escriben como deben quedar; lo demás, como siempre.
+	 */
+	public static function before_meta( $check, $object_id = 0, $meta_key = '', $value = null ) {
+		if ( null !== $check || ( ! self::$stack && ! self::$proxy ) || null !== self::$raw || ! is_string( $meta_key ) || 0 !== strpos( $meta_key, '_elementor' ) || self::DATA_KEY === $meta_key ) {
+			return $check;
+		}
+		$id = (int) $object_id;
+		if ( self::$shield && self::$shield[0] === $id && self::META_KEY === $meta_key ) {
+			$final = is_array( $value ) ? self::raw_entries( self::$shield[1], self::$shield[2], $value ) : $value;
+		} else {
+			$final = self::copied( $id, $meta_key, $value );
+		}
+		if ( $final === $value ) {
+			return $check;
+		}
+		self::write_raw( $id, $meta_key, $final );
+		return true;
+	}
+
+	/** El diseño lo copia bien el núcleo (protege sus barras). */
+	const DATA_KEY = '_elementor_data';
+
+	/** Si eso es lo que queda de copiar la meta de la entrada a una revisión suya (o, al publicar, del autoguardado a la entrada), cómo debe quedar. */
+	private static function copied( int $id, string $key, $value ) {
+		$parent  = function_exists( 'wp_is_post_revision' ) ? (int) wp_is_post_revision( $id ) : 0;
+		$publish = ! $parent && ( self::$stack ? in_array( self::PUBLISH, self::$stack, true ) : self::$proxy_publish );
+		$auto    = $publish ? wp_get_post_autosave( $id, get_current_user_id() ) : false;
+		$from    = $parent ? $parent : ( $auto ? (int) $auto->ID : 0 );
+		$source  = $from ? get_metadata( 'post', $from, $key, true ) : null;
+		if ( null === $source || '' === $source || array() === $source || $source === $value ) {
+			return $value;
+		}
+		$clean = function ( $one ) use ( $key, $id ) { return sanitize_meta( $key, $one, 'post', (string) get_post_type( $id ) ); };
+		if ( $value !== $clean( wp_unslash( $source ) ) ) {
+			return $value; // No es esa copia.
+		}
+		if ( $parent ) {
+			return $source;
+		}
+		$now = $clean( $source );
+		return self::META_KEY === $key && is_array( $source ) && is_array( $now ) && self::restricted() ? self::raw_entries( self::stored( $id ), $source, $now, true, true ) : $now;
+	}
+
+	/** Escribe esa meta con esos caracteres exactos: ya pasó por su saneado, y WordPress la pasaría otra vez. */
+	private static function write_raw( int $id, string $key, $value ): void {
 		// WordPress usa el del tipo de contenido si lo hay, y si no, el general.
-		$hook = 'sanitize_post_meta_' . self::META_KEY;
+		$hook = 'sanitize_post_meta_' . $key;
 		$type = (string) get_post_type( $id );
 		if ( '' !== $type && has_filter( $hook . '_for_' . $type ) ) {
 			$hook .= '_for_' . $type;
 		}
-		self::$shield_hooks = array( $hook );
-		add_filter( $hook, array( __CLASS__, 'keep_raw' ), PHP_INT_MAX );
-	}
-
-	private static function unshield(): void {
-		foreach ( self::$shield_hooks as $hook ) {
-			remove_filter( $hook, array( __CLASS__, 'keep_raw' ), PHP_INT_MAX );
+		self::$raw = array( $key, $value );
+		$once      = static function () use ( $value, $hook, &$once ) {
+			remove_filter( $hook, $once, PHP_INT_MAX ); // Una vez: lo que otro guarde en medio se sanea como siempre.
+			return $value;
+		};
+		add_filter( $hook, $once, PHP_INT_MAX );
+		try {
+			// Sin fila, `update_metadata()` llama a `add_metadata()` y sanea dos veces.
+			if ( metadata_exists( 'post', $id, $key ) ) {
+				update_metadata( 'post', $id, $key, wp_slash( $value ) );
+			} else {
+				add_metadata( 'post', $id, $key, wp_slash( $value ), true );
+			}
+		} finally {
+			remove_filter( $hook, $once, PHP_INT_MAX );
+			self::$raw = null;
 		}
-		self::$shield       = null;
-		self::$shield_hooks = array();
 	}
 
-	/** El último saneado de la meta mientras dura shield(): cada clave que no cambia vuelve a como estaba guardada. */
-	public static function keep_raw( $value ) {
-		return self::$shield && is_array( $value ) ? self::raw_entries( self::$shield[0], self::$shield[1], $value ) : $value;
-	}
-
-	/** De cada entrada de `$now`: la de `$was` si en `$want` es la misma y sólo la cambió kses; un nivel adentro en los globales y, por `_id`, en las listas del kit. */
-	private static function raw_entries( array $was, array $want, array $now, bool $top = true ): array {
+	/** De cada entrada de `$now`: la de `$was` si en `$want` es la misma y sólo la cambió kses; un nivel adentro en los globales y, por `_id`, en las listas del kit.
+	 * Con `$copied`, `$want` es una copia que pudo pasar ya por kses: lo que sea igual a lo de `$was` saneado tampoco cambió. */
+	private static function raw_entries( array $was, array $want, array $now, bool $top = true, bool $copied = false ): array {
 		foreach ( $was as $key => $old ) {
 			if ( ! array_key_exists( $key, $want ) || ! array_key_exists( $key, $now ) || $now[ $key ] === $old ) {
 				continue;
 			}
-			if ( $want[ $key ] === $old ) {
+			if ( $want[ $key ] === $old || ( $copied && self::is_washed( $old, $want[ $key ] ) ) ) {
 				$clean = \Elementor\Utils::kses_post_deep( $old );
-				if ( $now[ $key ] === $clean || \Elementor\Utils::kses_post_deep( $clean ) === $now[ $key ] ) {
+				if ( $want[ $key ] !== $old || $now[ $key ] === $clean || \Elementor\Utils::kses_post_deep( $clean ) === $now[ $key ] ) {
 					$now[ $key ] = $old;
 				}
 			} elseif ( $top && is_array( $old ) && is_array( $want[ $key ] ) && is_array( $now[ $key ] ) ) {
 				if ( self::GLOBALS === (string) $key ) {
-					$now[ $key ] = self::raw_entries( $old, $want[ $key ], $now[ $key ], false );
+					$now[ $key ] = self::raw_entries( $old, $want[ $key ], $now[ $key ], false, $copied );
 				} elseif ( in_array( (string) $key, self::LISTS, true ) && self::rows_with_id( $old ) && self::rows_with_id( $want[ $key ] ) && self::rows_with_id( $now[ $key ] ) ) {
-					$now[ $key ] = array_values( self::raw_entries( array_column( $old, null, '_id' ), array_column( $want[ $key ], null, '_id' ), array_column( $now[ $key ], null, '_id' ), false ) );
+					$now[ $key ] = array_values( self::raw_entries( self::by_id( $old ), self::by_id( $want[ $key ] ), self::by_id( $now[ $key ] ), false, $copied ) );
 				}
 			}
 		}
 		return $now;
+	}
+
+	/** ¿Eso es lo mismo, pero pasado por kses (y quizá sin sus barras)? */
+	private static function is_washed( $old, $copy ): bool {
+		foreach ( array( $old, wp_unslash( $old ) ) as $one ) {
+			$clean = \Elementor\Utils::kses_post_deep( $one );
+			if ( $clean !== $one && ( $copy === $clean || $copy === \Elementor\Utils::kses_post_deep( $clean ) ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Las filas de una lista por su `_id` y, si se repite, la cuenta: ninguna se pierde. */
+	private static function by_id( array $rows ): array {
+		$out  = array();
+		$seen = array();
+		foreach ( $rows as $row ) {
+			$id          = (string) $row['_id'];
+			$seen[ $id ] = ( $seen[ $id ] ?? 0 ) + 1;
+
+			$out[ $id . '#' . $seen[ $id ] ] = $row;
+		}
+		return $out;
 	}
 
 	/**

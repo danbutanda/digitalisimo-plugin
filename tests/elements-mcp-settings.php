@@ -302,15 +302,46 @@ namespace {
 		return $single ? $value : ( '' === $value ? array() : array( $value ) );
 	}
 	function get_post_type( $id ) {
-		return array( KIT => 'elementor_library', PAGE => 'page', COMP => 'elementor_component' )[ $id ] ?? 'revision';
+		return array( KIT => 'elementor_library', PAGE => 'page', 40 => 'page', COMP => 'elementor_component' )[ $id ] ?? 'revision';
 	}
 	/** `sanitize_meta()`: el saneado del tipo de contenido y, si no lo hay, el general. */
-	function update_metadata( $type, $id, $key, $value ) {
+	function sanitize_meta( $key, $value, $type, $subtype = '' ) {
 		$hook = 'sanitize_post_meta_' . $key;
-		$for  = $hook . '_for_' . get_post_type( $id );
-
-		$GLOBALS['ms']['meta'][ $id ][ $key ] = apply_filters( has_filter( $for ) ? $for : $hook, wp_unslash( $value ), $key, 'post', get_post_type( $id ) );
+		$for  = $hook . '_for_' . $subtype;
+		return apply_filters( has_filter( $for ) ? $for : $hook, $value, $key, $type, $subtype );
+	}
+	function metadata_exists( $type, $id, $key ) {
+		return isset( $GLOBALS['ms']['meta'][ $id ][ $key ] );
+	}
+	/** Como WordPress: quita las barras, sanea y pregunta; sin fila, `add_metadata()` lo hace otra vez con lo recibido. */
+	function update_metadata( $type, $id, $key, $value ) {
+		$clean = sanitize_meta( $key, wp_unslash( $value ), $type, get_post_type( $id ) );
+		$check = apply_filters( 'update_post_metadata', null, $id, $key, $clean, '' );
+		if ( null !== $check ) {
+			return (bool) $check;
+		}
+		if ( ! metadata_exists( $type, $id, $key ) ) {
+			return add_metadata( $type, $id, $key, $value );
+		}
+		$GLOBALS['ms']['meta'][ $id ][ $key ] = $clean;
 		return true;
+	}
+	function add_metadata( $type, $id, $key, $value, $unique = false ) {
+		$clean = sanitize_meta( $key, wp_unslash( $value ), $type, get_post_type( $id ) );
+		$check = apply_filters( 'add_post_metadata', null, $id, $key, $clean, $unique );
+		if ( null !== $check ) {
+			return $check;
+		}
+		$GLOBALS['ms']['meta'][ $id ][ $key ] = $clean;
+		return 1;
+	}
+	function wp_is_post_revision( $id ) {
+		foreach ( $GLOBALS['ms']['autosaves'] ?? array() as $parent => $list ) {
+			if ( in_array( (int) $id, $list, true ) ) {
+				return $parent;
+			}
+		}
+		return false;
 	}
 	function delete_metadata( $type, $id, $key ) {
 		unset( $GLOBALS['ms']['meta'][ $id ][ $key ] );
@@ -754,6 +785,88 @@ namespace {
 	);
 	ms_run( 'elementor/publish-document', array( 'settings' => array( 'post_status' => 'publish', 'nuevo' => 'x > y' ) ) );
 	check( array( 'custom_css' => '.a > .b{}', 'nuevo' => 'x &gt; y' ) === ms_meta( COMP ) && ! has_filter( 'sanitize_post_meta__elementor_page_settings' ), 'K6: publicar sin unfiltered_html conserva el CSS guardado' );
+	// S7 (falla con ebf46820): con un _id repetido, ninguna fila se pierde ni se cruza.
+	ms_reset();
+	$GLOBALS['ms']['unfiltered'] = false;
+	$twins = array( array( '_id' => 'u1', 'title' => 'uno > 1', 'color' => '#111111' ), array( '_id' => 'u1', 'title' => 'otro > 2', 'color' => '#222222' ), array( '_id' => 'u3', 'title' => 'tres', 'color' => '#333333' ) );
+	$GLOBALS['ms']['meta'][ KIT ]['_elementor_page_settings']['custom_colors'] = $twins;
+	ms_run( 'elementor/update-page-settings', array( 'post_id' => KIT, 'settings' => array( 'custom_colors' => array( array( '_id' => 'u3', 'title' => 'x > y' ) ) ) ) );
+	$twins[2]['title'] = 'x &gt; y';
+	check( $twins === ( ms_meta( KIT )['custom_colors'] ?? null ), 'S7: con un _id repetido quedan las tres filas, y sólo lo enviado pasa por kses: ' . json_encode( ms_meta( KIT )['custom_colors'] ?? null ) );
+
+	// S8 (falla con ebf46820): la protección es del documento que se guarda; otro que se guarde en medio se sanea como siempre.
+	ms_reset();
+	$GLOBALS['ms']['unfiltered'] = false;
+	$GLOBALS['ms']['meta'][ 40 ]['_elementor_page_settings'] = array( 'x' => '1' );
+	$other = static function ( $check, $id, $key ) use ( $was, &$other ) {
+		if ( PAGE === $id ) {
+			remove_filter( 'update_post_metadata', $other, 5 );
+			update_metadata( 'post', 40, $key, wp_slash( array( 'custom_css' => str_replace( '>', '&gt;', $was ), 'z' => '.p > .q' ) ) );
+		}
+		return $check;
+	};
+	add_filter( 'update_post_metadata', $other, 5, 3 );
+	$twice = static function ( $value ) use ( $was, &$twice ) {
+		remove_filter( 'sanitize_post_meta__elementor_page_settings_for_page', $twice, 5 );
+		update_metadata( 'post', 40, '_elementor_page_settings', wp_slash( array( 'custom_css' => str_replace( '>', '&gt;', $was ), 'z' => '.p > .q' ) ) );
+		return $value;
+	};
+	add_filter( 'sanitize_post_meta__elementor_page_settings_for_page', $twice, 5 );
+	ms_run( 'elementor/update-page-settings', array( 'post_id' => PAGE, 'settings' => array( 'hide_title' => 'yes' ) ) );
+	check( $was === ms_meta( PAGE )['custom_css'] && array( 'custom_css' => str_replace( '>', '&gt;', $was ), 'z' => '.p &gt; .q' ) === ms_meta( 40 ), 'S8: otra página guardada en medio no recibe el CSS sin sanear de éste: ' . json_encode( ms_meta( 40 ) ) );
+
+	// S9 (falla con ebf46820): crear el autoguardado y publicarlo copia las metas sin proteger sus barras (DB::copy_elementor_meta()).
+	$copy = static function ( $from, $to ) {
+		foreach ( $GLOBALS['ms']['meta'][ $from ] as $key => $value ) {
+			update_metadata( 'post', $to, $key, '_elementor_data' === $key ? wp_slash( $value ) : $value );
+		}
+	};
+	wp_register_ability( 'elementor/manage-elements', array( 'execute_callback' => static function ( $in ) use ( $copy ) { $GLOBALS['ms']['autosaves'][ PAGE ][7] = 21; $copy( PAGE, 21 ); if ( ! empty( $in['settings'] ) ) update_metadata( 'post', 21, '_elementor_page_settings', wp_slash( array_merge( ms_meta( 21 ), \Elementor\Utils::kses_post_deep( $in['settings'] ) ) ) ); return array( 'success' => true ); } ) );
+	wp_register_ability( 'elementor/publish-document', array( 'execute_callback' => static function () use ( $copy ) { $copy( 21, PAGE ); return array( 'success' => true ); } ) );
+	$css9  = 'selector > p::before{content:"\\201C"} a{background:url("https://x.test/?a=1&b=2")}';
+	$meta9 = array( '_elementor_data' => '[{"a":"\\u00f1 \\"x\\""}]', '_elementor_page_settings' => array( 'custom_css' => $css9, 'otro' => 'x > y', 'n' => 5 ), '_elementor_popup_display_settings' => array( 'sel' => '.a\\:b > i' ) );
+	foreach ( array( 'con HTML libre' => true, 'sin HTML libre' => false ) as $who => $free ) {
+		ms_reset();
+		$GLOBALS['ms']['unfiltered']   = $free;
+		$GLOBALS['ms']['meta'][ PAGE ] = $meta9;
+		ms_run( 'elementor/manage-elements', array() );
+		check( $meta9 === $GLOBALS['ms']['meta'][21], "S9: $who, el autoguardado nuevo es idéntico: " . json_encode( $GLOBALS['ms']['meta'][21] ) );
+		ms_run( 'elementor/publish-document', array() );
+		check( $meta9 === $GLOBALS['ms']['meta'][ PAGE ], "S9: $who, al publicar queda idéntico: " . json_encode( $GLOBALS['ms']['meta'][ PAGE ] ) );
+		// Lo que esa persona sí cambió: entero si puede, saneado si no; y lo demás igual.
+		ms_run( 'elementor/manage-elements', array( 'settings' => array( 'nuevo' => 'p > q' ) ) );
+		$GLOBALS['ms']['meta'][21]['_elementor_page_settings']['otro'] = '<script>a()</script>b > c \\3A';
+		ms_run( 'elementor/publish-document', array() );
+		$got9 = ms_meta( PAGE );
+		check( $css9 === $got9['custom_css'] && 5 === $got9['n'], "S9: $who, el CSS que no cambió sigue idéntico: " . json_encode( $got9 ) );
+		check( ( $free ? '<script>a()</script>b > c \\3A' : \Elementor\Utils::kses_post_deep( '<script>a()</script>b > c \\3A' ) ) === $got9['otro'], "S9: $who, lo nuevo: " . json_encode( $got9 ) );
+		check( ! $free || 'p > q' === $got9['nuevo'] || false !== strpos( $got9['nuevo'], '&gt;' ), "S9: $who, y la clave nueva llega" );
+	}
+	// Un autoguardado de antes, ya con el CSS escapado (con sus barras o sin ellas): lo publicado no cambia.
+	foreach ( array( $css9, wp_unslash( $css9 ) ) as $i => $old9 ) {
+		ms_reset();
+		$GLOBALS['ms']['unfiltered']             = false;
+		$GLOBALS['ms']['meta'][ PAGE ]           = $meta9;
+		$GLOBALS['ms']['autosaves'][ PAGE ][7] = 21;
+		$GLOBALS['ms']['meta'][21]               = array( '_elementor_page_settings' => array( 'custom_css' => \Elementor\Utils::kses_post_deep( $old9 ) ) + $meta9['_elementor_page_settings'] );
+		ms_run( 'elementor/publish-document', array() );
+		check( $css9 === ms_meta( PAGE )['custom_css'], "S9: un autoguardado de antes ($i) no daña el CSS publicado: " . json_encode( ms_meta( PAGE ) ) );
+	}
+	// Código nuevo en el autoguardado, o el que había antes en la página y ya no está: saneado.
+	ms_reset();
+	$GLOBALS['ms']['unfiltered']             = false;
+	$GLOBALS['ms']['meta'][ PAGE ]           = array( '_elementor_page_settings' => array( 'custom_css' => '.a{}', 'nota' => '<script>viejo()</script>' ) );
+	$GLOBALS['ms']['autosaves'][ PAGE ][7] = 21;
+	$GLOBALS['ms']['meta'][21]               = array( '_elementor_page_settings' => array( 'custom_css' => '<script>viejo()</script>.a > .b{}', 'nota' => '<script>otro()</script>', 'mas' => '<script>viejo()</script>' ) );
+	ms_run( 'elementor/publish-document', array() );
+	check( false === strpos( json_encode( ms_meta( PAGE ) ), '<script>' ), 'S9: sin HTML libre, ningún código nuevo se publica: ' . json_encode( ms_meta( PAGE ) ) );
+	// El editor normal copia como siempre.
+	ms_reset();
+	$GLOBALS['ms']['meta'][ PAGE ]           = $meta9;
+	$GLOBALS['ms']['autosaves'][ PAGE ][7] = 21;
+	$copy( PAGE, 21 );
+	check( wp_unslash( $meta9['_elementor_page_settings'] ) === ms_meta( 21 ), 'S9: fuera de una herramienta no se cambia cómo copia el núcleo' );
+	check( ! array_filter( array_keys( array_filter( $GLOBALS['ms_hooks'], 'array_filter' ) ), static function ( $hook ) { return 'sanitize_post_meta__elementor_page_settings' === $hook; } ), 'S9: y no quedan ganchos del saneado' );
 	$GLOBALS['ms_hooks'] = array_diff_key( $GLOBALS['ms_hooks'], array_flip( array( 'sanitize_post_meta__elementor_page_settings_for_page', 'sanitize_post_meta__elementor_page_settings_for_elementor_library', 'sanitize_post_meta__elementor_page_settings_for_elementor_component' ) ) );
 
 	// E2: settings vacío no vuelve a guardar nada.
