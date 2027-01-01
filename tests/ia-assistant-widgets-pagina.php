@@ -48,7 +48,8 @@
  *   en un JSON escrito como texto: cada una a su lugar. Fallan con a897257a: W44 un texto del que no se lee bien la dirección
  *   tampoco la deja ver; W45 al leer, al proponer y al confirmar tampoco se muestra, y lo tapado no se guarda; W46 al deshacer, la que ya
  *   no está queda vacía y se dice cuál, nunca con otra. Fallan con ebf46820: W47 de un texto que habla de webhooks sólo se cambia la
- *   dirección (en la copia y al leerlo); W46 lo que no se pueda separar pide dos pasos por el MCP.
+ *   dirección (en la copia y al leerlo); W46 lo que no se pueda separar pide dos pasos por el MCP. Con 1a6bfea3: W46 con la clave
+ *   repetida, dice que quedó vacía; W48 miles de grupos sin cerrar tardaban minuto y medio.
  * Falla con el código de main 3ea26843 (IA Tools 1.0.113): la herramienta no existe. Uso: php tests/ia-assistant-widgets-pagina.php
  */
 $tool = 'page-widgets';
@@ -1530,6 +1531,12 @@ foreach ( array(
 	foreach ( $case[3] as $name ) check( false !== strpos( $said, $name ) && false !== strpos( $said, 'queda vacío' ), "W46: $what: dice que «{$name}» quedó vacío: " . $said );
 	check( $case[3] ? false === strpos( $said, 'queda lo que tiene ahora' ) : false === strpos( $said, '"avisos"' ) && false === strpos( $said, 'webhook' ), "W46: $what: y nada que no sea: " . $said );
 }
+// Con la clave repetida: al leer el JSON sólo queda la última, y decía «queda lo que tiene ahora» de una que quedó vacía (falla con 1a6bfea3).
+$p46 = w_page( 'Clave repetida', array( $C( 'cd00001', array( $W( 'hd00001', 'html', array( 'html' => '{"webhook":"' . $u1 . '","webhook":"","t":"a"}' ) ) ) ) ), 'draft' );
+t_yes( t_ask( $NAME, array( 'action' => 'configure', 'post_id' => $p46, 'element_id' => 'hd00001', 'settings' => array( 'html' => '{"webhook":"","t":"b"}' ) ), 'cámbiala' ) );
+t_yes( t_ask( $NAME, array( 'action' => 'undo' ), 'deshazlo' ) );
+$said = t_json( t_sent() );
+check( '{"webhook":"","webhook":"","t":"a"}' === w_find( w_tree( $p46 ), 'hd00001' )['settings']['html'] && false !== strpos( $said, '«webhook»' ) && false !== strpos( $said, 'queda vacío' ) && false === strpos( $said, 'queda lo que tiene ahora' ), 'W46: con la clave repetida, dice que quedó vacía: ' . $said );
 // Si no se pudo separar y se tapó el texto entero, lo que no regresa es el texto, no sólo una clave: se dice antes y después, y se
 // pregunta antes, también por el MCP (con ebf46820 el MCP lo hacía en un paso).
 $stuck = '{"webhook":"' . $sec . '\\u001Fx","t":"x"}';
@@ -1588,6 +1595,24 @@ foreach ( array( 'sin escapes' => $sec, 'con sus diagonales escapadas' => str_re
 	check( $set === $back->invoke( null, $copy, $set ), "W47: $what, $way: si sigue ahí, vuelve byte por byte: " . json_encode( $back->invoke( null, $copy, $set ), $flat ) );
 	check( $none === $back->invoke( null, $copy, array( 'html' => 'otra cosa' ) ), "W47: $what, $way: y si no, sólo falta la dirección: " . json_encode( $back->invoke( null, $copy, array( 'html' => 'otra cosa' ) ), $flat ) );
 }
+/* ---------------- W48: un texto hecho de miles de grupos sin cerrar tampoco tarda ni deja ver nada ---------------- */
+foreach ( array(
+	'grupos sin cerrar'   => str_repeat( '{"webhook":', 20000 ) . '"%s"',
+	'con ella en medio'   => str_repeat( '{"webhook":', 10000 ) . '{"url":"%s"},' . str_repeat( '{"webhook":', 10000 ),
+	'parejas sin abrir'   => str_repeat( '"key":"webhook",', 20000 ) . '{"webhook":"%s"}',
+	'etiqueta sin cerrar' => '<input' . str_repeat( ' name="webhook"', 20000 ) . ' value="%s"',
+) as $what => $text ) {
+	$from  = microtime( true );
+	$seen  = $S::seen( 'html', str_replace( '%s', $sec, $text ) );
+	$names = array();
+	$copy  = $hide->invokeArgs( null, array( array( 'html' => str_replace( '%s', $sec, $text ) ), array(), &$names ) );
+	$took  = microtime( true ) - $from;
+	check( $took < 8, "W48: $what: tardó " . round( $took, 1 ) . ' s' );
+	check( false === strpos( $seen . $copy['html'], substr( $sec, 20 ) ) && $names, "W48: $what: ni al leer ni en la copia sale la dirección" );
+}
+$many = '[' . implode( ',', array_fill( 0, 2000, '{"type":"webhook","url":"' . $sec . '","webhook":{"a":"b"}}' ) ) . ']';
+check( 2000 === substr_count( $S::seen( 'html', $many ), '"type":"webhook"' ), 'W48: unos datos grandes, pero bien escritos, no se tapan enteros' );
+
 // Quitar y deshacer por el MCP, en un paso cada uno.
 foreach ( $plain as $what => $text ) {
 	$p47 = w_page( 'Artículo', array( $C( 'ca00001', array( $W( 'ha00001', 'html', array( 'html' => $text ) ), $W( 'ta00001', 'heading', array( 'title' => 'Hola' ) ) ) ) ), 'draft' );

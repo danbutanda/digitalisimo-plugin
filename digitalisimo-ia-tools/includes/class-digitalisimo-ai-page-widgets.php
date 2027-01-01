@@ -2968,14 +2968,16 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		$out  = array();
 		$gone = function ( $one ) use ( $tags ) {
 			preg_match_all( self::MARKED, $one, $m );
-			return (bool) array_diff( $m[1], $tags );
+			return count( array_diff( $m[1], $tags ) );
 		};
-		$walk = function ( $value, array $path ) use ( &$walk, &$out, $gone ) {
+		$seen = 0;
+		$walk = function ( $value, array $path ) use ( &$walk, &$out, &$seen, $gone ) {
 			foreach ( $value as $key => $one ) {
 				$here = is_string( $key ) ? array_merge( $path, array( $key ) ) : $path;
 				if ( is_array( $one ) ) {
 					$walk( $one, $here );
 				} elseif ( is_string( $one ) && $gone( $one ) ) {
+					$seen += $gone( $one );
 					$out[] = '«' . self::clip( $here ? implode( ' › ', $here ) : 'webhook', 60 ) . '»';
 				}
 			}
@@ -2983,7 +2985,8 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 		$data = json_decode( $text, true );
 		if ( is_array( $data ) ) {
 			$walk( $data, array() );
-		} elseif ( $gone( $text ) ) {
+		}
+		if ( $gone( $text ) > $seen ) { // Lo que no es un JSON, o lleva una clave repetida: al leerlo sólo queda la última.
 			$out[] = '«webhook»';
 		}
 		return array_values( array_unique( $out ) );

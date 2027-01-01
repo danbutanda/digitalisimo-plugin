@@ -17,6 +17,11 @@ final class Digitalisimo_AI_Webhook_Text {
 	const FULL   = '(?:https?:[\/\\\\]*|[a-z][a-z0-9+.-]*:[\/\\\\]{2}|[\/\\\\]{2})[^\s\/\\\\]|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?::\d+)?[\/?#][^\s]';
 	/** Hasta dónde se busca la otra mitad de una pareja, o el final de una lista. */
 	const REACH  = 20000;
+	/** Cuántas letras se recorren en total buscando grupos: más, sólo un texto hecho de miles sin cerrar, y ése se tapa entero. */
+	const MOST   = 3000000;
+
+	/** @var int Las que quedan en este texto. */
+	private static $left = 0;
 
 	/** ¿Puede decir «webhook» en alguna parte? */
 	public static function mentions( $text ) {
@@ -45,6 +50,7 @@ final class Digitalisimo_AI_Webhook_Text {
 	 */
 	public static function swap( $text, callable $with, $key = '', array $known = array() ) {
 		list( $plain, $maps ) = self::read( $text );
+		self::$left = self::MOST;
 		$spans = self::spans( $plain, false !== stripos( (string) $key, 'webhook' ) && self::is_data( $plain ) );
 		if ( null === $spans || ! self::known( $plain, $known, $spans ) ) {
 			return null;
@@ -203,6 +209,9 @@ final class Digitalisimo_AI_Webhook_Text {
 			$open += $from - strlen( $head );
 			$close = strpos( $text, '>', $to );
 			$close = false === $close ? strlen( $text ) : $close;
+			if ( ! self::spend( $close - $open ) ) {
+				return null;
+			}
 			$out   = array();
 			if ( false === preg_match_all( '/(?<=\s)(?:value|content|action|data-[\w-]+)\s*=\s*(?:(["\'])(.*?)\1|([^\s"\'>]+))/is', substr( $text, $open, $close - $open ), $all, PREG_OFFSET_CAPTURE | PREG_SET_ORDER ) ) {
 				return null;
@@ -222,24 +231,36 @@ final class Digitalisimo_AI_Webhook_Text {
 		for ( $i = strlen( $head ) - 1, $deep = 0; $i >= 0; $i-- ) {
 			$deep += '}' === $head[ $i ] || ']' === $head[ $i ] ? 1 : ( '{' === $head[ $i ] || '[' === $head[ $i ] ? -1 : 0 );
 			if ( $deep < 0 ) {
-				return self::inside( $text, $from - strlen( $head ) + $i );
+				break;
 			}
 		}
-		return array();
+		if ( ! self::spend( strlen( $head ) - $i ) ) {
+			return null;
+		}
+		return $i >= 0 ? self::inside( $text, $from - strlen( $head ) + $i ) : array();
 	}
 
 	/** Las direcciones entre comillas de un grupo de datos, desde donde abre hasta donde cierra. */
 	private static function inside( $text, $open ) {
 		$end  = min( strlen( $text ), $open + self::REACH );
-		$stop = stripos( $text, '</script', $open );
-		$end  = false === $stop ? $end : min( $end, $stop );
+		$stop = stripos( substr( $text, $open, $end - $open ), '</script' );
+		$end  = false === $stop ? $end : $open + $stop;
 		for ( $i = $open, $deep = 0; $i < $end; $i++ ) {
 			$deep += '{' === $text[ $i ] || '[' === $text[ $i ] ? 1 : ( '}' === $text[ $i ] || ']' === $text[ $i ] ? -1 : 0 );
 			if ( 0 === $deep ) {
 				$end = $i;
 			}
 		}
+		if ( ! self::spend( $end - $open ) ) {
+			return null;
+		}
 		return self::quoted( $text, $open, $end );
+	}
+
+	/** ¿Alcanza para recorrer otras tantas? Si no, no se sabe si quedó alguna: null hasta arriba, y el texto se tapa entero. */
+	private static function spend( $size ) {
+		self::$left -= $size;
+		return self::$left >= 0;
 	}
 
 	private static function quoted( $text, $from, $end ) {
