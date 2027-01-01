@@ -2858,23 +2858,37 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 					}
 				}
 			} elseif ( Digitalisimo_AI_Widget_Schema::live_secret( (string) $key, $value, $control ) ) {
-				$label            = $control ? trim( wp_strip_all_tags( (string) ( $control['label'] ?? '' ) ) ) : '';
-				$names[]          = '«' . self::clip( '' !== $label ? $label : str_replace( '_', ' ', (string) $key ), 40 ) . '»';
+				$names[]          = self::quoted_label( (string) $key, $control );
 				$settings[ $key ] = self::GONE;
 			}
 			if ( is_array( $settings[ $key ] ) || ( is_string( $settings[ $key ] ) && self::GONE !== $settings[ $key ] ) ) {
 				// La de un webhook que va con su tipo (el editor nuevo), como pareja {key, value} o dentro de un texto con datos o con código.
-				$settings[ $key ] = Digitalisimo_AI_Widget_Schema::without_webhooks( $settings[ $key ], function ( $url, $host, $inside = false ) use ( &$names ) {
+				$text             = is_string( $settings[ $key ] ) ? self::WHOLE . self::quoted_label( (string) $key, $control ) : '«webhook»';
+				$settings[ $key ] = Digitalisimo_AI_Widget_Schema::without_webhooks( $settings[ $key ], function ( $url, $host, $inside = false ) use ( &$names, $text ) {
 					if ( 0 === strpos( $url, self::GONE ) ) {
 						return $url;
 					}
-					$names[] = '«webhook»';
+					$names[] = '…' === $host && ! $inside ? $text : '«webhook»';
 					return self::GONE . ( $inside ? self::tag_of( $url ) : '' );
 				}, (string) $key );
 			}
 		}
 		$names = array_values( array_filter( $names ) );
 		return $settings;
+	}
+
+	/** Un texto que no se copia entero, por llevar la dirección de un webhook donde no se lee con seguridad: así va en `hidden`. */
+	const WHOLE = 'el texto de ';
+
+	private static function quoted_label( $key, $control ) {
+		$label = $control ? trim( wp_strip_all_tags( (string) ( $control['label'] ?? '' ) ) ) : '';
+		return '«' . self::clip( '' !== $label ? $label : str_replace( '_', ' ', $key ), 40 ) . '»';
+	}
+
+	/** Lo que no se copió: los nombres de las claves, y los de los textos enteros. @return array{0:string[],1:string[]} */
+	private static function keys_and_texts( array $names ) {
+		$texts = array_values( array_filter( $names, function ( $name ) { return 0 === strpos( (string) $name, self::WHOLE ); } ) );
+		return array( array_values( array_diff( $names, $texts ) ), $texts );
 	}
 
 	/** De una pieza, las claves que deshacer no podría regresar: al quitarla, todas; al configurarla, las que se cambian. */
@@ -3467,11 +3481,13 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			$before      = self::with_secrets( $entry['before'], $here['node'] );
 			$after  = self::put_node( $tree, $element, $before );
 			$touch  = array_merge( self::ids_of( $here['node'] ), self::ids_of( $before ) );
-			$other  = self::$blank ? array_diff( (array) ( $entry['hidden'] ?? array() ), array( '«webhook»' ) ) : (array) ( $entry['hidden'] ?? array() );
+			list( $other, $texts ) = self::keys_and_texts( (array) ( $entry['hidden'] ?? array() ) );
+			$other = self::$blank ? array_diff( $other, array( '«webhook»' ) ) : $other;
 			if ( self::hash( $before ) !== (string) ( $entry['node_was'] ?? '' ) ) {
 				$secret = implode( ' ', array_filter( array(
 					self::$blank ? 'La dirección que tenía antes ' . self::join( array_unique( self::$blank ) ) . ' no se guardó para deshacer y ya no está en la página: ese dato queda vacío y hay que volver a escribirlo.' : '',
 					$other ? 'Lo que tenía antes en ' . self::join( $other ) . ' (la clave de un servicio) no se guardó para deshacer: queda lo que tiene ahora.' : '',
+					$texts ? 'No se guardó para deshacer ' . self::join( $texts ) . ', porque llevaba la dirección secreta de un webhook: queda el que tiene ahora.' : '',
 				) ) );
 			}
 		} else {
@@ -3487,7 +3503,11 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 				$back   = self::with_secrets( $entry['removed'], array() );
 				$after  = self::insert( $tree, $parent, (int) ( $from['index'] ?? 0 ), $back );
 				$touch  = self::ids_of( $back );
-				$secret = ! empty( $entry['hidden'] ) ? 'La pieza vuelve sin ' . self::join( (array) $entry['hidden'] ) . ' (la clave de un servicio), que no se guardó para deshacer: hay que volver a escribirla.' : '';
+				list( $keys, $texts ) = self::keys_and_texts( (array) ( $entry['hidden'] ?? array() ) );
+				$secret = implode( ' ', array_filter( array(
+					$keys ? 'La pieza vuelve sin ' . self::join( $keys ) . ' (la clave de un servicio), que no se guardó para deshacer: hay que volver a escribirla.' : '',
+					$texts ? 'La pieza vuelve sin ' . self::join( $texts ) . ': llevaba la dirección secreta de un webhook y no se guardó para deshacer. Hay que volver a escribirlo.' : '',
+				) ) );
 			} else {
 				// move: la pieza (o su envoltura) sigue donde la dejó el cambio.
 				$piece = self::locate( $tree, (string) ( $entry['piece'] ?? '' ) );
@@ -3608,7 +3628,7 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 			$same = self::hash( $saved ) === $was;
 			$piece = $fresh['kept_secrets'] ? self::locate( $fresh['after'], (string) ( $entry['removed']['id'] ?? ( $entry['element'] ?? '' ) ) ) : null;
 			$whole = ! $piece || self::hash( $piece['node'] ) === (string) ( $entry['node_was'] ?? '' );
-			$out   = array( 'ok' => true, 'donde' => (string) $entry['where'], 'nota' => $same ? 'La página quedó como estaba antes de ese cambio.' : ( $whole ? 'Esa pieza quedó como estaba antes de ese cambio.' : 'Esa pieza volvió, pero sin la clave que dice el aviso: lo demás quedó como estaba antes de ese cambio.' ) );
+			$out   = array( 'ok' => true, 'donde' => (string) $entry['where'], 'nota' => $same ? 'La página quedó como estaba antes de ese cambio.' : ( $whole ? 'Esa pieza quedó como estaba antes de ese cambio.' : 'Esa pieza volvió, pero sin ' . ( self::keys_and_texts( (array) ( $entry['hidden'] ?? array() ) )[1] ? 'lo' : 'la clave' ) . ' que dice el aviso: lo demás quedó como estaba antes de ese cambio.' ) );
 			if ( self::hash( $saved ) !== self::hash( $fresh['after'] ) ) {
 				$warn[] = 'Al guardar, el constructor dejó algo distinto de como estaba: revísalo en la vista previa.';
 			} elseif ( ! $same && '' !== $was && (string) ( $entry['tree_now'] ?? '' ) !== $fresh['tree_hash'] ) {
@@ -3780,7 +3800,15 @@ final class Digitalisimo_AI_Page_Widgets extends Digitalisimo_AI_Change_Tool {
 
 	/** Que deshacer no regresaría esa clave, dicho antes de hacer el cambio. */
 	private static function secret_words( array $names, $action ) {
-		return ( 'remove' === $action ? 'lleva puesta la clave de un servicio (' . self::join( $names ) . '). Esa clave no se copia: si después lo deshaces, la pieza vuelve sin ella y hay que escribirla otra vez.' : 'la clave de hoy en ' . self::join( $names ) . ' no se copia: si después lo deshaces, no regresa.' );
+		list( $keys, $texts ) = self::keys_and_texts( $names );
+		$out = array();
+		if ( $keys ) {
+			$out[] = 'remove' === $action ? 'lleva puesta la clave de un servicio (' . self::join( $keys ) . '). Esa clave no se copia: si después lo deshaces, la pieza vuelve sin ella y hay que escribirla otra vez.' : 'la clave de hoy en ' . self::join( $keys ) . ' no se copia: si después lo deshaces, no regresa.';
+		}
+		if ( $texts ) {
+			$out[] = ( $keys ? 'Tampoco se copia ' : 'no se copia ' ) . self::join( $texts ) . ' que hay hoy, porque lleva la dirección secreta de un webhook: si después lo deshaces, ' . ( 'remove' === $action ? 'la pieza vuelve sin él y hay que escribirlo otra vez.' : 'no regresa.' );
+		}
+		return implode( ' ', $out );
 	}
 
 	protected static function undo_card( array $plan ) {

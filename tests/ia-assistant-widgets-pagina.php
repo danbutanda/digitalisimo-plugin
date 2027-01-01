@@ -1529,5 +1529,17 @@ foreach ( array(
 	foreach ( $case[3] as $name ) check( false !== strpos( $said, $name ) && false !== strpos( $said, 'queda vacío' ), "W46: $what: dice que «{$name}» quedó vacío: " . $said );
 	check( $case[3] ? false === strpos( $said, 'queda lo que tiene ahora' ) : false === strpos( $said, '"avisos"' ) && false === strpos( $said, 'webhook' ), "W46: $what: y nada que no sea: " . $said );
 }
+// Si se tapó el texto entero, lo que no regresa es el texto, no sólo una clave: se dice antes y después.
+foreach ( array( 'configure' => array( 'queda el que tiene ahora', 'hola' ), 'remove' => array( 'La pieza vuelve sin el texto de', '' ) ) as $do => $case ) {
+	$p46  = w_page( 'Con un programa', array( $C( 'cd00001', array( $W( 'hd00001', 'html', array( 'html' => $dark['una coma de más'] ) ) ) ) ), 'draft' );
+	$ev   = t_ask( $NAME, array( 'action' => $do, 'post_id' => $p46, 'element_id' => 'hd00001' ) + ( 'remove' === $do ? array() : array( 'settings' => array( 'html' => 'hola' ) ) ), 'hazlo' );
+	$text = (string) ( t_card( $ev )['text'] ?? '' );
+	check( false !== strpos( $text, 'se copia el texto de «' ) && false === strpos( $text, '«webhook»' ), "W46: $do: la tarjeta dice que el texto no se copia: " . $text );
+	t_yes( $ev );
+	t_yes( t_ask( $NAME, array( 'action' => 'undo' ), 'deshazlo' ) );
+	$said = t_json( t_sent() );
+	check( $case[1] === (string) ( w_find( w_tree( $p46 ), 'hd00001' )['settings']['html'] ?? '-' ), "W46: $do: el texto: " . w_raw( $p46 ) );
+	check( false !== strpos( $said, $case[0] ) && false !== strpos( $said, 'pero sin lo que dice el aviso' ) && false === strpos( $said, '«webhook»' ) && ! $leaks( $said ), "W46: $do: y al deshacer también: " . $said );
+}
 
 echo "OK: $checks comprobaciones\n";

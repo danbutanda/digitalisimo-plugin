@@ -2397,7 +2397,8 @@ Lo que las revisiones dejaron anotado sin que perdiera datos, cerrado en una sol
   porque con eso se ejecuta, y se tapa en cuanto se contesta). La tarjeta sigue diciendo que el texto lleva código y a qué sitios llama.
   Como lo leído sale tapado, guardar de vuelta un texto con «••••» se niega (`brings_cover()`): borraría la clave.
 - **Al deshacer, cada clave vuelve sólo a donde estaba.** Si la que había ya no está en la página, ese dato queda vacío y la nota dice
-  cuál («leads › webhook»); nunca se rellena con la de otro.
+  cuál («leads › webhook»); nunca se rellena con la de otro. Si se tapó el texto entero, lo que no regresa es ese texto: la tarjeta lo dice
+  antes de cambiarlo o quitarlo («no se copia el texto de «HTML Code»…») y la nota, al deshacer.
 
 Sin hacer, y por qué: que quien no tiene HTML libre ponga un enlace NUEVO con «&» (habría que dejar pasar un dato sin sanear); corregir
 el nombre de la fuente en el propio constructor, o que ponga comillas al de una pieza atómica (es de Elements, no de IA Tools): elegir ahí
