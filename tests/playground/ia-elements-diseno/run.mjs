@@ -354,8 +354,13 @@ if ( modes.includes( 'archivos' ) ) {
 		await round( 'quitarle un grosor', ASSETS, { action: 'update_font', id, drop: [ '700' ] }, { ack: true, text: /quito negrita/, done: ( s ) => ! /Marca-Bold/.test( JSON.stringify( s.piezas ) ) } );
 		await round( 'quitarla', ASSETS, { action: 'remove', id }, { done: ( s ) => ! s.piezas.some( ( p ) => p[ 0 ] === id ) } );
 	} } );
+	// Sin espacio, el editor nuevo no le pone comillas en su CSS y un signo lo rompe: no se crea.
+	for ( const family of [ 'A+B/C', "L'Amour", 'A(B' ] ) {
+		const asked = await ask( ASSETS, { action: 'add_font', family, files: [ { file: f.woff, weight: 400 } ] } );
+		expect( ! asked.tarjeta && /Usa uno con espacio/.test( JSON.stringify( asked ) ), `agregar «${ family }», con un signo y sin espacio: se niega diciendo cómo sí`, asked.tarjeta || asked );
+	}
 	// Un nombre con signos se llama igual en su @font-face y donde se usa (el constructor lo escribía como un título).
-	for ( const family of [ "L'Encre & Co (Negra)", 'A+B/C', 'हिन्दी लिपि' ] ) {
+	for ( const family of [ "L'Encre & Co (Negra)", 'A+B C/D', 'हिन्दी लिपि' ] ) {
 		await round( `agregar «${ family }»`, ASSETS, { action: 'add_font', family, files: [ { file: f.woff, weight: 400 } ] }, { done: ( n ) => n.piezas.some( ( p ) => p[ 3 ] === family && p[ 2 ] === 'publish' ), after: async () => {
 			const use = await answer( await ask( DESIGN, { action: 'set', settings: { system_typography: [ { _id: 'primary', typography_font_family: family } ] } } ) );
 			const page = await css( made.url );
