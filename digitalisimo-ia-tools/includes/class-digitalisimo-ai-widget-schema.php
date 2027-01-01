@@ -188,16 +188,18 @@ final class Digitalisimo_AI_Widget_Schema {
 		return $out;
 	}
 
+	/** @var string[]|null Las de screens(), que no cambian en una misma carga. */
+	private static $screens = null;
+
 	/** Las pantallas activas del sitio, sin la de escritorio, en el orden de DEVICES. */
 	private static function screens() {
-		static $known = null;
-		if ( null !== $known ) {
-			return $known;
+		if ( null !== self::$screens ) {
+			return self::$screens;
 		}
 		$plugin = class_exists( '\Elementor\Plugin' ) ? \Elementor\Plugin::$instance : null;
 		$points = $plugin && isset( $plugin->breakpoints ) && is_object( $plugin->breakpoints ) && method_exists( $plugin->breakpoints, 'get_active_breakpoints' ) ? array_keys( (array) $plugin->breakpoints->get_active_breakpoints() ) : array( 'tablet', 'mobile' );
-		$known  = array_values( array_intersect( self::DEVICES, $points ) );
-		return $known;
+		self::$screens = array_values( array_intersect( self::DEVICES, $points ) );
+		return self::$screens;
 	}
 
 	/** ¿Ese tamaño de pantalla está encendido en el sitio? Lo escondido en uno apagado se ve. */

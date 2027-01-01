@@ -400,25 +400,55 @@ final class Digitalisimo_AI_Popup_Rules {
 		return '';
 	}
 
-	/** Cómo se cierra una ventana con esos ajustes, piezas y reglas: `way` y `where` (way_out()), y `size`, lo que ocupa en cada pantalla del sitio. */
+	/** Cómo se cierra una ventana con esos ajustes, piezas y reglas: `way` y `where` (way_out()); `size`, lo que ocupa en cada pantalla del sitio; `exact`, una huella de todo eso. */
 	public static function look( array $settings, array $tree, $saved ) {
 		$way = self::way_out( $settings, $tree, $saved, $where );
-		return array( 'way' => $way, 'where' => $where, 'size' => in_array( $way, array( '', 'quizá' ), true ) ? Digitalisimo_AI_Popup_Bar::gauge( $settings, $tree, self::devices( array(), null ) ) : array() );
+		return array( 'way' => $way, 'where' => $where, 'size' => in_array( $way, array( '', 'quizá' ), true ) ? Digitalisimo_AI_Popup_Bar::gauge( $settings, $tree, self::devices( array(), null ) ) : array(), 'exact' => md5( (string) wp_json_encode( self::sorted( array( $settings, $tree, $saved ? $saved : null, self::parts( $tree ) ) ) ) ) );
 	}
+
+	/** Las plantillas que lleva adentro, y las que llevan ellas: si cambian, la ventana ya no es la misma. */
+	private static function parts( array $tree, $depth = 0 ) {
+		$out = array();
+		foreach ( $depth > 32 ? array() : $tree as $el ) {
+			if ( is_array( $el ) ) {
+				$linked = self::linked( $el );
+				$out    = array_merge( $out, null === $linked ? array() : array( $linked, self::parts( $linked, $depth + 8 ) ), self::parts( (array) ( $el['elements'] ?? array() ), $depth + 1 ) );
+			}
+		}
+		return $out;
+	}
+
+	/** Lo mismo con sus claves en orden: guardarlas en otro no cambia nada. */
+	private static function sorted( array $value ) {
+		if ( array_keys( $value ) !== range( 0, count( $value ) - 1 ) ) {
+			ksort( $value );
+		}
+		return array_map( function ( $one ) { return is_array( $one ) ? self::sorted( $one ) : $one; }, $value );
+	}
+
+	/** Lo que puede crecer un texto que no se sabe medir sin volver a preguntar: unos renglones. */
+	const WORDS = 100;
 
 	/**
 	 * ¿Con esto la duda es mayor que antes, en alguna de las pantallas donde la hay? Sale una pantalla que antes se sabía, deja de sobrar
-	 * espacio a los lados, es más alta (unos renglones no cuentan) o lleva más cosas que no se saben medir.
+	 * espacio a los lados, es más alta (unos renglones no cuentan), lleva más cosas que no se saben medir o cambió una de ellas (otra
+	 * foto, otro alto en su CSS; un color, un margen chico o unas palabras, no: Digitalisimo_AI_Popup_Marks).
 	 */
 	public static function grew( array $was, array $now ) {
 		foreach ( $now['where'] as $screen ) {
 			if ( 'quizá' === $was['way'] && ! in_array( $screen, $was['where'], true ) ) {
 				return true;
 			}
-			foreach ( $now['size'][ $screen ] ?? array() as $i => list( $beside, $high, $unknown ) ) {
-				$old = $was['size'][ $screen ][ $i ] ?? array( true, 0, 0 );
+			foreach ( $now['size'][ $screen ] ?? array() as $i => list( $beside, $high, $unknown, $marks ) ) {
+				$old = $was['size'][ $screen ][ $i ] ?? array( true, 0, 0, array() );
 				if ( ( $old[0] && ! $beside ) || $high > $old[1] + 40 || $unknown > $old[2] ) {
 					return true;
+				}
+				foreach ( $marks as $sign => list( $times, $chars ) ) {
+					list( $had, $words ) = $old[3][ $sign ] ?? array( 0, 0 );
+					if ( $times > $had || $chars > $words + self::WORDS ) {
+						return true;
+					}
 				}
 			}
 		}
@@ -436,7 +466,7 @@ final class Digitalisimo_AI_Popup_Rules {
 		return $out;
 	}
 
-	/** ¿Esa ventana quedaría justo como held() la anotó? */
+	/** ¿Esa ventana quedaría justo como held() la anotó, con sus mismos ajustes, piezas y plantillas? */
 	public static function is_held( $held, $id, array $look ) {
 		return is_array( $held ) && isset( $held[ (int) $id ] ) && $held[ (int) $id ] === self::print_of( $look );
 	}

@@ -717,5 +717,29 @@ check( $k_card && empty( $k_card['ack'] ), 'KP: deshacer hacia el largo que ya e
 $GLOBALS['meta'][ $k_win2 ]['_elementor_page_settings']['width'] = array( 'unit' => 'vw', 'size' => 100 );
 $k_card = Digitalisimo_AI_Classic_Content::card_filter( null, $TOOL, array( 'action' => 'undo', 'change_id' => $r['change_id'] ?? '' ) );
 check( ! empty( $k_card['ack'] ) && false !== strpos( $k_card['text'], 'No pude saber' ), 'KP: si después la hicieron más ancha, ya no vuelve a lo mismo: pregunta: ' . t_json( $k_card ) );
+// Ni si lo que cambió es lo que no se sabe medir: otra pieza, su CSS o la plantilla que lleva (falla con ebf46820).
+if ( ! function_exists( 'get_post_status' ) ) { function get_post_status( $id ) { return $GLOBALS['posts'][ (int) $id ]->post_status ?? false; } }
+$k_html = function ( $px ) { return k_w( 'pp00003', 'html', array( 'html' => '<div style="height:' . $px . 'px">Aviso</div>' ) ); };
+$k_tpl  = k_doc( 'section', 'Lo de adentro', array( $k_html( 50 ) ), 'publish', 'elementor_library' );
+$k_link = k_w( 'pp00004', 'template', array( 'template_id' => (string) $k_tpl ) );
+$k_dark = array( 'close_button' => '', 'overlay' => 'yes' );
+foreach ( array(
+	'un HTML de 50 a 1500 px'     => array( array( $k_html( 50 ) ), array(), function ( $id ) use ( $k_html ) { $tree = json_decode( $GLOBALS['meta'][ $id ]['_elementor_data'], true ); $tree[1] = $k_html( 1500 ); $GLOBALS['meta'][ $id ]['_elementor_data'] = json_encode( $tree ); } ),
+	'su CSS, de un color a 100vh' => array( array( $k_html( 50 ) ), array( 'custom_css' => 'selector{color:red}' ), function ( $id ) { $GLOBALS['meta'][ $id ]['_elementor_page_settings']['custom_css'] = 'selector .dialog-message{height:100vh}'; } ),
+	'la plantilla que lleva'      => array( array( $k_link ), array(), function () use ( $k_tpl, $k_html ) { $GLOBALS['meta'][ $k_tpl ]['_elementor_data'] = json_encode( array( $k_html( 1500 ) ) ); } ),
+) as $k_what => $k_case ) {
+	$k_id = k_doc( 'popup', 'Ya en duda', array_merge( array( k_w( 'pp00005', 'heading', array( 'title' => $k_mid ) + $k_px ) ), $k_case[0] ), 'publish', 'elementor_library' );
+	$GLOBALS['meta'][ $k_id ]['_elementor_page_settings'] = $k_case[1] + $k_dark;
+	$r      = Digitalisimo_AI_Classic_Content::execute( array( 'action' => 'update', 'post_id' => $k_id, 'element_id' => 'pp00005', 'changes' => array( array( 'key' => 'title', 'value' => 'Corto' ) ) ) );
+	$k_back = array( 'action' => 'undo', 'change_id' => $r['change_id'] ?? '' );
+	$k_card = Digitalisimo_AI_Classic_Content::card_filter( null, $TOOL, $k_back );
+	check( $k_card && empty( $k_card['ack'] ), "KP: $k_what: sin más cambios, deshacer no pregunta: " . t_json( $r ) . t_json( $k_card ) );
+	$k_case[2]( $k_id );
+	$k_raw  = get_post_meta( $k_id, '_elementor_data', true );
+	$k_card = Digitalisimo_AI_Classic_Content::card_filter( null, $TOOL, $k_back );
+	check( ! empty( $k_card['ack'] ) && false !== strpos( $k_card['text'], 'No pude saber' ), "KP: $k_what: si cambió entre tanto, regresar el texto largo pregunta: " . t_json( $k_card ) );
+	$r      = wp_get_ability( $TOOL )->execute( $k_back );
+	check( true === ( $r['needs_confirmation'] ?? null ) && $k_raw === get_post_meta( $k_id, '_elementor_data', true ), "KP: $k_what: y por el MCP, segundo paso sin escribir: " . t_json( $r ) );
+}
 
 echo "OK: $checks comprobaciones\n";

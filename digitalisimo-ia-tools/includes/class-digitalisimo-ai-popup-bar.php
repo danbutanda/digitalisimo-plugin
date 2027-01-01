@@ -1,6 +1,8 @@
 <?php
 defined( 'ABSPATH' ) || exit;
 
+require_once __DIR__ . '/class-digitalisimo-ai-popup-marks.php';
+
 /**
  * ¿Esa ventana sin cómo cerrarla es una barra de aviso baja? (docs/ASSISTANT.md, «Ventana sin cierre»). Es la única que se
  * admite así: pegada arriba o abajo, sin fondo oscuro y baja, con el sitio usable debajo. Es una lista de lo PERMITIDO: sólo
@@ -53,6 +55,8 @@ final class Digitalisimo_AI_Popup_Bar {
 	/** @var int[]|null La pantalla (ancho y alto) de room(): ahí lo que no se conoce no niega, sólo se cuenta en `$unknown`. */
 	private static $view = null;
 	private static $unknown = 0;
+	/** @var array<string,int[]> Lo que no se supo medir: su firma (Digitalisimo_AI_Popup_Marks) => cuántas veces y cuántos signos de texto. */
+	private static $marks = array();
 
 	/**
 	 * @param array $settings Los ajustes de la ventana.
@@ -79,8 +83,7 @@ final class Digitalisimo_AI_Popup_Bar {
 				foreach ( self::views( $on ) as $view ) {
 					self::$view = $view;
 					$wide       = function ( array $set ) use ( $on, $view ) {
-						$width = self::at( $set, 'width', $on, array( 'unit' => 'px', 'size' => 640 ) );
-						return is_array( $width ) ? ( '%' === ( $width['unit'] ?? '' ) ? $view[0] * (float) ( $width['size'] ?? 0 ) / 100 : self::px( $width ) ) : INF;
+						return self::wide( $set, $on, $view );
 					};
 					$tall = function ( array $set ) use ( $on, $view ) {
 						$type = self::at( $set, 'height_type', $on, 'auto' );
@@ -109,18 +112,19 @@ final class Digitalisimo_AI_Popup_Bar {
 
 	/**
 	 * Desde qué ancho manda ese tamaño en este sitio: si su celular termina antes (en 480 px, por ejemplo), la tableta empieza antes y
-	 * lo de en medio también cuenta. Nunca más ancho que el de fábrica.
+	 * lo de en medio también cuenta; si empieza después, lo de antes es de otro tamaño. Nunca más angosto que un celular chico.
 	 */
 	private static function from( $on ) {
 		$own = 'mobile' === $on ? 0 : Digitalisimo_AI_Widget_Schema::screen_from( '' === $on ? 'desktop' : $on );
-		return $own > 0 ? max( 360, min( self::SCREENS[ $on ][0], $own ) ) : self::SCREENS[ $on ][0];
+		return $own > 0 ? max( 360, $own ) : self::SCREENS[ $on ][0];
 	}
 
-	/** Las pantallas en las que se mide ese tamaño: VIEWS, y la más angosta de este sitio si es más chica. */
+	/** Las pantallas en las que se mide ese tamaño: las de VIEWS que de verdad le tocan en este sitio, y la más angosta. */
 	private static function views( $on ) {
 		$from = self::from( $on );
-		$own  = self::VIEWS[ $on ];
-		return $from < $own[0][0] ? array_merge( array( array( $from, $from < 768 ? 560 : $own[0][1] ) ), $own ) : $own;
+		$tall = self::VIEWS[ $on ][0][1];
+		$more = array_filter( self::VIEWS[ $on ], function ( $view ) use ( $from ) { return $view[0] > $from; } );
+		return array_merge( array( array( $from, $from < 768 ? 560 : $tall ) ), array_values( $more ) );
 	}
 
 	/** Los ajustes de una ventana que sólo la pintan (a ella, a lo de atrás o a su botón): no cambian cuánto mide. */
@@ -163,14 +167,23 @@ final class Digitalisimo_AI_Popup_Bar {
 
 	/** ¿Por el ancho que dice, sobra espacio a los lados en esa pantalla? */
 	private static function beside( array $settings, $on, array $view ) {
+		$had        = self::$view;
+		self::$view = $view;
+		$wide       = self::wide( $settings, $on, $view ) + self::sides( $settings, 'border_width', $on )[1];
+		self::$view = $had;
+		return $wide <= $view[0] - self::ROOM;
+	}
+
+	/** Lo ancho de su caja: lo que dice, o lo que piden sus rellenos si es más (con 170 px a cada lado mide 340 aunque diga 250). */
+	private static function wide( array $settings, $on, array $view ) {
 		$width = self::at( $settings, 'width', $on, array( 'unit' => 'px', 'size' => 640 ) );
 		$wide  = is_array( $width ) && is_numeric( $width['size'] ?? '' ) ? ( in_array( $width['unit'] ?? '', array( 'vw', '%' ), true ) ? $view[0] * $width['size'] / 100 : self::px( $width ) ) : INF;
-		return $wide <= $view[0] - self::ROOM;
+		return max( $wide, self::sides( $settings, 'padding', $on )[1] );
 	}
 
 	/**
 	 * Cuánto ocupa en cada una de esas pantallas, para comparar antes y después: si sobra espacio a los lados, su alto (hasta donde
-	 * llega la pantalla) y cuántas cosas no se saben medir.
+	 * llega la pantalla), cuántas cosas no se saben medir y cuáles son.
 	 *
 	 * @param string[] $on
 	 * @return array<string,array[]>
@@ -180,7 +193,7 @@ final class Digitalisimo_AI_Popup_Bar {
 		foreach ( $on as $screen ) {
 			foreach ( self::views( $screen ) as $view ) {
 				list( $high, $unknown ) = self::weigh( $settings, $tree, $screen, $view );
-				$out[ $screen ][]       = array( self::beside( $settings, $screen, $view ), min( $high, $view[1] ), $unknown );
+				$out[ $screen ][]       = array( self::beside( $settings, $screen, $view ), min( $high, $view[1] ), $unknown, self::$marks );
 			}
 		}
 		return $out;
@@ -190,7 +203,12 @@ final class Digitalisimo_AI_Popup_Bar {
 	private static function weigh( array $settings, array $tree, $on, array $view ) {
 		self::read_kit();
 		self::$view    = $view;
-		self::$unknown = self::known( 'popup', self::sized( $settings ) ) ? 0 : 1;
+		self::$marks   = array();
+		$odd           = array_filter( self::sized( $settings ), function ( $value, $key ) { return ! self::known( 'popup', array( $key => $value ) ); }, ARRAY_FILTER_USE_BOTH );
+		self::$unknown = $odd ? 1 : 0;
+		if ( $odd ) {
+			self::mark( 'popup', $odd );
+		}
 		try {
 			$type = self::at( $settings, 'height_type', $on, 'auto' );
 			if ( 'fit_to_screen' === $type ) {
@@ -199,15 +217,37 @@ final class Digitalisimo_AI_Popup_Bar {
 			if ( 'custom' === $type ) {
 				// Con su propio alto, lo que no cabe se recorre por dentro: no la hace crecer.
 				$high = self::px( self::at( $settings, 'height', $on, array( 'unit' => 'px', 'size' => 380 ) ) );
+				if ( self::styled( $tree ) ) {
+					self::mark_styles( $tree );
+				}
 				return array( is_finite( $high ) ? min( $high, $view[1] ) : 0, self::$unknown + ( self::styled( $tree ) ? 1 : 0 ) + ( is_finite( $high ) ? 0 : 1 ) );
 			}
-			$width = self::at( $settings, 'width', $on, array( 'unit' => 'px', 'size' => 640 ) );
-			$width = min( $view[0], is_array( $width ) && is_numeric( $width['size'] ?? '' ) ? ( in_array( $width['unit'] ?? '', array( 'vw', '%' ), true ) ? $view[0] * $width['size'] / 100 : self::px( $width ) ) : $view[0] );
+			$width = min( $view[0], self::wide( $settings, $on, $view ) );
 			$pad   = self::sides( $settings, 'padding', $on );
 			$high  = self::stack( $tree, $width - ( is_finite( $pad[1] ) ? $pad[1] : 0 ), $on, 0, 0 ) + ( is_finite( $pad[0] ) ? $pad[0] : 0 );
+			if ( ! is_finite( $pad[0] + $pad[1] ) ) {
+				self::mark( 'padding', array( self::at( $settings, 'padding', $on, array() ) ) );
+			}
 			return array( $high, self::$unknown + ( is_finite( $pad[0] ) ? 0 : 1 ) );
 		} finally {
 			self::$view = null;
+		}
+	}
+
+	private static function mark( $kind, array $set ) {
+		list( $sign, $chars ) = Digitalisimo_AI_Popup_Marks::of( $kind, $set );
+		self::$marks[ $sign ] = array( ( self::$marks[ $sign ][0] ?? 0 ) + 1, ( self::$marks[ $sign ][1] ?? 0 ) + $chars );
+	}
+
+	/** Con su propio alto, de sus piezas sólo cuenta el CSS que traen. */
+	private static function mark_styles( array $tree, $depth = 0 ) {
+		foreach ( $depth > 32 ? array() : array_filter( $tree, 'is_array' ) as $el ) {
+			$css = Digitalisimo_AI_Popup_Marks::styles( is_array( $el['settings'] ?? null ) ? $el['settings'] : array() );
+			if ( '' !== $css ) {
+				self::mark( 'css', array( 'css' => md5( $css ) ) );
+			}
+			self::mark_styles( (array) ( $el['elements'] ?? array() ), $depth + 1 );
+			self::mark_styles( (array) Digitalisimo_AI_Popup_Rules::linked( $el ), $depth + 8 );
 		}
 	}
 
@@ -267,17 +307,22 @@ final class Digitalisimo_AI_Popup_Bar {
 			return null === self::$view ? self::measured( $el, $width, $on, $depth ) : 0;
 		}
 		$set  = is_array( $el['settings'] ?? null ) ? $el['settings'] : array();
+		$had  = self::$marks;
 		$high = self::measured( $el, $width, $on, $depth );
 		if ( $high <= self::most() ) {
 			return $high;
 		}
-		// No se sabe cuánto mide: por lo menos, lo de su pieza más alta.
-		$high = 0;
+		// No se sabe cuánto mide: por lo menos, lo de su pieza más alta y sus propios márgenes. Y se anota qué es.
+		$high        = 0;
+		self::$marks = $had;
+		$own         = self::outer( $set, 'widget' === ( $el['elType'] ?? '' ) ? '_' : '', $on )[0];
+		$odd         = is_finite( $own ) ? array_filter( $set, function ( $key ) { return ! preg_match( '/^_?(?:margin|padding|border_width)(?:_|$)/', (string) $key ); }, ARRAY_FILTER_USE_KEY ) : $set;
+		self::mark( (string) ( $el['widgetType'] ?? ( $el['elType'] ?? '' ) ), $odd + ( self::blank( $el['styles'] ?? '' ) ? array() : array( 'styles' => $el['styles'] ) ) );
 		foreach ( array_filter( (array) ( $el['elements'] ?? array() ), 'is_array' ) as $kid ) {
 			$high = max( $high, self::piece( $kid, $width, $on, $depth + 1 ) );
 		}
 		++self::$unknown;
-		return 'absolute' === ( $set['position'] ?? '' ) || 'fixed' === ( $set['position'] ?? '' ) ? 0 : $high;
+		return 'absolute' === ( $set['position'] ?? '' ) || 'fixed' === ( $set['position'] ?? '' ) ? 0 : $high + ( is_finite( $own ) ? $own : 0 );
 	}
 
 	private static function measured( array $el, $width, $on, $depth ) {

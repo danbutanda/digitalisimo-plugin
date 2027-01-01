@@ -35,6 +35,9 @@
  * De su revisión (fallan con a897257a): T43 una encendida que ya estaba en la duda y ocupa más en alguna pantalla, pregunta otra
  *   vez; T44 si el celular del sitio termina antes, lo de en medio también se mide; T45 lo que sólo pinta no es una duda; T46
  *   deshacer para volver a como ya estaba encendida no pide casilla.
+ * De la segunda vuelta (fallan con ebf46820): T47 cambiar lo que no se sabe medir (un HTML, el CSS) de una que ya estaba en la duda
+ *   pregunta; un color, un enlace, unas palabras o un margen chico, no; T48 cada tamaño se mide desde donde empieza en el sitio,
+ *   también si empieza más tarde; T49 los rellenos de los lados también ocupan.
  * Falla con el código de 5c80765a: la herramienta no existe. Uso: php tests/ia-assistant-plantillas.php
  */
 $tool = 'content-tool';
@@ -1107,5 +1110,104 @@ $r  = $T::execute( array( 'action' => 'turn_off', 'template_id' => $id ) );
 $c  = $card_of( array( 'action' => 'undo', 'change_id' => $r['change_id'] ?? '' ) );
 check( '' === $c['ack'] && ! $has( $c['text'], 'NO:' ), 'T46: deshacer que se apagó la deja como ya estaba, sin casilla: ' . $msg( $r ) . t_json( $c ) );
 check( $R::UNSURE_ACK === $card_of( array( 'action' => 'turn_on', 'template_id' => $id ) )['ack'], 'T46: encenderla aparte sí la pide' );
+
+/* ---------------- T47: en una que ya estaba en la duda, cambiar lo que no se sabe medir ---------------- */
+$html = function ( $code ) use ( $w ) { return $w( 'html', array( 'html' => $code ) ); };
+$foto = function ( array $more = array(), $url = 'https://x.test/a.jpg' ) use ( $w ) { return $w( 'image', array( 'image' => array( 'url' => $url, 'id' => 5 ) ) + $more ); };
+$rich = function ( $text, $more = '' ) use ( $w ) { return $w( 'text-editor', array( 'editor' => '<p>' . $text . '</p><img src="https://x.test/b.jpg" alt="b">' . $more ) ); };
+$atom = function ( $color, $tall, $pad, $text = 'Hola' ) use ( $w ) {
+	$size = function ( $n ) { return array( '$$type' => 'size', 'value' => array( 'size' => $n, 'unit' => 'px' ) ); };
+	return array( 'styles' => array( 's1' => array( 'id' => 's1', 'label' => 'local', 'type' => 'class', 'variants' => array( array( 'meta' => array( 'breakpoint' => 'desktop' ), 'props' => array( 'color' => array( '$$type' => 'color', 'value' => $color ), 'min-height' => $size( $tall ), 'padding' => array( '$$type' => 'dimensions', 'value' => array( 'block-start' => $size( $pad ) ) ) ) ) ) ) ) ) + $w( 'e-heading', array( 'title' => array( '$$type' => 'html-v3', 'value' => array( 'content' => array( '$$type' => 'string', 'value' => $text ) ) ) ) );
+};
+foreach ( array(
+	// qué cambia => [ piezas y ajustes de antes, de después, ¿pregunta? ]
+	'un HTML de 50 a 1500 px'                 => array( array( $html( '<div style="height:50px">Hola</div>' ) ), array(), array( $html( '<div style="height:1500px">Hola</div>' ) ), array(), true ),
+	'un <style> que la agranda'               => array( array( $html( '<style>.a{color:red}</style><div class="a">Hola</div>' ) ), array(), array( $html( '<style>.a{color:red;min-height:100vh}</style><div class="a">Hola</div>' ) ), array(), true ),
+	'otra foto'                               => array( array( $foto() ), array(), array( $foto( array(), 'https://x.test/alta.jpg' ) ), array(), true ),
+	'la foto más ancha'                       => array( array( $foto( array( 'width' => $px( 20, '%' ) ) ) ), array(), array( $foto( array( 'width' => $px( 100, '%' ) ) ) ), array(), true ),
+	'su CSS, a 100vh'                         => array( array( $foto() ), array( 'custom_css' => 'selector{color:red}' ), array( $foto() ), array( 'custom_css' => 'selector .dialog-message{height:100vh}' ), true ),
+	'con su alto, su CSS a 100vh'             => array( array( $foto() ), $own + array( 'custom_css' => 'selector{color:red}' ), array( $foto() ), $own + array( 'custom_css' => 'selector .dialog-message{height:100vh}' ), true ),
+	'con su alto, el CSS de una pieza'        => array( array( $h( 'Promo', array( 'custom_css' => 'selector{color:red}' ) ) ), $own, array( $h( 'Promo', array( 'custom_css' => 'body .dialog-message{height:100vh}' ) ) ), $own, true ),
+	'un margen grande en su CSS'              => array( array( $foto() ), array( 'custom_css' => 'selector p{margin:10px}' ), array( $foto() ), array( 'custom_css' => 'selector p{margin:600px 0}' ), true ),
+	'mucho más texto en uno con foto'         => array( array( $rich( 'Hola' ) ), array(), array( $rich( str_repeat( 'Mucho texto ', 40 ) ) ), array(), true ),
+	'la misma foto otra vez'                  => array( array( $foto() ), array(), array( $foto(), $foto() ), array(), true ),
+	'una foto con un margen de 500 px'        => array( array( $foto() ), array(), array( $foto( array( '_margin' => array( 'unit' => 'px', 'top' => '500' ) ) ) ), array(), true ),
+	'una pieza del editor nuevo, más alta'    => array( array( $atom( '#111111', 50, 10 ) ), array(), array( $atom( '#111111', 1500, 10 ) ), array(), true ),
+	// Lo que no cambia si cabe.
+	'un color en el HTML'                     => array( array( $html( '<div style="height:50px;color:red">Hola</div>' ) ), array(), array( $html( '<div style="height:50px;color:#00f;background:#fff">Hola</div>' ) ), array(), false ),
+	'unas palabras del HTML'                  => array( array( $html( '<div style="height:50px">Hola <b>a todos</b></div>' ) ), array(), array( $html( '<div style="height:50px">Hola a todos, <a href="https://x.test/c">entren aquí</a></div>' ) ), array(), false ),
+	'un color en su CSS'                      => array( array( $foto() ), array( 'custom_css' => 'selector{color:red}' ), array( $foto() ), array( 'custom_css' => "selector{color:#0000ff}\n/* azul */ selector a{text-decoration:none}" ), false ),
+	'un margen chico en su CSS'               => array( array( $foto() ), array( 'custom_css' => 'selector p{margin:10px 0}' ), array( $foto() ), array( 'custom_css' => 'selector p{margin:12px 4px}' ), false ),
+	'un margen chico de la foto'              => array( array( $foto() ), array(), array( $foto( array( '_margin' => array( 'unit' => 'px', 'top' => '12', 'bottom' => '12' ) ) ) ), array(), false ),
+	'el enlace y el texto de la foto'         => array( array( $foto( array( 'caption' => 'Uno' ) ) ), array(), array( $foto( array( 'caption' => 'Dos de hoy', 'link' => array( 'url' => 'https://x.test/c' ), 'align' => 'center' ) ) ), array(), false ),
+	'unas palabras en uno con foto'           => array( array( $rich( 'Hola' ) ), array(), array( $rich( 'Hola a todos', '<p>Hoy</p>' ) ), array(), false ),
+	'el color y el texto de una pieza del editor nuevo' => array( array( $atom( '#111111', 50, 10 ) ), array(), array( $atom( '#222222', 50, 14, 'Hola a todos' ) ), array(), false ),
+	'otra pieza que sí se sabe medir'         => array( array( $foto(), $h( 'Uno' ) ), array(), array( $foto(), $h( 'Dos' ) ), array(), false ),
+) as $what => $case ) {
+	$id = $on43( $case[0], $full + $case[1] );
+	check( 'quizá' === $R::way_out( $full + $case[1] + $dark, $case[0] ) || isset( $case[1]['height'] ), "T47: $what: ya estaba en la duda" );
+	$got = $R::doubt( $id, array( 'tree' => $case[2], 'settings' => $full + $case[3] + $dark ) );
+	check( $case[4] === ( '' !== $got ), "T47: $what: " . ( $case[4] ? 'pregunta' : 'no pregunta' ) . ": «{$got}»" );
+	$GLOBALS['posts'][ $id ]->post_status = 'draft';
+}
+// Por el MCP y al publicar lo pendiente.
+$id  = $on43( array( $foto() ), $full + array( 'custom_css' => 'selector{color:red}' ) );
+$was = $of( $id );
+$r   = $merged( array( 'post_id' => $id, 'settings' => array( 'custom_css' => 'selector .dialog-message{height:100vh}' ) ) );
+check( true === ( $r['needs_confirmation'] ?? null ) && $was === $of( $id ), 'T47: por el MCP, su CSS a 100vh pregunta sin escribir: ' . t_json( $r ) );
+$r   = $merged( array( 'post_id' => $id, 'settings' => array( 'custom_css' => 'selector{color:blue}' ) ) );
+check( empty( $r['needs_confirmation'] ) && 'selector{color:blue}' === ( $of( $id )['custom_css'] ?? '' ), 'T47: otro color se guarda en una llamada: ' . $msg( $r ) . t_json( $r ) );
+$GLOBALS['posts'][ $id ]->post_status = 'draft';
+
+/* ---------------- T48: cada tamaño se mide desde donde empieza en este sitio ---------------- */
+$from  = function ( array $mins ) { return new class( $mins ) { private $m; public function __construct( $m ) { $this->m = $m; } public function get_device_min_breakpoint( $on ) { return $this->m[ $on ] ?? 0; } public function get_active_breakpoints() { return array_diff_key( $this->m, array( 'desktop' => 1 ) ); } }; };
+$views = new ReflectionMethod( 'Digitalisimo_AI_Popup_Bar', 'views' );
+$views->setAccessible( true );
+$only48 = function ( $on ) use ( $views ) { return array_column( $views->invoke( null, $on ), 0 ); };
+foreach ( array(
+	'de fábrica'                              => array( array( 'mobile' => 320, 'tablet' => 768, 'desktop' => 1025 ), array( 'mobile' => array( 360, 430 ), 'tablet' => array( 768, 1024 ), '' => array( 1025, 1920 ) ) ),
+	'celular hasta 480'                       => array( array( 'mobile' => 320, 'tablet' => 481, 'desktop' => 1025 ), array( 'tablet' => array( 481, 768, 1024 ) ) ),
+	'tableta desde 901 y computadora desde 1201' => array( array( 'mobile' => 320, 'tablet' => 901, 'desktop' => 1201 ), array( 'tablet' => array( 901, 1024 ), '' => array( 1201, 1920 ) ) ),
+) as $what => $case ) {
+	\Elementor\Plugin::$instance->breakpoints = $from( $case[0] );
+	foreach ( $case[1] as $on => $want ) check( $want === $only48( $on ), "T48: $what, «{$on}» se mide en " . t_json( $want ) . ': ' . t_json( $only48( $on ) ) );
+}
+// Con pantallas adicionales: la «celular grande» empieza donde termina el celular del sitio, y la muy ancha donde él diga.
+$known48 = property_exists( 'Digitalisimo_AI_Widget_Schema', 'screens' ) ? new ReflectionProperty( 'Digitalisimo_AI_Widget_Schema', 'screens' ) : null;
+if ( $known48 ) {
+	$known48->setAccessible( true );
+	$known48->setValue( null, null );
+}
+\Elementor\Plugin::$instance->breakpoints = $from( array( 'mobile' => 320, 'mobile_extra' => 768, 'tablet' => 881, 'desktop' => 1025, 'widescreen' => 2400 ) );
+check( array( 768, 880 ) === $only48( 'mobile_extra' ) && array( 2400 ) === $only48( 'widescreen' ), 'T48: celular grande desde 768 y muy ancha desde 2400: ' . t_json( array( $only48( 'mobile_extra' ), $only48( 'widescreen' ) ) ) );
+$wide48 = array( 'width' => $px( 2000 ), 'width_laptop' => $px( 300 ), 'width_tablet' => $px( 680 ), 'width_mobile_extra' => $px( 680 ), 'width_mobile' => $px( 250 ) ) + $dark;
+foreach ( array( 'mobile_extra', 'widescreen' ) as $on ) check( 'fuera' === ( $got = $R::way_out( $wide48, array( $foto() ), $only( $on ) ) ), "T48: con esas pantallas, una que deja lugar a los lados no es una duda ({$on}): «{$got}»" );
+if ( $known48 ) {
+	$known48->setValue( null, null );
+	\Elementor\Plugin::$instance->breakpoints = $had44;
+	Digitalisimo_AI_Widget_Schema::has_screen( 'mobile' );
+}
+// 800 px de ancho con la computadora desde 1201: sobra lugar a los lados, aunque en 1025 px también.
+\Elementor\Plugin::$instance->breakpoints = $from( array( 'mobile' => 320, 'tablet' => 901, 'desktop' => 1201 ) );
+check( 'fuera' === ( $got = $R::way_out( array( 'width' => $px( 800 ), 'width_mobile' => $px( 250 ) ) + $dark, array( $h( 'Promo' ), $sp( 900 ) ), $only( 'tablet' ) ) ), "T48: 800 px en una tableta que empieza en 901 no es una duda: «{$got}»" );
+\Elementor\Plugin::$instance->breakpoints = $had44;
+
+/* ---------------- T49: los rellenos de los lados también ocupan ---------------- */
+$sides = function ( $n, $unit = 'px' ) { return array( 'unit' => $unit, 'top' => '0', 'right' => (string) $n, 'bottom' => '0', 'left' => (string) $n ); };
+foreach ( array(
+	'250 px con 170 de relleno'      => array( array( 'padding' => $sides( 170 ) ), false ),
+	'250 px con 20 de relleno'       => array( array( 'padding' => $sides( 20 ) ), true ),
+	'250 px con 170 sólo en celular' => array( array( 'padding_mobile' => $sides( 170 ) ), false ),
+	'250 px con 45vw de relleno'     => array( array( 'padding' => $sides( 45, 'vw' ) ), false ),
+	'250 px y un relleno a la medida' => array( array( 'padding' => $sides( 'calc(50vw - 9px)', 'custom' ) ), false ),
+	'250 px con 170 de margen'       => array( array( 'margin' => $sides( 170 ) ), true ),
+) as $what => $case ) {
+	$got = $R::way_out( $thin + $case[0] + $dark, array( $h( 'Promo' ), $sp( 900 ) ) );
+	check( $case[1] === ( 'fuera' === $got ), "T49: $what y alta: " . ( $case[1] ? 'queda dónde tocar' : 'no se da por hecho' ) . ": «{$got}»" );
+}
+$id = $on43( array( $foto() ), $thin );
+check( '' !== $R::doubt( $id, array( 'settings' => $thin + array( 'padding' => $sides( 170 ) ) + $dark ) ), 'T49: ponerle 170 px de relleno a una angosta con foto pregunta' );
+check( '' === $R::doubt( $id, array( 'settings' => $thin + array( 'padding' => $sides( 15 ) ) + $dark ) ), 'T49: y 15 px, no' );
+$GLOBALS['posts'][ $id ]->post_status = 'draft';
 
 echo "OK: $checks comprobaciones\n";

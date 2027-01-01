@@ -930,6 +930,29 @@ check( $c2 && empty( $c2['ack'] ), 'D23: deshacer el que le puso su botón sólo
 $GLOBALS['meta'][ $win ]['_elementor_data'] = str_replace( '}]', '},{"id":"im00002","elType":"widget","widgetType":"image","settings":{"image":{"url":"https://x.test/b.jpg"}},"elements":[]}]', $GLOBALS['meta'][ $win ]['_elementor_data'] );
 $c2  = $D::card_filter( null, $DES, array( 'action' => 'undo', 'change_id' => $r['change_id'] ?? '' ) );
 check( ! empty( $c2['ack'] ) && false !== strpos( $c2['text'], 'No pude saber' ), 'D23: con otra foto puesta después, deshacer ese cambio sí pregunta: ' . t_json( $c2 ) );
+// «Justo como estaba» es literal: lo que no se sabe medir puede haber cambiado sin que cambie lo que sí (falla con ebf46820).
+$d_el  = function ( $type, array $set, $id = 'hh00001' ) { return array( 'id' => $id, 'elType' => 'widget', 'widgetType' => $type, 'settings' => $set, 'elements' => array() ); };
+$d_div = function ( $px ) use ( $d_el ) { return $d_el( 'html', array( 'html' => '<div style="height:' . $px . 'px">Aviso</div>' ) ); };
+$d_tpl = wp_insert_post( array( 'post_type' => 'elementor_library', 'post_status' => 'publish', 'post_title' => 'Lo de adentro' ) );
+$GLOBALS['meta'][ $d_tpl ] = array( '_elementor_edit_mode' => 'builder', '_elementor_template_type' => 'section', '_elementor_data' => json_encode( array( $d_div( 50 ) ) ) );
+foreach ( array(
+	'un HTML de 50 a 1500 px'       => array( array( $d_div( 50 ) ), array(), function () use ( $win, $d_div ) { $GLOBALS['meta'][ $win ]['_elementor_data'] = json_encode( array( $d_div( 1500 ) ) ); } ),
+	'su CSS, de un color a 100vh'   => array( array( $d_div( 50 ) ), array( 'custom_css' => 'selector{color:red}' ), function () use ( $win ) { $GLOBALS['meta'][ $win ]['_elementor_page_settings']['custom_css'] = 'selector .dialog-message{height:100vh}'; } ),
+	'la plantilla que lleva'        => array( array( $d_el( 'template', array( 'template_id' => (string) $d_tpl ) ) ), array(), function () use ( $d_tpl, $d_div ) { $GLOBALS['meta'][ $d_tpl ]['_elementor_data'] = json_encode( array( $d_div( 1500 ) ) ); } ),
+) as $what => $case ) {
+	$GLOBALS['meta'][ $d_tpl ]['_elementor_data']        = json_encode( array( $d_div( 50 ) ) );
+	$GLOBALS['meta'][ $win ]['_elementor_data']          = json_encode( $case[0] );
+	$GLOBALS['meta'][ $win ]['_elementor_page_settings'] = array( 'close_button' => '', 'overlay' => 'yes', 'hide_title' => 'yes' ) + $case[1];
+	$r  = $D::execute( array( 'action' => 'set', 'post_id' => $win, 'settings' => array( 'close_button' => true ) ) );
+	$in = array( 'action' => 'undo', 'change_id' => $r['change_id'] ?? '' );
+	$c2 = $D::card_filter( null, $DES, $in );
+	check( $c2 && empty( $c2['ack'] ), "D23: $what: sin cambios, deshacer no pregunta: " . $msg( $r ) . t_json( $c2 ) );
+	$case[2]();
+	$c2 = $D::card_filter( null, $DES, $in );
+	check( ! empty( $c2['ack'] ) && false !== strpos( $c2['text'], 'No pude saber' ), "D23: $what: si cambió entre tanto, deshacer pregunta: " . t_json( $c2 ) );
+	$z = $run( $DES, $in );
+	check( true === ( $z['needs_confirmation'] ?? null ) && 'yes' === $GLOBALS['meta'][ $win ]['_elementor_page_settings']['close_button'], "D23: $what: y por el MCP, segundo paso sin escribir: " . t_json( $z ) );
+}
 foreach ( glob( $GLOBALS['d_up'] . '/*' ) as $f ) unlink( $f );
 rmdir( $GLOBALS['d_up'] );
 @unlink( sys_get_temp_dir() . '/digi-fuera-' . getmypid() . '.woff' );
