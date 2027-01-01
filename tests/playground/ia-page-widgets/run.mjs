@@ -325,6 +325,30 @@ if ( modes.includes( 'chat' ) ) {
 	expect( selfBack.ok?.ok && same( selfBack.arbol, lista.arbol ), 'y se deshace', selfBack.error || selfBack.ok );
 	const selfFree = await mcp( lista.post, 'digitalisimo-ia/dynamic-list', { action: 'add', post_id: lista.post, type: 'post', count: 1 }, { como: 1 } );
 	expect( selfFree.ok?.ok && same( selfFree.arbol.filter( ( el ) => lista.arbol.some( ( x ) => x.id === el.id ) ), lista.arbol ), 'y sin HTML libre, lo demás de la página queda idéntico', selfFree.error || selfFree.ok );
+	// Una página con un listado de entradas, sin HTML libre: se guarda entero (también lo que corre después de guardar) y sale con su CSS.
+	const publicCss = async ( id ) => {
+		const get = async ( path ) => ( await fetch( base + path, { headers: { Host: host } } ) ).text();
+		const html = await get( `/?page_id=${ id }` );
+		const href = ( html.match( new RegExp( `href=["']([^"']*/post-${ id }\\.css[^"']*)` ) ) || [] )[ 1 ];
+		return ( href ? await get( new URL( href, 'http://x' ).pathname ) : '' ) + ( html.match( new RegExp( `<style id=["']elementor-post-${ id }["'][^>]*>([\\s\\S]*?)</style>` ) ) || [ '', '' ] )[ 1 ];
+	};
+	const skins = await api( '/chat', { paso: 'pieles', post } );
+	expect( skins.mirados > 100 && Object.keys( skins.mal ).length === 0, `leer los controles de un widget no hace reventar lo que se guarda después (${ skins.mirados } widgets)`, skins.mal || skins );
+	const failedAfter = ( got ) => /sí quedó guardado|falló|null given/.test( JSON.stringify( got.ok || got.error || '' ) + JSON.stringify( got.php ) );
+	for ( const [ estado, tipo ] of [ [ 'publish', 'digitalisimo-posts' ], [ 'draft', 'digitalisimo-posts' ], [ 'publish', 'posts' ] ] ) {
+		const list = await api( '/chat', { paso: 'entradas', estado, tipo, como: 1 } );
+		const name = `página ${ estado === 'draft' ? 'en borrador' : 'publicada' } con ${ tipo }`;
+		if ( estado === 'publish' ) {
+			await publicCss( list.post );
+		}
+		const tint = await mcp( list.post, 'digitalisimo-ia/page-widgets', { action: 'configure', post_id: list.post, element_id: 'cha0001', settings: { title_color: '#1a2b3c' } }, { como: 1 } );
+		expect( tint.ok?.ok && ! failedAfter( tint ), `${ name }: cambiar otra pieza se guarda sin que nada falle después`, [ tint.ok || tint.error || tint, tint.php ] );
+		const more = await mcp( list.post, 'digitalisimo-ia/page-widgets', { action: 'add', post_id: list.post, widget_type: 'digitalisimo-posts', settings: { classic_posts_per_page: 3, _background_background: 'classic', _background_color: '#3c2b1a' }, place: { after: 'cha0001' } }, { como: 1 } );
+		expect( more.ok?.ok && ! failedAfter( more ), `${ name }: agregar otro listado, igual`, [ more.ok || more.error || more, more.php ] );
+		const out = await mcp( list.post, 'elementor/publish-document', { post_id: list.post }, { como: 1 } );
+		const css = await publicCss( list.post );
+		expect( ! out.error && /#1a2b3c/i.test( css ) && /#3c2b1a/i.test( css ) && css.includes( `.elementor-element-${ more.ok?.element_id }` ), `${ name }: publicada, el CSS que recibe el visitante trae las dos reglas nuevas`, [ out.error, css.length, more.ok?.element_id ] );
+	}
 	// Dos personas: la editora deja algo sin publicar en una página sin código; quien administra la cambia después; ella publica.
 	const two = await api( '/chat', { paso: 'pagina' } );
 	await mcp( two.post, 'digitalisimo-ia/page-widgets', { action: 'remove', post_id: two.post, element_id: 'chh0001' } );

@@ -1127,6 +1127,37 @@ function digi_pw_chat( WP_REST_Request $r ) {
 		update_post_meta( $post, '_elementor_template_type', 'wp-page' );
 		\Elementor\Plugin::$instance->documents->get( $post, false )->save( array( 'elements' => $tree ) );
 		delete_option( 'digi_pw_rastro' );
+	} elseif ( 'pieles' === $step ) {
+		// De cada widget del sitio: leer sus controles de la instancia del tipo, que no tiene datos, y después lo que el constructor le
+		// pide a uno de verdad al guardar la página. Ninguno puede reventar.
+		$plugin = \Elementor\Plugin::$instance;
+		$out    = array( 'mirados' => 0, 'mal' => array() );
+		foreach ( $plugin->widgets_manager->get_widget_types() as $name => $type ) {
+			try {
+				$type->get_controls();
+				$one = $plugin->elements_manager->create_element_instance( array( 'id' => 'chz0001', 'elType' => 'widget', 'widgetType' => $name, 'settings' => array(), 'elements' => array() ) );
+				if ( $one ) {
+					$one->get_style_depends();
+					$one->get_script_depends();
+					$one->get_settings_for_display();
+					++$out['mirados'];
+				}
+			} catch ( \Throwable $e ) {
+				$out['mal'][ $name ] = $e->getMessage();
+			}
+		}
+	} elseif ( 'entradas' === $step ) {
+		// Una página con un listado de entradas, con su CSS ya hecho; la deja quien administra.
+		$who  = get_current_user_id();
+		wp_set_current_user( 1 );
+		$post = wp_insert_post( array( 'post_type' => 'page', 'post_status' => (string) $r->get_param( 'estado' ), 'post_title' => 'Con entradas', 'post_author' => 1 ) );
+		update_post_meta( $post, '_elementor_edit_mode', 'builder' );
+		update_post_meta( $post, '_elementor_template_type', 'wp-page' );
+		$w = function ( $id, $type, $own ) { return array( 'id' => $id, 'elType' => 'widget', 'widgetType' => $type, 'settings' => $own, 'elements' => array() ); };
+		\Elementor\Plugin::$instance->documents->get( $post, false )->save( array( 'elements' => array( array( 'id' => 'chc0001', 'elType' => 'container', 'settings' => array(), 'isInner' => false, 'elements' => array( $w( 'cha0001', 'heading', array( 'title' => 'Uno' ) ), $w( 'chp0001', (string) $r->get_param( 'tipo' ), array( 'classic_posts_per_page' => 2, 'classic_masonry' => 'yes' ) ) ) ) ) ) );
+		\Elementor\Core\Files\CSS\Post::create( $post )->update();
+		wp_set_current_user( $who );
+		sleep( 1 );
 	} elseif ( 'mcp' === $step ) {
 		$res = wp_get_ability( (string) $r->get_param( 'herramienta' ) )->execute( (array) $r->get_param( 'entrada' ) );
 		$out = is_wp_error( $res ) ? array( 'error' => $res->get_error_message() ) : array( 'ok' => $res );

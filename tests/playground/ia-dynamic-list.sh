@@ -19,6 +19,8 @@
 #   E  categoría mal escrita o vacía, o una página que no es del constructor: no crea nada y dice las parecidas
 #   F  cambiar una sección en su lugar y deshacer
 #   K  convertir tarjetas hechas a mano en listas (una tarjeta, su acomodo, el color y el peso de su título, deshacer)
+#   S  (chico, red) una persona sin permiso de HTML libre agrega y convierte, en borrador y publicada, y el CSS público
+#      trae las reglas de cada sección nueva
 #   W  (chico) pestañas, acordeón y carrusel REALES del constructor con tarjetas dentro: convert no cruza la frontera
 #      de un widget; las deja idénticas, las nombra con su motivo y cambia sólo la sección normal
 #   G  las cuatro variantes en Chrome, en escritorio y en celular: columnas, la destacada, sin desbordes, fotos

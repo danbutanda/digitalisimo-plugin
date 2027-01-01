@@ -9,6 +9,8 @@
 //   F  cambiar una sección en su lugar y deshacer
 //   K  convertir: una página con secciones de tarjetas hechas a mano pasa a listas automáticas con un solo pedido y una
 //      sola tarjeta, en su lugar y con su título; se deshace; y el esquema de `posts` manda a la herramienta
+//   S  (chico, red) una persona sin HTML libre agrega y convierte, en borrador y publicada: se guarda entero, el visitante lo ve y el
+//      CSS público trae las reglas de cada sección nueva
 //   W  (chico) pestañas, acordeón y carrusel REALES con tarjetas dentro: convert no cruza la frontera de un widget
 //   G  las cuatro variantes en Chrome (escritorio y celular), con capturas
 //   P  rendimiento en el sitio grande · M  qué expone el MCP del constructor (notas) · X  una red: todo en su sitio
@@ -406,6 +408,30 @@ try {
     const ids = (t) => j(t, null).replace(/"(styles|editor_settings|interactions)":\{[^]*?\}/g, '').match(/"id":"[^"]+"/g);
     mHtml = await visit(manual.id);
     check('K7', mUndo.deshecho === true && sections(mHtml).length === 0 && /A mano: /.test(mHtml) && j(ids(mAfter.tree)) === j(ids(mBefore.tree)), 'deshacer devuelve las tarjetas de antes, en su orden', j([mUndo, mAfter.tree]).slice(0, 700));
+  }
+
+  /* ------------------------------------------------------------------ S: una persona sin HTML libre, de la petición a lo que ve el visitante */
+  if (!big) {
+    start('S · Sin permiso de HTML libre: se guarda, se publica y sale con sus estilos');
+    const hers = (name, input) => step('ability', { name, input, as: 'sin_html' });
+    for (const estado of ['publish', 'draft']) {
+      for (const [what, input, count] of [['agregar', { action: 'add', type: 'post', term: CAT, count: 3 }, 1], ['convertir', { action: 'convert' }, 2]]) {
+        const page = await step('sin_html', { site: kind, cats: [CAT, CAT2], estado });
+        if (estado === 'publish') await visit(page.id);
+        await new Promise((done) => setTimeout(done, 1200));
+        const did = await hers('digitalisimo-ia/dynamic-list', { ...input, post_id: page.id });
+        const live = await hers('elementor/publish-document', { post_id: page.id });
+        const html = await visit(page.id);
+        const seen = sections(html);
+        const ids = seen.map((x) => (x.html.match(/\belementor-element-([0-9a-z]+)\b/) || [])[1]);
+        const href = (html.match(new RegExp(`href=["']([^"']*/post-${page.id}\\.css[^"']*)`)) || [])[1];
+        const css = (href ? (await request('GET', new URL(href.replace(/&#038;|&amp;/g, '&'), 'http://x').pathname)).text : '') + (html.match(new RegExp(`<style id=["']elementor-post-${page.id}["'][^>]*>([\\s\\S]*?)</style>`)) || ['', ''])[1];
+        const name = `${what} en una página ${estado === 'draft' ? 'en borrador' : 'publicada'}`;
+        check(`S1-${what}-${estado}`, page.estado === estado && page.css && did.ok === true && !/sí quedó guardado|falló/.test(j(did)), `${name}: se guarda entero, sin que nada falle después`, j([page, did]).slice(0, 700));
+        check(`S2-${what}-${estado}`, !live.error && seen.length === count && seen.every((x) => x.titles.length >= 3), `${name}: publicada, el visitante la ve`, j([live, seen.map((x) => x.titles)]).slice(0, 700));
+        check(`S3-${what}-${estado}`, ids.length === count && ids.every((id) => id && css.includes(`.elementor-element-${id}`)), `${name}: el CSS público trae las reglas de cada sección nueva`, j({ ids, href, bytes: css.length }));
+      }
+    }
   }
 
   /* ------------------------------------------------------------------ W: pestañas, acordeón y carrusel reales */

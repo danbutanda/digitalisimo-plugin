@@ -592,6 +592,29 @@ part( 'revision', async () => {
 	await yes( await ask( { action: 'turn_on', template_id: trap } ) );
 	const again = await ask( { action: 'settings', template_id: trap, settings: { close_button: '', prevent_close_on_background_click: 'yes' } } );
 	expect( ! again.tarjeta && /cómo cerrarla/.test( again.resultado?.detalle || '' ), 'ni se le quita la salida estando encendida', again );
+	// Tocar fuera sólo cuenta si en un celular queda dónde; y un cierre escondido ahí no cuenta.
+	const px = ( size, unit = 'px' ) => ( { unit, size } );
+	const spot = { lugares: [ 'include/singular/page/' + P.contacto ] };
+	const quit = { url: '#elementor-action%3Aaction%3Dpopup%3Aclose%26settings%3D' + encodeURIComponent( Buffer.from( '{"do_not_show_again":""}' ).toString( 'base64' ) ), is_external: '', nofollow: '' };
+	let turn = 0;
+	const window_of = async ( kids, ajustes ) => ask( { action: 'turn_on', template_id: await plantilla( 'popup', `Tocar fuera ${ ++turn }`, kids, { ...spot, ajustes: { close_button: '', overlay: 'yes', ...ajustes } } ) } );
+	const title = w( 'f000011', 'heading', { title: 'PROMO' } ), space = ( n ) => w( 'f000012', 'spacer', { space: px( n ) } ), picture = w( 'f000013', 'image', { image: { url: `http://${ host }/foto.jpg`, id: '' } } );
+	const closer = ( more = {} ) => w( 'f000014', 'button', { text: 'Cerrar', link: quit, ...more } );
+	for ( const [ what, kids, ajustes ] of [
+		[ 'más alta que un celular', [ title, space( 900 ) ], {} ],
+		[ 'de alto a la medida más alto que un celular', [ title ], { height_type: 'custom', height: px( 900 ) } ],
+		[ 'de toda la pantalla sólo en celular', [ title ], { width: px( 100, 'vw' ), height_type: 'custom', height: px( 300 ), height_mobile: px( 100, 'vh' ) } ],
+		[ 'con su cierre escondido en celular', [ title, closer( { hide_mobile: 'hidden-mobile' } ), space( 900 ) ], {} ],
+	] ) {
+		const no = await window_of( kids, ajustes );
+		expect( ! no.tarjeta && /cómo cerrarla/.test( no.resultado?.detalle || '' ), `una ventana ${ what }, que sólo se quita tocando fuera, no se enciende`, no.tarjeta || no.resultado );
+	}
+	for ( const [ what, kids, ack ] of [ [ 'baja', [ title, space( 50 ) ], false ], [ 'alta con su cierre a la vista', [ title, closer(), space( 900 ) ], false ], [ 'con una foto, que no se sabe cuánto mide', [ title, picture ], true ] ] ) {
+		const si = await window_of( kids, {} );
+		expect( si.tarjeta && !! si.tarjeta.ack === ack && /No pude saber cuánto ocupa/.test( si.tarjeta.text ) === ack, `una ventana ${ what }: ${ ack ? 'se pregunta con casilla' : 'sin preguntas' }`, si.tarjeta || si.resultado );
+		const done = si.tarjeta ? await yes( si ) : si;
+		expect( done.resultado?.estado === 'ok', `y se enciende (${ what })`, done.resultado );
+	}
 	// Ajustes sin publicar: los propios, y un autoguardado igual que taparía el cambio.
 	await step( 'hacer', { ...WHO, que: 'recien', id: trap, ajustes: { close_button: 'yes', prevent_close_on_background_click: 'yes', width: { unit: 'px', size: 700 } } } );
 	const mine = await ask( { action: 'settings', template_id: trap, settings: { width: 900 } } );

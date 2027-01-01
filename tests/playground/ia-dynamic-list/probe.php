@@ -133,6 +133,16 @@ if ( isset( $_GET['digi_perf'] ) && '' !== digi_dl_token() && hash_equals( digi_
 }
 
 /* ------------------------------------------------------------------ Pasos del ensayo */
+add_filter(
+	'map_meta_cap',
+	function ( $caps, $cap, $who ) {
+		$user = 'unfiltered_html' === $cap ? get_userdata( (int) $who ) : null;
+		return $user && 'sin_html' === $user->user_login ? array( 'do_not_allow' ) : $caps;
+	},
+	99,
+	3
+);
+
 add_action(
 	'wp_loaded',
 	function () {
@@ -248,6 +258,15 @@ function digi_dl_step( $do, array $body ) {
 			return digi_dl_manual( (string) $body['site'], (array) $body['cats'] );
 		case 'nested':
 			return digi_dl_nested();
+		case 'sin_html':
+			// Una editora sin permiso de HTML libre (`as` => `sin_html`), y una página publicada o en borrador con su CSS ya hecho.
+			if ( ! get_user_by( 'login', 'sin_html' ) ) {
+				wp_insert_user( array( 'user_login' => 'sin_html', 'user_pass' => wp_generate_password(), 'role' => 'editor', 'display_name' => 'Sin HTML' ) );
+			}
+			$id = (int) digi_dl_manual( (string) $body['site'], (array) $body['cats'] )['id'];
+			wp_update_post( array( 'ID' => $id, 'post_status' => (string) $body['estado'] ) );
+			\Elementor\Core\Files\CSS\Post::create( $id )->update();
+			return array( 'id' => $id, 'estado' => get_post_status( $id ), 'css' => '' !== (string) \Elementor\Core\Files\CSS\Post::create( $id )->get_meta( 'status' ) );
 		case 'inject':
 			// Lo que una persona agrega a mano en el editor: un botón al final de una sección, en lo pendiente.
 			$id       = (int) $body['post_id'];
