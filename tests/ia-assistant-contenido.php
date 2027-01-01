@@ -342,6 +342,8 @@ $a = $ask( array( 'action' => 'restore', 'post' => 'Precios' ) );
 check( $no_card( $a ) && false !== strpos( $detail( $a ), 'no está en la papelera' ), 'C8: ni se saca de la papelera lo que no está ahí' );
 
 /* ---------------- C9: versiones ---------------- */
+// El año sólo se dice cuando no es el de hoy: desde 2027 estas fechas lo llevan y la prueba no debe caducar.
+$sin_ano = static function ( $t ) { return str_replace( 'diciembre de 2026 a las', 'diciembre a las', $t ); };
 $P( $promo )->post_content = 'Primera versión';
 $v1 = make_revision( $promo, 2, '2026-12-02 16:15:00' );
 $P( $promo )->post_content = 'Segunda versión';
@@ -349,9 +351,9 @@ $v2 = make_revision( $promo, 1, '2026-12-03 10:05:00' );
 $ids[] = $v1; $ids[] = $v2;
 $found = $ab->execute( array( 'action' => 'search', 'post' => 'Promoción de diciembre' ) );
 $vers  = $found['entradas'][0]['versiones'] ?? array();
-check( 2 === count( $vers ) && 'Eli Editora' === ( $vers[1]['quien'] ?? '' ) && false !== strpos( (string) ( $vers[1]['fecha'] ?? '' ), 'miércoles 2 de diciembre a las 4:15 p. m.' ) && true === ( $vers[0]['igual_a_la_de_ahora'] ?? null ), 'C9: search lista las versiones en llano (fecha y quién): ' . json_encode( $vers, JSON_UNESCAPED_UNICODE ) );
+check( 2 === count( $vers ) && 'Eli Editora' === ( $vers[1]['quien'] ?? '' ) && false !== strpos( $sin_ano( (string) ( $vers[1]['fecha'] ?? '' ) ), 'miércoles 2 de diciembre a las 4:15 p. m.' ) && true === ( $vers[0]['igual_a_la_de_ahora'] ?? null ), 'C9: search lista las versiones en llano (fecha y quién): ' . json_encode( $vers, JSON_UNESCAPED_UNICODE ) );
 $a = $ask( array( 'action' => 'restore_revision', 'post' => 'Promoción de diciembre', 'revision_id' => $v1 ) );
-check( 0 === strpos( $a['card']['text'] ?? '', 'La entrada «Promoción de diciembre» vuelve a la versión del miércoles 2 de diciembre a las 4:15 p. m., que guardó Eli Editora.' ), 'C9: la tarjeta dice a qué versión: ' . ( $a['card']['text'] ?? json_encode( $a['tool'], JSON_UNESCAPED_UNICODE ) ) );
+check( 0 === strpos( $sin_ano( $a['card']['text'] ?? '' ), 'La entrada «Promoción de diciembre» vuelve a la versión del miércoles 2 de diciembre a las 4:15 p. m., que guardó Eli Editora.' ), 'C9: la tarjeta dice a qué versión: ' . ( $a['card']['text'] ?? json_encode( $a['tool'], JSON_UNESCAPED_UNICODE ) ) );
 check( 'Segunda versión' === $P( $promo )->post_content, 'C9: antes de «Sí» no cambia' );
 $yes( $a );
 check( 'Primera versión' === $P( $promo )->post_content, 'C9: regresa a la versión elegida' );
