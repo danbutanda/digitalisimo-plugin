@@ -575,7 +575,7 @@ $aut = $auto( $old, 2, array() );
 $GLOBALS['meta'][ $aut ]['_elementor_data'] = json_encode( array( $box( 'zz', array( $w( 'template', array( 'template_id' => (string) $loop ) ) ) ) ) );
 $GLOBALS['posts'][ $aut ]->post_modified_gmt = '2020-01-01 00:00:00';
 check( ! $has( $card_of( array( 'action' => 'turn_off', 'template_id' => $loop ) )['text'], 'Página al día' ), 'T27: un autoguardado más viejo que la página no es trabajo sin publicar' );
-$GLOBALS['posts'][ $aut ]->post_modified_gmt = '2027-06-01 00:00:00';
+$GLOBALS['posts'][ $aut ]->post_modified_gmt = '2097-06-01 00:00:00';
 check( $has( $card_of( array( 'action' => 'turn_off', 'template_id' => $loop ) )['text'], 'Página al día' ), 'T27: uno más nuevo, sí' );
 
 /* ---------------- T27: ventanas que sí se pueden cerrar, o que no tapan ---------------- */
@@ -614,8 +614,8 @@ check( 'no_way_out' === $code_of( $mcp( array( 'action' => 'conditions', 'templa
 foreach ( array( array( array( 'include/singular/page/5' ), array( 'include/singular/page' ), true ), array( array( 'include/singular/page' ), array( 'include/singular/page/5' ), false ), array( array( 'include/singular/post' ), array( 'include/general', 'exclude/singular/page' ), false ), array( array( 'include/singular/pagex' ), array( 'include/singular/page' ), false ), array( array(), array( 'include/general', 'exclude/singular/page' ), true ) ) as $case ) check( $case[2] === $P::within( $case[0], $case[1] ), 'T27: ' . t_json( $case ) );
 foreach ( array( array( array( 'times' => 50 ), false ), array( array( 'times' => 2 ), true ), array( array( 'times' => 2, 'period' => 'day' ), false ) ) as $case ) check( $case[1] === ! is_wp_error( $r = $mcp( array( 'action' => 'settings', 'template_id' => $win7, 'rules' => array( 'times' => $case[0] ) ) ) ), 'T27: ' . ( $case[1] ? 'bajarle' : 'subirle' ) . ' las veces: ' . t_json( $case[0] ) . $msg( $r ) );
 foreach ( array(
-	array( array( 'schedule' => array( 'start_date' => '', 'end_date' => '2027-02-01 10:00', 'timezone' => 'site' ) ), array( 'schedule' => array( 'start_date' => '', 'end_date' => '2027-03-01 10:00', 'timezone' => 'site' ) ), true ),
-	array( array( 'schedule' => array( 'start_date' => '', 'end_date' => '2027-02-01 10:00', 'timezone' => 'site' ) ), array( 'schedule' => array( 'start_date' => '', 'end_date' => '2027-01-15 10:00', 'timezone' => 'site' ) ), false ),
+	array( array( 'schedule' => array( 'start_date' => '', 'end_date' => '2097-02-01 10:00', 'timezone' => 'site' ) ), array( 'schedule' => array( 'start_date' => '', 'end_date' => '2097-03-01 10:00', 'timezone' => 'site' ) ), true ),
+	array( array( 'schedule' => array( 'start_date' => '', 'end_date' => '2097-02-01 10:00', 'timezone' => 'site' ) ), array( 'schedule' => array( 'start_date' => '', 'end_date' => '2097-01-15 10:00', 'timezone' => 'site' ) ), false ),
 	array( array( 'devices' => array( 'devices' => array( 'desktop' ) ) ), array( 'devices' => array( 'devices' => array( 'desktop', 'mobile' ) ) ), true ),
 	array( array( 'page_views' => array( 'views' => 5 ) ), array( 'page_views' => array( 'views' => 2 ) ), true ),
 	array( array(), array( 'times' => array( 'times' => 1 ) ), false ),
@@ -676,7 +676,7 @@ $cont  = function ( array $kids, array $set = array() ) use ( $box ) { return ar
 $h     = function ( $t, array $more = array() ) use ( $w ) { return $w( 'heading', array( 'title' => $t ) + $more ); };
 $ed    = function ( $t, array $more = array() ) use ( $w ) { return $w( 'text-editor', array( 'editor' => $t ) + $more ); };
 $btn   = $w( 'button', array( 'text' => 'Ver más' ) );
-$count_down = $w( 'countdown', array( 'due_date' => '2027-06-01 10:00' ) );
+$count_down = $w( 'countdown', array( 'due_date' => '2097-06-01 10:00' ) );
 $inner = $make( 'section', 'Dentro', array( $h( 'Envío gratis' ) ), 'publish' );
 $atom  = array( 'id' => 'v4', 'elType' => 'e-flexbox', 'settings' => array(), 'elements' => array( $h( 'Hola' ) ), 'styles' => array( 'e-1' => array( 'variants' => array( array( 'props' => array( 'min-height' => array( 'value' => $px( 100, 'vh' ) ) ) ) ) ) ) );
 foreach ( array(

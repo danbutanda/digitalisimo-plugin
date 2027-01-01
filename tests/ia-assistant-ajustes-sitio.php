@@ -365,7 +365,7 @@ list( $status ) = $result( $approve( $p ) );
 $pages = $sent()['datos']['paginas'] ?? array();
 check( 'ok' === $status && 'publish' === $st( $ene ) && '0' === (string) $opt( 'page_for_posts' ) && false !== strpos( (string) ( $pages[0]['nota'] ?? '' ), 'Ya le tocaba publicarse' ), 'A8: la fecha pasó antes del «Sí»: se deshace y lo dice: ' . $status . ' ' . json_encode( $sent(), JSON_UNESCAPED_UNICODE ) );
 // Una página programada se publica ya (con wp_publish_post, que no la deja programada).
-$prog = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'future', 'post_title' => 'Portada de enero', 'post_date' => '2027-01-01 10:00:00', 'post_author' => 1 ) );
+$prog = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'future', 'post_title' => 'Portada de enero', 'post_date' => '2099-01-01 10:00:00', 'post_author' => 1 ) );
 $p    = $propose( array( 'action' => 'update', 'posts_page' => 'Portada de enero' ), 'las noticias en Portada de enero' );
 check( '«Portada de enero» está programada para más adelante: la voy a publicar y poner como la página donde se ven tus entradas (antes: no tenían una página propia).' === ( $p['card'][0]['action']['text'] ?? '' ), 'A8: programada, para las entradas: ' . ( $p['card'][0]['action']['text'] ?? json_encode( $p['tool'], JSON_UNESCAPED_UNICODE ) ) );
 $approve( $p );
