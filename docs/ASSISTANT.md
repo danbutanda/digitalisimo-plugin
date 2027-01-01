@@ -2343,7 +2343,12 @@ Lo que las revisiones dejaron anotado sin que perdiera datos, cerrado en una sol
   espacio a los lados, el alto y cuántas cosas no se saben medir, y pregunta si sale una pantalla que antes se sabía. También pregunta
   si cambia una de las que no se saben medir: otra foto, un HTML de 50 a 1500 px, el CSS de la ventana a `100vh`. De cada una se guarda
   una firma de lo que puede cambiar su tamaño y cuánto texto lleva (`Digitalisimo_AI_Popup_Marks`): un color, un enlace, unas palabras
-  (hasta unos 100 signos) o un margen de hasta 20 px no preguntan. Ponerle CSS a una que no traía pregunta aunque sea un color. Antes se comparaba
+  (hasta unos 100 signos) o un margen de hasta 20 px no preguntan. Ponerle CSS a una que no traía pregunta aunque sea un color.
+  Como texto sólo cuentan los campos que se pintan (`PAINTED` y `TEXTS`); lo demás entra completo, lleve o no espacios: las clases
+  (`classes`, `_css_classes`, `css_classes`), `var(--a, 900px)`, `repeat(2, 900px)`. Lo que hace un formulario o un enlace (`email_to`,
+  `redirect_to`, `submit_actions`, `form_name`, `required`, `link_to`) no entra. **Límite conocido: crecer de a poco no se acumula.** Cada
+  cambio se compara con lo que había justo antes (100 signos, 40 px de alto, 20 px de margen), así que varios cambios chicos seguidos
+  pueden sumar uno grande sin que se vuelva a preguntar. Antes se comparaba
   sólo el alto en un celular: una ventana de 250 px con CSS propio pasaba a `100vw`, y una de 640 px a 1600, sin preguntar. Angosta o con alto fijo también es «quizá» si trae CSS propio (en
   la ventana, en una pieza o en una plantilla enlazada) o un ajuste que no se conoce. La pregunta nombra las pantallas de la duda
   (`unsure()`), y las que el sitio no usa no cuentan (`Widget_Schema::has_screen()`). Si el celular de un sitio termina antes de lo de
@@ -2386,6 +2391,8 @@ Lo que las revisiones dejaron anotado sin que perdiera datos, cerrado en una sol
   un `@import` escrito en un párrafo) no cuenta como que ya estaba; un `<title>` duerme lo suyo sólo fuera de un `<svg>`. Se lee en
   una sola pasada (`each_asleep()`): con 3000 `<style>` tardaba 13 segundos.
 - **Sin HTML libre, un patrón no se borra ni se saca de la papelera si con eso perdería algo**: WordPress lo guarda otra vez y lo limpia.
+  Si sólo lo escribió de otra forma, al deshacer no se dice «como estaba» sino que se ve igual y, si es el caso, que una foto perdió sus
+  tamaños alternos (`srcset`).
   Se niega si se pierde código o algo que se ve (un mapa, un formulario); que lo escriba de otra forma (`<hr/>` por `<hr>`, «&» por
   `&amp;`, los atributos en otro orden) no es perder (`Content_Parts::strips()`). El CSS guardado en los datos de un bloque
   (`style.css`) se compara sin decodificar, porque ahí `&gt;` sí lo rompe. Una foto que sólo trae `srcset` y los datos para buscadores
@@ -2406,8 +2413,8 @@ Lo que las revisiones dejaron anotado sin que perdiera datos, cerrado en una sol
   porque con eso se ejecuta, y se tapa en cuanto se contesta). La tarjeta sigue diciendo que el texto lleva código y a qué sitios llama.
   Como lo leído sale tapado, guardar de vuelta un texto con «••••» se niega (`brings_cover()`): borraría la clave.
 - **Al deshacer, cada clave vuelve sólo a donde estaba.** Si la que había ya no está en la página, ese dato queda vacío y la nota dice
-  cuál («leads › webhook»); nunca se rellena con la de otro. Si la dirección no se puede separar del texto (lleva letras de control, o PHP no
-  termina de buscar), se tapa el texto entero y no regresa: la tarjeta lo dice antes de cambiarlo o quitarlo, con casilla o segundo paso por el MCP.
+  cuál («leads › webhook»); nunca se rellena con la de otro. Si la dirección no se puede separar del texto (lleva letras de control, o es
+  un texto hecho de miles de grupos sin cerrar y se llega al tope de lo que se recorre, `Webhook_Text::MOST`), se tapa el texto entero y no regresa: la tarjeta lo dice antes de cambiarlo o quitarlo, con casilla o segundo paso por el MCP.
 
 Límite conocido de los webhooks en un texto: no se reconoce la dirección suelta en un párrafo («nuestro webhook es https://…»), la que está
 guardada en una variable con otro nombre, la que se arma por partes (`"https://…" + clave`) ni la que va codificada dentro de otra
