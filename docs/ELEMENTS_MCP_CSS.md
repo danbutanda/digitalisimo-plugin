@@ -190,8 +190,13 @@ Si se borra la última clave, se borra la meta (el núcleo no guarda unos ajuste
   conservado pasa a ser un segundo más nuevo que ella: si no, el editor (`Document::get_newer_autosave()`) y la
   publicación de componentes dejarían de verlo como cambios pendientes.
 - **kses.** Para quien no tiene `unfiltered_html` (en una red, el administrador de cada sitio), `Document::save()` pasa
-  kses por todos los ajustes. Una clave que no vino y que sólo cambió por kses (`.a > .b` → `.a &gt; .b` en el CSS del
-  kit) vuelve a su valor guardado: la escribió alguien con permiso y esta petición no la tocó.
+  kses por todos los ajustes, y el `sanitize_callback` de la meta (`Elementor_Post_Meta::sanitize_page_settings()`) otra
+  vez. Lo que la petición deja idéntico y sólo cambió por kses (`.a > .b` → `.a &gt; .b` en el CSS) se guarda con sus
+  mismos caracteres: ya estaba en ese documento. Va como último saneado de la meta, sólo mientras dura ese guardado
+  (`shield()`, `keep_raw()`), y por eso también sale bien el CSS del kit; antes se devolvía después con otro
+  `update_metadata()`, que volvía a pasar por ese saneado y no servía. Lo nuevo o cambiado se limpia como siempre, y un
+  valor que no es el que ya estaba en esa misma clave (o en esa misma fila, por `_id`, de una lista del kit) no pasa.
+  Vale igual para las demás herramientas que combinan (abajo).
 - **Otras herramientas.** Auditadas: `build-composition`, `manage-elements` (guardan sólo `elements`; el autoguardado
   se crea copiando todas las metas), `manage-default-styles` (una entrada por etiqueta, combinada por punto de corte),
   `manage-global-variable` (lee y guarda la colección completa), `manage-site-parts` (reemplaza las condiciones sólo si

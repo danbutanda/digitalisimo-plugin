@@ -29,8 +29,9 @@ defined( 'ABSPATH' ) || exit;
  *   (`Page\Manager::ajax_before_save_settings()`), que en el MCP guarda los cambios pendientes de `build-composition`
  *   o `manage-elements`; durante la herramienta no se borra ningún autoguardado de ese documento, y cada uno recibe las
  *   claves pedidas y las que cambiaron, porque `publish-document` lo promueve entero y desharía la actualización.
- *   kses: para quien no tiene `unfiltered_html`, el núcleo pasa kses por todos los ajustes; una clave que no vino y que
- *   sólo cambió por kses vuelve a su valor guardado (la escribió alguien con permiso).
+ *   kses: para quien no tiene `unfiltered_html`, el núcleo pasa kses por todos los ajustes dos veces (`Document::save()` y
+ *   el `sanitize_callback` de la meta, `Elementor_Post_Meta::sanitize_page_settings()`); lo que la petición deja tal como
+ *   estaba se guarda con sus mismos caracteres (ya estaba en ese documento; shield()). Vale para las dos combinaciones.
  * - Cualquier otra herramienta del MCP (`elementor/…`, `digitalisimo-…`, también por el proxy del editor) que guarde un
  *   documento con `settings` (`manage-component` manda sólo `overridable_props`; al publicar, sólo el estado y el
  *   título, y el núcleo borraba los demás): `elementor/document/save/data` combina esos ajustes sobre los guardados del
@@ -88,6 +89,12 @@ final class Settings_Merge {
 	/** @var int Petición del proxy del editor en curso (`spl_object_id`), o 0. */
 	private static $proxy = 0;
 
+	/** @var array{0:array,1:array}|null Los ajustes guardados y los combinados del guardado en curso (shield()). */
+	private static $shield = null;
+
+	/** @var string[] Los ganchos que puso shield(). */
+	private static $shield_hooks = array();
+
 	/** @var int Documento de `update-page-settings` en curso: sus autoguardados no se borran. */
 	private static $keep = 0;
 
@@ -110,12 +117,14 @@ final class Settings_Merge {
 	 */
 	public static function before_rest( $response, $handler = null, $request = null ) {
 		self::$proxy = self::is_proxy( $request ) ? spl_object_id( $request ) : 0;
+		self::unshield();
 		return $response;
 	}
 
 	/** `rest_request_after_callbacks`: lo cierra. */
 	public static function after_rest( $response = null, $handler = null, $request = null ) {
 		self::$proxy = 0;
+		self::unshield();
 		return $response;
 	}
 
@@ -138,6 +147,7 @@ final class Settings_Merge {
 				return call_user_func_array( $inner, $params );
 			} finally {
 				array_pop( self::$stack );
+				self::unshield();
 			}
 		};
 		return $args;
@@ -202,6 +212,7 @@ final class Settings_Merge {
 		self::$stack[]         = self::ABILITY;
 		self::$keep            = $id;
 		self::guard( true );
+		self::shield( $id, $before, $merged );
 		try {
 			$result = call_user_func_array( $inner, $params );
 			if ( self::succeeded( $result ) && array() === self::own( $merged ) && array() !== $before ) {
@@ -209,6 +220,7 @@ final class Settings_Merge {
 				delete_metadata( 'post', $id, self::META_KEY );
 			}
 		} finally {
+			self::unshield();
 			self::guard( false );
 			self::$keep = 0;
 			array_pop( self::$stack );
@@ -228,7 +240,7 @@ final class Settings_Merge {
 				$result['post_name'] = (string) get_post_field( 'post_name', $id, 'raw' );
 			}
 		}
-		$after = self::undo_kses( $id, $before, self::stored( $id ), $changes );
+		$after = self::stored( $id );
 		// Las copias de metas propias que no vinieron se dejan de guardar sin perder nada: no se informan.
 		list( $changed, $removed ) = self::diff( self::without_side_keys( $before, $changes ), $after );
 		self::sync_autosaves( $id, $after, array_unique( array_merge( $changed, self::paths( $changes ) ) ) );
@@ -271,6 +283,7 @@ final class Settings_Merge {
 		$stored = self::stored( (int) $post->ID );
 		if ( $stored ) {
 			$data['settings'] = self::merge( self::without_side_keys( self::own( $stored ), $data['settings'] ), $data['settings'], false );
+			self::shield( (int) $post->ID, $stored, $data['settings'] );
 		}
 		return $data;
 	}
@@ -501,6 +514,7 @@ final class Settings_Merge {
 		self::$sent        = array();
 		self::$keep        = 0;
 		self::$proxy       = 0;
+		self::unshield();
 	}
 
 	/** Para las pruebas. */
@@ -593,27 +607,60 @@ final class Settings_Merge {
 	}
 
 	/**
-	 * Para quien no tiene `unfiltered_html`, `Document::save()` pasa kses por todos los ajustes: una clave que no vino y
-	 * que sólo cambió por kses (`a > b` → `a &gt; b` en un CSS) vuelve a su valor guardado. Devuelve la meta final.
+	 * Para quien no tiene `unfiltered_html`: mientras se guardan los ajustes de ese documento, lo que la petición deja tal como
+	 * estaba conserva sus caracteres (kses volvía `a > b` en `a &gt; b` en el CSS que escribió alguien con permiso). Va en el
+	 * saneado de la meta, después del del núcleo: devolverlo con otro `update_metadata()` lo volvía a pasar por él, y el CSS del
+	 * kit ya se había generado con lo dañado.
 	 */
-	private static function undo_kses( int $id, array $before, array $after, array $changes ): array {
-		if ( current_user_can( 'unfiltered_html' ) || ! class_exists( 'Elementor\\Utils', false ) || ! method_exists( 'Elementor\\Utils', 'kses_post_deep' ) ) {
-			return $after;
+	private static function shield( int $id, array $before, array $merged ): void {
+		self::unshield();
+		if ( array() === $before || current_user_can( 'unfiltered_html' ) || ! class_exists( 'Elementor\\Utils', false ) || ! method_exists( 'Elementor\\Utils', 'kses_post_deep' ) ) {
+			return;
 		}
-		$restored = false;
-		foreach ( $before as $key => $value ) {
-			if ( array_key_exists( $key, $changes ) || ! array_key_exists( $key, $after ) || $after[ $key ] === $value ) {
+		self::$shield = array( $before, $merged );
+		// WordPress usa el del tipo de contenido si lo hay, y si no, el general.
+		$hook = 'sanitize_post_meta_' . self::META_KEY;
+		$type = (string) get_post_type( $id );
+		if ( '' !== $type && has_filter( $hook . '_for_' . $type ) ) {
+			$hook .= '_for_' . $type;
+		}
+		self::$shield_hooks = array( $hook );
+		add_filter( $hook, array( __CLASS__, 'keep_raw' ), PHP_INT_MAX );
+	}
+
+	private static function unshield(): void {
+		foreach ( self::$shield_hooks as $hook ) {
+			remove_filter( $hook, array( __CLASS__, 'keep_raw' ), PHP_INT_MAX );
+		}
+		self::$shield       = null;
+		self::$shield_hooks = array();
+	}
+
+	/** El último saneado de la meta mientras dura shield(): cada clave que no cambia vuelve a como estaba guardada. */
+	public static function keep_raw( $value ) {
+		return self::$shield && is_array( $value ) ? self::raw_entries( self::$shield[0], self::$shield[1], $value ) : $value;
+	}
+
+	/** De cada entrada de `$now`: la de `$was` si en `$want` es la misma y sólo la cambió kses; un nivel adentro en los globales y, por `_id`, en las listas del kit. */
+	private static function raw_entries( array $was, array $want, array $now, bool $top = true ): array {
+		foreach ( $was as $key => $old ) {
+			if ( ! array_key_exists( $key, $want ) || ! array_key_exists( $key, $now ) || $now[ $key ] === $old ) {
 				continue;
 			}
-			if ( \Elementor\Utils::kses_post_deep( $value ) === $after[ $key ] ) {
-				$after[ $key ] = $value;
-				$restored      = true;
+			if ( $want[ $key ] === $old ) {
+				$clean = \Elementor\Utils::kses_post_deep( $old );
+				if ( $now[ $key ] === $clean || \Elementor\Utils::kses_post_deep( $clean ) === $now[ $key ] ) {
+					$now[ $key ] = $old;
+				}
+			} elseif ( $top && is_array( $old ) && is_array( $want[ $key ] ) && is_array( $now[ $key ] ) ) {
+				if ( self::GLOBALS === (string) $key ) {
+					$now[ $key ] = self::raw_entries( $old, $want[ $key ], $now[ $key ], false );
+				} elseif ( in_array( (string) $key, self::LISTS, true ) && self::rows_with_id( $old ) && self::rows_with_id( $want[ $key ] ) && self::rows_with_id( $now[ $key ] ) ) {
+					$now[ $key ] = array_values( self::raw_entries( array_column( $old, null, '_id' ), array_column( $want[ $key ], null, '_id' ), array_column( $now[ $key ], null, '_id' ), false ) );
+				}
 			}
 		}
-		if ( $restored ) {
-			update_metadata( 'post', $id, self::META_KEY, wp_slash( $after ) );
-		}
-		return $after;
+		return $now;
 	}
 
 	/**

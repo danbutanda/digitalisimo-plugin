@@ -301,8 +301,15 @@ namespace {
 		$value = $GLOBALS['ms']['meta'][ $id ][ $key ] ?? '';
 		return $single ? $value : ( '' === $value ? array() : array( $value ) );
 	}
+	function get_post_type( $id ) {
+		return array( KIT => 'elementor_library', PAGE => 'page', COMP => 'elementor_component' )[ $id ] ?? 'revision';
+	}
+	/** `sanitize_meta()`: el saneado del tipo de contenido y, si no lo hay, el general. */
 	function update_metadata( $type, $id, $key, $value ) {
-		$GLOBALS['ms']['meta'][ $id ][ $key ] = wp_unslash( $value );
+		$hook = 'sanitize_post_meta_' . $key;
+		$for  = $hook . '_for_' . get_post_type( $id );
+
+		$GLOBALS['ms']['meta'][ $id ][ $key ] = apply_filters( has_filter( $for ) ? $for : $hook, wp_unslash( $value ), $key, 'post', get_post_type( $id ) );
 		return true;
 	}
 	function delete_metadata( $type, $id, $key ) {
@@ -699,6 +706,55 @@ namespace {
 	check( is_array( $r ) && 'selector .titulo > span { color: "azul"; }' === ( ms_meta( PAGE )['custom_css'] ?? '' ) && array( 'hide_title' ) === ( $r['changed_keys'] ?? null ), 'K5: sin unfiltered_html, el CSS guardado (con >) no se reescribe y sólo cambia hide_title' );
 	$r = ms_run( 'elementor/update-page-settings', array( 'post_id' => PAGE, 'settings' => array( 'custom_css' => '.a > .b{}' ) ) );
 	check( '.a &gt; .b{}' === ( ms_meta( PAGE )['custom_css'] ?? '' ), 'K5: lo que sí viene pasa por kses como en el núcleo' );
+
+	// K6: lo mismo con el saneado propio de la meta, que el núcleo registra para cada tipo de contenido
+	// (`Elementor_Post_Meta::sanitize_page_settings()`): devolver lo guardado después, con otro update_metadata(), volvía a pasar por él.
+	$sane = static function ( $value ) {
+		return current_user_can( 'unfiltered_html' ) ? $value : \Elementor\Utils::kses_post_deep( $value );
+	};
+	foreach ( array( 'page', 'elementor_library', 'elementor_component' ) as $type ) {
+		add_filter( 'sanitize_post_meta__elementor_page_settings_for_' . $type, $sane );
+	}
+	$was = ms_page_settings()['custom_css'];
+	foreach ( array( 'otro ajuste' => array( 'hide_title' => 'yes' ), 'otro ajuste y el mismo CSS' => array( 'hide_title' => 'yes', 'custom_css' => $was ) ) as $case => $sent ) {
+		ms_reset();
+		$GLOBALS['ms']['unfiltered'] = false;
+		$r = ms_run( 'elementor/update-page-settings', array( 'post_id' => PAGE, 'settings' => $sent ) );
+		check( is_array( $r ) && array_merge( ms_page_settings(), array( 'hide_title' => 'yes' ) ) === ms_meta( PAGE ) && array( 'hide_title' ) === ( $r['changed_keys'] ?? null ), 'K6: con ' . $case . ', el CSS guardado queda con sus mismos caracteres y no se cuenta' );
+	}
+	foreach ( array( '.a > .b{}' => '.a &gt; .b{}', $was . '.a > .b{}' => str_replace( '>', '&gt;', $was . '.a > .b{}' ), str_replace( '>', '&gt;', $was ) => str_replace( '>', '&gt;', $was ) ) as $sent => $saved ) {
+		ms_reset();
+		$GLOBALS['ms']['unfiltered'] = false;
+		ms_run( 'elementor/update-page-settings', array( 'post_id' => PAGE, 'settings' => array( 'custom_css' => $sent, 'nuevo' => 'x > y' ) ) );
+		check( $saved === ( ms_meta( PAGE )['custom_css'] ?? '' ) && 'x &gt; y' === ( ms_meta( PAGE )['nuevo'] ?? '' ), 'K6: un CSS distinto, aunque lleve el de antes adentro, y una clave nueva pasan por kses' );
+	}
+	$GLOBALS['ms']['meta'][ PAGE ]['_elementor_page_settings'] = ms_page_settings();
+	update_metadata( 'post', PAGE, '_elementor_page_settings', array( 'custom_css' => $was ) );
+	check( str_replace( '>', '&gt;', $was ) === ms_meta( PAGE )['custom_css'], 'K6: al terminar la herramienta, el saneado vuelve a ser el de siempre' );
+	// Las listas y los globales del kit, fila por fila; y el CSS del sitio, que se genera al guardar, sale de lo bueno.
+	ms_reset();
+	$GLOBALS['ms']['unfiltered'] = false;
+	$list = array( array( '_id' => 'aaa1111', 'title' => 'Fondo > claro', 'color' => '#111111' ), array( '_id' => 'bbb2222', 'title' => 'Otro', 'color' => '#222222' ) );
+	$GLOBALS['ms']['meta'][ KIT ]['_elementor_page_settings']['custom_colors'] = $list;
+	$GLOBALS['ms']['meta'][ KIT ]['_elementor_page_settings']['__globals__']   = array( 'a_color' => 'x > y', 'b_color' => 'z' );
+	ms_run( 'elementor/update-page-settings', array( 'post_id' => KIT, 'settings' => array( 'custom_colors' => array( array( '_id' => 'bbb2222', 'title' => 'N > M' ) ), '__globals__' => array( 'b_color' => 'p > q' ) ) ) );
+	$list[1]['title'] = 'N &gt; M';
+	check( $list === ( ms_meta( KIT )['custom_colors'] ?? null ) && array( 'a_color' => 'x > y', 'b_color' => 'p &gt; q' ) === ( ms_meta( KIT )['__globals__'] ?? null ), 'K6: en una lista del kit y en los globales, sólo lo enviado pasa por kses' );
+	// Publicar (otra herramienta que sólo manda el estado) tampoco daña el CSS guardado.
+	ms_reset();
+	$GLOBALS['ms']['unfiltered']                               = false;
+	$GLOBALS['ms']['meta'][ COMP ]['_elementor_page_settings'] = array( 'custom_css' => '.a > .b{}' );
+	wp_register_ability(
+		'elementor/publish-document',
+		array(
+			'execute_callback' => static function ( $input ) {
+				return $GLOBALS['ms']['docs'][ COMP ]->save( array( 'settings' => $input['settings'] ) );
+			},
+		)
+	);
+	ms_run( 'elementor/publish-document', array( 'settings' => array( 'post_status' => 'publish', 'nuevo' => 'x > y' ) ) );
+	check( array( 'custom_css' => '.a > .b{}', 'nuevo' => 'x &gt; y' ) === ms_meta( COMP ) && ! has_filter( 'sanitize_post_meta__elementor_page_settings' ), 'K6: publicar sin unfiltered_html conserva el CSS guardado' );
+	$GLOBALS['ms_hooks'] = array_diff_key( $GLOBALS['ms_hooks'], array_flip( array( 'sanitize_post_meta__elementor_page_settings_for_page', 'sanitize_post_meta__elementor_page_settings_for_elementor_library', 'sanitize_post_meta__elementor_page_settings_for_elementor_component' ) ) );
 
 	// E2: settings vacío no vuelve a guardar nada.
 	ms_reset();
