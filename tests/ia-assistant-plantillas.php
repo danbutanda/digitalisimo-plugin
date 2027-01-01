@@ -695,6 +695,8 @@ foreach ( array(
 	'con un renglón de alto en un color'        => array( array( $ed( '<p style="color:red;line-height:900px">Hola</p>' ) ), false ),
 	'con un video por su dirección'             => array( array( $ed( "<p>https://www.youtube.com/watch?v=abc</p>" ) ), false ),
 	'con una imagen en el texto'                => array( array( $ed( '<img src="/a.jpg">' ) ), false ),
+	'con las figuras que Elements guarda solas' => array( array( $cont( array( $h( 'Hola', array( 'digitalisimo_figures' => array( array( 'shape_type' => 'circle', '_id' => '85a37a6' ) ) ) ) ) ) ), true ),
+	'con esas figuras encendidas'               => array( array( $cont( array( $h( 'Hola', array( 'digitalisimo_figures_enable' => 'yes', 'digitalisimo_figures' => array( array( 'shape_type' => 'circle', '_id' => '85a37a6' ) ) ) ) ) ) ), false ),
 	'con cuatro cuentas atrás'                  => array( array( $cont( array_fill( 0, 4, $count_down ) ) ), false ),
 	'título, cuenta atrás y botón'              => array( array( $cont( array( $h( 'Envío gratis hasta el domingo' ), $count_down, $btn ) ) ), false ),
 	'con texto automático'                      => array( array( $ed( 'x', array( '__dynamic__' => array( 'editor' => '[elementor-tag id="a" name="site-tagline" settings="%7B%7D"]' ) ) ) ), false ),

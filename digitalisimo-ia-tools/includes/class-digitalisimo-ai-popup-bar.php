@@ -19,7 +19,7 @@ final class Digitalisimo_AI_Popup_Bar {
 	const TAGS = array( 'h1' => 40, 'h2' => 32, 'h3' => 28, 'h4' => 24, 'h5' => 20, 'h6' => 18, 'div' => 18, 'span' => 18, 'p' => 18 );
 
 	/* Los ajustes que se admiten, por su nombre sin el tamaño de pantalla. Unos no cambian el alto; los demás se miden. */
-	const LOOK   = '/^(?:_title|_element_id|_element_cache|_id|html_tag|_?z_index|_?border_border|_?border_hover_border|_?border_radius(?:_hover)?|_?(?:hover_)?border_color|_?background_(?:hover_|overlay_|overlay_hover_)?(?:background|color(?:_b)?(?:_stop)?|gradient_(?:type|angle|position)|image|position|repeat|size|attachment|xpos|ypos|opacity|transition|bg_width|slideshow_gallery)|_?background_overlay_(?:background|color(?:_b)?(?:_stop)?|gradient_(?:type|angle|position)|opacity)|_?box_shadow(?:_hover)?_box_shadow_(?:type|position)|_animation(?:_delay)?|animation(?:_duration|_delay)?|hide_(?:desktop|widescreen|laptop|tablet_extra|tablet|mobile_extra|mobile)|_flex_align_self|_element_vertical_align|text_align|align|heading_color|color_text|color_link|color_link_hover|title(?:_hover)?_color(?:_transition_duration)?|text_color|link(?:_hover)?_color(?:_transition_duration)?|(?:button_)?(?:text|hover)_color|button_(?:text|background)_(?:hover_)?color|button_background_(?:hover_)?(?:background|color(?:_b)?(?:_stop)?|gradient_(?:type|angle|position))|button_hover_(?:border_color|transition_duration)|hover_animation|digits_color|label_color|primary_color|secondary_color|hover_primary_color|hover_secondary_color|color)$/';
+	const LOOK   = '/^(?:digitalisimo_figures|_title|_element_id|_element_cache|_id|html_tag|_?z_index|_?border_border|_?border_hover_border|_?border_radius(?:_hover)?|_?(?:hover_)?border_color|_?background_(?:hover_|overlay_|overlay_hover_)?(?:background|color(?:_b)?(?:_stop)?|gradient_(?:type|angle|position)|image|position|repeat|size|attachment|xpos|ypos|opacity|transition|bg_width|slideshow_gallery)|_?background_overlay_(?:background|color(?:_b)?(?:_stop)?|gradient_(?:type|angle|position)|opacity)|_?box_shadow(?:_hover)?_box_shadow_(?:type|position)|_animation(?:_delay)?|animation(?:_duration|_delay)?|hide_(?:desktop|widescreen|laptop|tablet_extra|tablet|mobile_extra|mobile)|_flex_align_self|_element_vertical_align|text_align|align|heading_color|color_text|color_link|color_link_hover|title(?:_hover)?_color(?:_transition_duration)?|text_color|link(?:_hover)?_color(?:_transition_duration)?|(?:button_)?(?:text|hover)_color|button_(?:text|background)_(?:hover_)?color|button_background_(?:hover_)?(?:background|color(?:_b)?(?:_stop)?|gradient_(?:type|angle|position))|button_hover_(?:border_color|transition_duration)|hover_animation|digits_color|label_color|primary_color|secondary_color|hover_primary_color|hover_secondary_color|color)$/';
 	const LETTER = '/^(?:digits_|label_)?typography_(?:typography|font_family|font_weight|font_style|text_transform|text_decoration)$/';
 	const SHADOW = '/^_?(?:button_)?box_shadow(?:_hover)?_box_shadow$/';
 	/** Las de cada pieza, además de las de todas. */
@@ -244,7 +244,7 @@ final class Digitalisimo_AI_Popup_Bar {
 		foreach ( $set as $key => $value ) {
 			$key = (string) $key;
 			if ( self::blank( $value ) ) {
-				continue;
+				continue; // `digitalisimo_figures` se guarda sola en cada pieza nueva y no pinta nada sin `digitalisimo_figures_enable`, que no está en la lista.
 			}
 			if ( '__globals__' === $key ) {
 				// Un color del sitio no cambia el alto; una letra del sitio, sí, y no se sabe cuánto.
