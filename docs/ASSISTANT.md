@@ -2377,8 +2377,8 @@ Lo que las revisiones dejaron anotado sin que perdiera datos, cerrado en una sol
 - **Quién lo usa**: una fuente cuenta por su nombre entero («Sans» no es «Open Sans») y un conjunto de íconos por los nombres de
   sus íconos, no por su prefijo. Se busca como sea que esté escrita (`font:` sin comillas, comentarios, escapes de CSS, `style=` sin
   comillas, WPBakery) y ante la duda cuenta como usada. Una página de más de 200 KB no viene en la tanda: se lee sola (filtro `digitalisimo_ai_design_uses_heavy`).
-- **Nombres de fuentes sin espacios y con signos** (`L'Amour`, `A(B`): no se crean, porque los estilos atómicos sólo ponen comillas si
-  el nombre lleva espacio. Se sugiere uno con espacio o sin el signo; las que ya existen se leen, se eligen y se quitan.
+- **Nombres de fuentes sin espacios y con signos** (`L'Amour`, `A(B`): no se crean, porque con Elements anterior a 4.3.0.243 los
+  estilos atómicos sólo ponen comillas si el nombre lleva espacio. Se sugiere uno con espacio o sin el signo; las que ya existen se leen, se eligen y se quitan.
 - **Nombres de fuentes** con «&», apóstrofo, paréntesis, «+», «/» o acentos combinados: van siempre entre comillas dobles y nunca llevan
   una, ni barra invertida, llaves o punto y coma. El constructor escribe el nombre en su `@font-face` como si fuera un título («&#038;»),
   así que `save_font()` lo corrige; si alguien vuelve a guardar esa fuente en su pantalla, el constructor lo escribe mal otra vez.
@@ -2421,8 +2421,8 @@ guardada en una variable con otro nombre, la que se arma por partes (`"https://�
 dirección. Ahí sale completa en lo que se lee y en la copia para deshacer.
 
 Sin hacer, y por qué: que quien no tiene HTML libre ponga un enlace NUEVO con «&» (habría que dejar pasar un dato sin sanear); corregir
-el nombre de la fuente en el propio constructor, o que ponga comillas al de una pieza atómica (es de Elements, no de IA Tools): elegir ahí
-una fuente vieja como `L'Amour` sigue rompiendo esos estilos.
+el nombre de la fuente en el propio constructor. Una fuente vieja como `L'Amour` ya no rompe los estilos de una pieza atómica: lo
+resolvió Elements 4.3.0.243 (`Font_Stack`).
 
 Límite conocido del código dormido: se reconocen las formas comunes de tenerlo apagado (la lista de arriba), no todas. Quedan fuera las
 rebuscadas: lo escrito dentro de un `<iframe>`, lo que va en un `<foreignObject>` o tras una etiqueta que saca al navegador del `<svg>`,

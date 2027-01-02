@@ -142,7 +142,8 @@ reconstrucción.
   transformador del núcleo (acción `elementor/atomic-widgets/styles/transformers/register`, prioridad 20): sólo cuando el
   valor es una lista (comas fuera de comillas y paréntesis) escribe cada familia como en CSS (la que trae comillas igual,
   la de varias palabras entre comillas, la de una palabra, genérica o `var(…)` sin ellas); una sola familia sigue en el
-  núcleo, sin cambios. No se reescribe lo guardado: lo ya escrito sale bien al regenerarse su CSS. Normalizar la
+  núcleo, salvo la de una palabra que CSS no lee sin comillas (`L'Amour`, `A(B`, `3Dimensiones`), que aquí las lleva, también
+  en las variables de fuente del kit (`Font_Stack::variable()`), donde también hacían falta para `Exo 2` o `Source Sans 3`. No se reescribe lo guardado: lo ya escrito sale bien al regenerarse su CSS. Normalizar la
   entrada del MCP no bastaba: ninguna forma de guardar la lista sobrevive al transformador del núcleo sin perder las
   familias de respaldo.
 - **`\n` literal antes de la llave: del núcleo, inofensivo, documentado.** `Styles_Renderer::custom_css_to_css_string()`

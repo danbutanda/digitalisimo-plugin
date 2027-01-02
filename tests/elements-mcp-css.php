@@ -735,11 +735,27 @@ namespace {
 		'var(--titulos, Playfair Display), serif'        => 'var(--titulos, Playfair Display), serif',
 		'Fira  Code, monospace,'                         => '"Fira Code", monospace',
 		'Fuente "rara" x, serif'                         => '"Fuente \\"rara\\" x", serif',
+		// Nombres de una palabra que CSS no lee sin comillas.
+		"L'Amour"                                        => '"L\'Amour"',
+		" L'Amour "                                      => '"L\'Amour"',
+		'A(B'                                            => '"A(B"',
+		'A(B)'                                           => '"A(B)"',
+		'A+B/C'                                          => '"A+B/C"',
+		'Lino&Seda'                                      => '"Lino&Seda"',
+		'3Dimensiones'                                   => '"3Dimensiones"',
+		"L'Amour, serif"                                 => '"L\'Amour", serif',
+		"L'Encre Noire, L'Amour, serif"                  => '"L\'Encre Noire", "L\'Amour", serif',
+		'A(B, serif'                                     => '"A(B", serif',
+		"'L'Amour', serif"                               => '"L\'Amour", serif',
+		"'L'Amour'"                                      => '"L\'Amour"',
+		'var(--x, Arial'                                 => '"var(--x", Arial',
+		'var(--x'                                        => '"var(--x"',
+		'var(--x, "A, B"), serif'                        => 'var(--x, "A, B"), serif',
 	);
 	foreach ( $cases as $in => $out ) {
 		check( Font_Stack::normalize( $in ) === $out, "normalize($in) → $out · " . var_export( Font_Stack::normalize( $in ), true ) );
 	}
-	foreach ( array( 'Open Sans', '"Geist Mono"', 'sans-serif', 'var(--x)', '"A, B"', "'Foo, Bar'", '', '   ', ',', 'var(--x, a, b)' ) as $single ) {
+	foreach ( array( 'Open Sans', '"Geist Mono"', 'sans-serif', 'var(--x)', '"A, B"', "'Foo, Bar'", '', '   ', ',', 'var(--x, a, b)', 'Roboto', 'हिन्दी', 'Ñandú', '-apple-system', '--mia', 'inherit', "L'Encre Noire", "'L\\'Amour'", 'Lino\\&Seda', 'Arial!important', 'Arial;color:red' ) as $single ) {
 		check( null === Font_Stack::normalize( $single ), "una sola familia ($single): la resuelve el núcleo" );
 	}
 	check( null === Font_Stack::normalize( null ) && null === Font_Stack::normalize( array( 'a, b' ) ) && null === Font_Stack::normalize( 12 ), 'lo que no es texto no se toca' );
@@ -767,6 +783,37 @@ namespace {
 	\Digitalisimo\Elements\Mcp\Font_Stack::register( null );
 	\Digitalisimo\Elements\Mcp\Font_Stack::register( new stdClass() );
 	check( true, 'un registro inválido se ignora sin errores' );
+
+	// 8b. Las variables de fuente: el núcleo escribe `--label:valor;` sin comillas (variables/classes/css-renderer.php).
+	$entry = static function ( $value, $type = 'global-font-variable', $more = array() ) {
+		$variable = array( 'type' => $type, 'label' => 'letra', 'value' => $value ) + $more;
+		return ( isset( $more['deleted_at'] ) ? '--e-gv-1' : '--letra' ) . ':' . $value . ';' . apply_filters( 'elementor/variables/css_entry_additional', '', $variable, 'e-gv-1' );
+	};
+	check( "--letra:L'Amour;';--letra:\"L'Amour\";" === $entry( "L'Amour" ), 'una variable con apóstrofo cierra lo abierto y se escribe bien · ' . $entry( "L'Amour" ) );
+	check( "--letra:L'Encre Noire;';--letra:\"L'Encre Noire\";" === $entry( "L'Encre Noire" ), 'y también si lleva espacio' );
+	check( '--letra:A(B;);--letra:"A(B";' === $entry( 'A(B' ), 'un paréntesis abierto se cierra' );
+	check( '--letra:3Dimensiones;--letra:"3Dimensiones";' === $entry( '3Dimensiones' ), 'un nombre que empieza con número lleva comillas' );
+	check( "--e-gv-1:L'Amour;';--e-gv-1:\"L'Amour\";" === $entry( "L'Amour", 'global-font-variable', array( 'deleted_at' => 'x' ) ), 'la borrada se llama por su id, como en el núcleo' );
+	foreach ( array(
+		'Exo 2'                   => '--letra:Exo 2;--letra:"Exo 2";',
+		'Press Start 2P, serif'   => '--letra:Press Start 2P, serif;--letra:"Press Start 2P", serif;',
+		'Rock & Roll'             => '--letra:Rock & Roll;--letra:"Rock & Roll";',
+		"L'Amour, serif"          => "--letra:L'Amour, serif;';--letra:\"L'Amour\", serif;",
+		"L'Amour,Exo 2,serif"     => "--letra:L'Amour,Exo 2,serif;';--letra:\"L'Amour\", \"Exo 2\", serif;",
+		"'L'Amour'"               => "--letra:'L'Amour';';--letra:\"L'Amour\";",
+		'"Geist Mono", Exo 2'     => '--letra:"Geist Mono", Exo 2;--letra:"Geist Mono", "Exo 2";',
+		'A[B'                     => '--letra:A[B;];--letra:"A[B";',
+		'A/*B'                    => '--letra:A/*B;*/;--letra:"A/*B";',
+		'A(B[C'                   => '--letra:A(B[C;]);--letra:"A(B[C";',
+	) as $in => $out ) {
+		check( $out === $entry( $in ), "la variable «{$in}» sale bien · " . $entry( $in ) );
+	}
+	check( '' === apply_filters( 'elementor/variables/css_entry_additional', '', array( 'type' => 'global-font-variable', 'label' => 'x', 'value' => array( 'a' ) ), 'y' ), 'un valor que no es texto se ignora' );
+	check( 'x' === apply_filters( 'elementor/variables/css_entry_additional', 'x', null, 'y' ), 'y una variable que no es arreglo también' );
+	foreach ( array( 'Open Sans', 'Roboto', 'sans-serif', 'var(--x)', '"Open Sans"', "'L Amour'", 'Arial, sans-serif', '', 'Arial,sans-serif', 'Roboto,Helvetica,Arial,sans-serif', "'Open_Sans',serif", 'var(--a),serif', 'var(--a, "B, C"), serif', 'Ñandú', 'L’Amour', 'Lino\\&Seda' ) as $same ) {
+		check( "--letra:{$same};" === $entry( $same ), "la variable «{$same}» queda como la escribe el núcleo" );
+	}
+	check( "--letra:L'Amour;" === $entry( "L'Amour", 'global-color-variable' ), 'sólo las de fuente' );
 
 	// ---------------------------------------------------------------------------------------------------------------
 	// 9. Revisión (MEDIA 3): el `execute_callback` de cada herramienta del constructor abre y cierra el ámbito en un

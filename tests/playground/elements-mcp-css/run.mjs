@@ -44,7 +44,7 @@ const BEFORE_FIX = [
   // publish-document promueve el autoguardado sin invalidar hojas ni la caché HTML.
   'M6.4-html', 'M6.4-css', 'M6.4-ver',
   // font-family con varias familias: comillas anidadas, Chrome descarta la declaración.
-  'M9.1-font', 'M9.3-chrome-font',
+  'M9.1-font', 'M9.3-chrome-font', 'M9.4-font', 'M9.4-kit', 'M9.4-chrome',
   // Revisión: el enlace firmado sirve el HTML guardado de la publicada en vez de la instantánea (R1.2b, R2b.1); la
   // promoción sin purga deja HTML y CSS viejos (R2.0, R6.2) y no dispara ganchos de caché de página (R6.1); sin el
   // módulo nada refresca tras una herramienta que falla (R4.1).
@@ -417,6 +417,31 @@ async function main() {
   note(`«\\n}» literal en local-${P}-frontend-desktop.css: ${literal} veces (núcleo, styles-renderer.php; ver el informe)`);
   check('M9.2-nested', /& strong\s*\{[^}]*font-weight:\s*800/.test(localCss), 'la regla anidada «& strong» está en el CSS', localCss.slice(0, 400));
   await chromeCheck(pagePath);
+
+  // Un nombre de una palabra con signos (`L'Amour`): sin comillas, el apóstrofo se come las reglas que siguen, y en la
+  // hoja del kit las variables que siguen.
+  r = await admin.call('manage-global-variable', { operations: [
+    { action: 'create', type: 'global-font-variable', label: 'mc-letra', value: "L'Amour" },
+    { action: 'create', type: 'global-font-variable', label: 'mc-numero', value: 'Exo 2' },
+    { action: 'create', type: 'global-color-variable', label: 'mc-despues', value: '#123456' },
+  ] });
+  okCall('M9.4-vars', r, "manage-global-variable: una fuente «L'Amour» y un color después");
+  r = await admin.call('create-page', { title: 'Letras con signos' });
+  const F = Number(r.data?.id);
+  r = await admin.call('build-composition', {
+    post_id: F, mode: 'replace_children',
+    xml_structure: '<e-flexbox configuration-id="Caja"><e-heading configuration-id="Uno"></e-heading><e-heading configuration-id="Dos"></e-heading><e-heading configuration-id="Tres"></e-heading></e-flexbox>',
+    element_config: { Uno: { title: 'Uno' }, Dos: { title: 'Dos' }, Tres: { title: 'Tres' } },
+    style: { Uno: "font-family: L'Amour; color: #010203;", Dos: 'font-family: var(--mc-letra); color: var(--mc-despues);', Tres: 'font-family: var(--mc-numero); color: #040506;' },
+  });
+  okCall('M9.4-build', r, `página ${F} con «L'Amour» escrita y por variable`);
+  await admin.call('publish-document', { post_id: F });
+  page = await view(`/?page_id=${F}`);
+  const oddCss = page.sheets[`local-${F}-frontend-desktop.css`] || '';
+  check('M9.4-font', /font-family:\s*"L'Amour"/.test(oddCss), "la fuente «L'Amour» sale entre comillas", (oddCss.match(/font-family:[^;}]*/g) || []).join(' | '));
+  const kitCss = Object.values(page.sheets).find((x) => /--mc-letra/.test(x)) || '';
+  check('M9.4-kit', /--mc-letra:"L'Amour";/.test(kitCss), "la variable de fuente «L'Amour» sale entre comillas en la hoja del kit", (kitCss.match(/--mc-letra[^}]{0,80}/) || [])[0]);
+  await oddFontCheck(`/?page_id=${F}`);
   await review();
   await review2();
 }
@@ -662,6 +687,23 @@ async function chromeCheck(path) {
     });
     check('M9.3-chrome-font', /Geist Mono/.test(got.family || '') && /monospace/.test(got.family || ''), `Chrome: el título calcula font-family ${got.family}`, JSON.stringify(got));
     check('M9.3-chrome-nested', got.weight === '800', `Chrome: el <strong> anidado calcula font-weight ${got.weight} y color ${got.color} (el «\\n» literal no rompe la regla)`, JSON.stringify(got));
+  } finally {
+    await browser.close();
+  }
+}
+
+// Con Chrome: los títulos calculan «L'Amour» y su color, escrita y por variable, y «Exo 2» por variable.
+async function oddFontCheck(path) {
+  const base = process.env.PUPPETEER_PATH;
+  if (!base || process.env.CHROME === '0' || !existsSync(`${base}/puppeteer-core/lib/puppeteer/puppeteer-core.js`)) return;
+  const { default: puppeteer } = await import(pathToFileURL(`${base}/puppeteer-core/lib/puppeteer/puppeteer-core.js`).href);
+  const profile = mkdtempSync(existsSync('/tmp') ? '/tmp/dmc-' : `${tmpdir()}/dmc-`);
+  const browser = await puppeteer.launch({ userDataDir: profile, executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome', headless: true, args: ['--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'] });
+  try {
+    const tab = await browser.newPage();
+    await tab.goto(`http://${host}${path}`, { waitUntil: 'load', timeout: 300_000 });
+    const got = await tab.evaluate(() => [...document.querySelectorAll('h2')].filter((h) => /^(Uno|Dos|Tres)$/.test(h.textContent.trim())).map((h) => `${getComputedStyle(h).fontFamily} ${getComputedStyle(h).color}`));
+    check('M9.4-chrome', got.join(' | ') === `"L'Amour" rgb(1, 2, 3) | "L'Amour" rgb(18, 52, 86) | "Exo 2" rgb(4, 5, 6)`, `Chrome: ${got.join(' | ')}`, JSON.stringify(got));
   } finally {
     await browser.close();
   }

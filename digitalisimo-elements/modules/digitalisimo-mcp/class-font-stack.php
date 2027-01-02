@@ -12,9 +12,12 @@ defined( 'ABSPATH' ) || exit;
  * espacio, lo envuelve entero, y una lista con una familia entre comillas sale `""Geist Mono", ui-monospace,
  * monospace"`, una declaración que el navegador descarta. Aquí, sólo cuando el valor es una lista (comas fuera de
  * comillas y paréntesis), cada familia se escribe como en CSS: la que ya va entre comillas queda igual, la de varias
- * palabras se envuelve y la de una palabra (genérica, palabra clave, `var(…)`) queda sin comillas. Una sola familia
- * sigue en el transformador del núcleo, sin cambios. El valor guardado no se toca: lo ya escrito se corrige al
- * regenerarse su CSS.
+ * palabras se envuelve y la de una palabra (genérica, palabra clave, `var(…)`) queda sin comillas. El valor guardado no
+ * se toca: lo ya escrito se corrige al regenerarse su CSS.
+ *
+ * Una sola familia sigue en el transformador del núcleo, salvo la de una palabra que CSS no lee sin comillas (`L'Amour`,
+ * `A(B`, `3Dimensiones`): el núcleo sólo mira si hay espacios, y un apóstrofo sin cerrar se come las reglas que siguen.
+ * Lo mismo en las variables de fuente, que el núcleo escribe sin comillas en `:root` (`variable()`).
  */
 final class Font_Stack {
 	const KEY      = 'font-family';
@@ -30,6 +33,7 @@ final class Font_Stack {
 		}
 		self::$initialized = true;
 		add_action( 'elementor/atomic-widgets/styles/transformers/register', array( __CLASS__, 'register' ), self::PRIORITY, 1 );
+		add_filter( 'elementor/variables/css_entry_additional', array( __CLASS__, 'variable' ), 10, 3 );
 	}
 
 	/** Envuelve el transformador de `font-family` del núcleo (registrado antes, con prioridad 10). */
@@ -65,9 +69,10 @@ final class Font_Stack {
 				}
 				continue;
 			}
-			if ( '"' === $c || "'" === $c ) {
+			// Una comilla a media palabra es parte del nombre (`L'Amour, serif`), y un paréntesis sin cerrar también.
+			if ( ( '"' === $c || "'" === $c ) && ( $depth > 0 || '' === trim( $part ) ) ) {
 				$quote = $c;
-			} elseif ( '(' === $c ) {
+			} elseif ( '(' === $c && false !== strpos( $value, ')', $i ) ) {
 				++$depth;
 			} elseif ( ')' === $c && $depth > 0 ) {
 				--$depth;
@@ -82,10 +87,99 @@ final class Font_Stack {
 		return array_values( array_filter( array_map( 'trim', $parts ), 'strlen' ) );
 	}
 
-	/** Una familia como debe ir en una lista: con comillas sólo si tiene espacios y no las trae ni es una función. */
+	/** ¿Se lee bien en CSS sin tocarla? Entre comillas completas, una función cerrada o puras palabras que CSS acepta. */
+	private static function is_clean( string $family ): bool {
+		if ( preg_match( '/^(?:"[^"]*"|\'[^\']*\')$/', $family ) ) {
+			return true;
+		}
+		if ( preg_match( '/^(?:var|attr|if|local|generic|--[\w-]+)\(.*\)$/is', $family ) ) {
+			return '' === self::closing( $family );
+		}
+		foreach ( preg_split( '/\s+/', $family ) as $word ) {
+			if ( ! preg_match( '/^(?:--|-?[a-z_\x80-\xff])[\w\x80-\xff-]*$/i', $word ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * ¿Es un nombre de una palabra que CSS no lee sin comillas, o uno mal encerrado (`'L'Amour'`)? Lo que trae `"`, `\`, `;`,
+	 * `!` o llaves no es un nombre de fuente y se queda como estaba.
+	 */
+	private static function is_odd( string $family ): bool {
+		return '' !== $family && ! preg_match( '/["\\\\;!{}<>\x00-\x1f\x7f]/', $family )
+			&& ( ! preg_match( '/\s/', $family ) || preg_match( '/^\'.*\'.*\'$/', $family ) ) && ! self::is_clean( $family );
+	}
+
+	/** El nombre entre comillas dobles; las simples que ya lo encerraban se quitan. */
+	private static function quoted( string $family ): string {
+		return '"' . ( preg_match( '/^\'(.*)\'$/s', $family, $m ) ? $m[1] : $family ) . '"';
+	}
+
+	/**
+	 * Lo que va después de una variable de fuente en `:root`: el núcleo ya escribió `--letra:L'Amour;` o `--letra:Exo 2;`. Se
+	 * cierra lo que el nombre dejó abierto, para no perder las variables que siguen, y se vuelve a escribir bien: manda la
+	 * última. Si ya se lee bien, no se agrega nada.
+	 */
+	public static function variable( $css, $variable, $id ) {
+		if ( ! is_array( $variable ) || 'global-font-variable' !== ( $variable['type'] ?? '' ) || ! is_string( $variable['value'] ?? null ) ) {
+			return $css;
+		}
+		$value = sanitize_text_field( $variable['value'] );
+		$key   = sanitize_text_field( (string) ( array_key_exists( 'deleted_at', $variable ) ? $id : ( $variable['label'] ?? '' ) ) );
+		if ( '' === $key || preg_match( '/[\\\\;!{}<>\x00-\x1f\x7f]/', $value ) ) {
+			return $css;
+		}
+		$out = array();
+		$odd = false;
+		foreach ( self::split( $value ) as $family ) {
+			if ( ! self::is_clean( $family ) ) {
+				if ( false !== strpos( $family, '"' ) ) {
+					return $css;
+				}
+				$odd    = true;
+				$family = self::quoted( $family );
+			}
+			$out[] = $family;
+		}
+		return $odd ? self::closing( $value ) . '--' . $key . ':' . implode( ', ', $out ) . ';' . $css : $css;
+	}
+
+	/** Lo que falta para cerrar un valor ya escrito tal cual y terminado en `;`: comillas, paréntesis, corchetes o un comentario. */
+	private static function closing( string $value ): string {
+		$quote = '';
+		$open  = '';
+		$len   = strlen( $value );
+		for ( $i = 0; $i < $len; $i++ ) {
+			$c = $value[ $i ];
+			if ( '' !== $quote ) {
+				$quote = $c === $quote ? '' : $quote;
+			} elseif ( '"' === $c || "'" === $c ) {
+				$quote = $c;
+			} elseif ( '/*' === substr( $value, $i, 2 ) ) {
+				$end = strpos( $value, '*/', $i + 2 );
+				if ( false === $end ) {
+					$quote = '*/';
+					break;
+				}
+				$i = $end + 1;
+			} elseif ( '(' === $c || '[' === $c ) {
+				$open = ( '(' === $c ? ')' : ']' ) . $open;
+			} elseif ( '' !== $open && $c === $open[0] ) {
+				$open = substr( $open, 1 );
+			}
+		}
+		return '' === $quote . $open ? '' : $quote . $open . ';';
+	}
+
+	/** Una familia como debe ir en una lista: con comillas si tiene espacios o signos, y no las trae ni es una función. */
 	public static function family( string $family ): string {
 		$family = trim( $family );
-		$first  = substr( $family, 0, 1 );
+		if ( self::is_odd( $family ) ) {
+			return self::quoted( $family );
+		}
+		$first = substr( $family, 0, 1 );
 		if ( '' === $family || ( ( '"' === $first || "'" === $first ) && substr( $family, -1 ) === $first && strlen( $family ) > 1 ) ) {
 			return $family;
 		}
@@ -95,14 +189,14 @@ final class Font_Stack {
 		return '"' . str_replace( array( '\\', '"' ), array( '\\\\', '\\"' ), preg_replace( '/\s+/', ' ', $family ) ) . '"';
 	}
 
-	/** La lista lista para CSS, o null si el valor no es una lista (una sola familia: la resuelve el núcleo). */
+	/** La lista lista para CSS, o null si el valor es una sola familia que el núcleo escribe bien. */
 	public static function normalize( $value ): ?string {
 		if ( ! is_string( $value ) ) {
 			return null;
 		}
 		$families = self::split( $value );
 		if ( count( $families ) < 2 ) {
-			return null;
+			return $families && self::is_odd( $families[0] ) ? self::family( $families[0] ) : null;
 		}
 		return implode( ', ', array_map( array( __CLASS__, 'family' ), $families ) );
 	}
